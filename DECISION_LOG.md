@@ -207,3 +207,4 @@
 | 2026-11-27 | XREL-C-AUTH | 使用者批准 Q208～Q215 與 #46 C 階段工作命令 XREL-C-20261127-01（規劃 §16），交給 Codex 在本機實作；包含 Q214 把 `writeRelation` 的方向判斷抽成共用純函式（寫入語句與守衛不變）。不改 API 回傳、Schema、公開頁、`wrangler.json`、middleware；不碰正式 D1，不提交、不推送、不部署 | 使用者 | Claude Code 對話「批准，交 Codex」 | 已授權 |
 | 2026-11-27 | XREL-C-REVIEW | Claude 審查 C 階段：Q214 抽出的 `isRelationDirectionAllowed` 與原條件逐字等價；建議排除已存在組合（截圖中的建議是測試先封存 #263→#262 後拍攝）；記錄每筆收藏組合 3 次查詢的擴充性技術債。接受實作，待使用者看截圖 | Claude（技術主管） | Codex 回報＋Claude 重跑 | 已實作 |
 | 2026-11-27 | XREL-C-DEPLOY | 使用者看過截圖後，依 DEPLOY-01 授權提交並推送 `main`，部署 #46 C 階段（XREL-C-20261127-01），並一起提交 REL-ZH-NAME 的部署與驗收紀錄；不需要 Migration | 使用者 | Claude Code 對話「提交並推送」 | 已授權 |
+| 2026-11-27 | D1-READ-LIMIT | XREL-C 部署後抽查發現公開站 503，wrangler 明確回報 D1 免費方案每日讀取列數上限已用完（台北 08:00 重設）。Claude 停止正式 D1 查詢，回報使用者；是否升級付費方案由使用者決定（帳務設定，Claude 不代為操作） | Claude（技術主管） | wrangler 錯誤訊息 | 已驗證 |
