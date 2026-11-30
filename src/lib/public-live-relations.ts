@@ -1,7 +1,7 @@
 import {deserializeGameRef,formatNotBggId} from './game-identity';
 import {getGames} from './games';
 import {publicIdentityIndex} from './identity-resolution';
-import {bggGameRelations,checkedRelationRead,effectiveGameRelations,readBggRelationCaches,readRelationCaches,readStoredGameRelations,type GameRelationEdge} from './effective-game-relations';
+import {bggGameRelations,checkedRelationRead,effectiveGameRelations,readPublicRelationCacheRows,readPublicRelationTypes,readRelationCaches,readStoredGameRelations,type GameRelationEdge} from './effective-game-relations';
 import {collectionOwned} from './collection-ownership';
 import type {BggGameData} from './bgg-types';
 import {HttpError} from './notbgg-admin-api';
@@ -14,20 +14,29 @@ export async function readPublicLiveRelations(db:D1Database,key:string,lang:'en'
  if(ref.source==='bgg'&&!publicIds.includes(ref.bggId))throw new HttpError(404,'GAME_NOT_FOUND');
  const alias=ref.source==='bgg'?identity.byBgg.get(ref.bggId):identity.byNotBgg.get(ref.notBggId);
  const bgg=ref.source==='bgg'?ref.bggId:alias?.bggId??0,seq=ref.source==='notbgg'?Number(ref.notBggId.slice(7)):alias?Number(alias.notBggId.slice(7)):0;
- const rootSql=`SELECT g.id FROM v2_games g LEFT JOIN notbgg_games n ON n.game_id=g.id WHERE (g.bgg_id=? AND ?>0 OR n.seq=? AND ?>0) AND n.archived_at IS NULL`;
- const rootArgs=[bgg,bgg,seq,seq],idsJson=JSON.stringify(publicIds);
- const [[cacheRows,typeRows],gameRows,[edgeRows,siteRows]]=await Promise.all([
-  readBggRelationCaches(db,{ids:publicIds,root:bgg}),
-  checkedRelationRead(db.prepare(`SELECT g.id,g.bgg_id,g.primary_name,n.seq,n.name,n.archived_at,${publicNotBggPresentationSql.image} image FROM v2_games g LEFT JOIN notbgg_games n ON n.game_id=g.id WHERE g.bgg_id IN(SELECT value FROM json_each(?)) OR (n.seq IS NOT NULL AND n.archived_at IS NULL)`).bind(idsJson).all<{id:number;bgg_id:number|null;primary_name:string;seq:number|null;name:string|null;archived_at:string|null;image:string|null}>()),
+ // Separate lookups let each identity use its own key instead of scanning every game.
+ const rootSql=`SELECT g.id FROM v2_games g LEFT JOIN notbgg_games n ON n.game_id=g.id WHERE g.bgg_id=? AND n.archived_at IS NULL
+  UNION SELECT n.game_id FROM notbgg_games n WHERE n.seq=? AND n.archived_at IS NULL`;
+ const rootArgs=[bgg,seq];
+ const baseline=new Map<number,BggGameData>(catalog.filter(g=>g.bgg).map(g=>[g.bggId,g.bgg!]));
+ const [cacheRows,[edgeRows,siteRows]]=await Promise.all([
+  readPublicRelationCacheRows(db,publicIds,bgg),
   readStoredGameRelations<GameRelationEdge & {relation_source:'bgg'|'manual'}>(
    db,`source_game_id IN(${rootSql}) OR target_game_id IN(${rootSql})`,[...rootArgs,...rootArgs],true),
  ]);
- const baseline=new Map<number,BggGameData>(catalog.filter(g=>g.bgg).map(g=>[g.bggId,g.bgg!]));
+ const typeRows=await readPublicRelationTypes(db,cacheRows,baseline,publicIds,bgg);
  const caches=readRelationCaches(cacheRows,baseline,typeRows);
+ const relatedBgg=new Set<number>();for(const [id,c]of caches){const links=[...(c.expansions??[]),...(c.implementations??[]),...(c.compilations??[])];if(id===bgg)links.forEach(link=>relatedBgg.add(link.id));else if(links.some(link=>link.id===bgg))relatedBgg.add(id);}
+ // Load only the root, its BGG neighbours, stored endpoints and NotBGG identities; visibility is unchanged.
+ const publicSet=new Set(publicIds),endpoints=[...edgeRows,...siteRows].flatMap(e=>[e.source_game_id,e.target_game_id]);
+ const gameBggIds=[...new Set([bgg,...relatedBgg,...identity.byBgg.keys()])].filter(id=>publicSet.has(id));
+ const gameRows=(await checkedRelationRead(db.prepare(`SELECT g.id,g.bgg_id,g.primary_name,n.seq,n.name,n.archived_at,${publicNotBggPresentationSql.image} image FROM (
+  SELECT x.id FROM json_each(?) j CROSS JOIN v2_games x ON x.bgg_id=j.value UNION SELECT value FROM json_each(?) UNION SELECT game_id FROM notbgg_games WHERE archived_at IS NULL) w
+  CROSS JOIN v2_games g ON g.id=w.id LEFT JOIN notbgg_games n ON n.game_id=g.id ORDER BY g.id`).bind(JSON.stringify(gameBggIds),JSON.stringify([...new Set(endpoints)])).all<{id:number;bgg_id:number|null;primary_name:string;seq:number|null;name:string|null;archived_at:string|null;image:string|null}>()))
+  .filter(g=>g.bgg_id!==null&&publicSet.has(g.bgg_id)||g.seq!==null&&g.archived_at===null);
  const roots=gameRows.filter(g=>!g.archived_at&&(g.bgg_id===bgg&&bgg>0||g.seq===seq&&seq>0)),rootIds=new Set(roots.map(g=>g.id));
  if(ref.source==='notbgg'&&!roots.some(g=>g.seq===seq)||ref.source==='bgg'&&!caches.has(bgg)&&!roots.length)throw new HttpError(404,'GAME_NOT_FOUND');
  const relatedIds=new Set([...rootIds,...edgeRows.flatMap(e=>[e.source_game_id,e.target_game_id]),...siteRows.flatMap(e=>[e.source_game_id,e.target_game_id])]);
- const relatedBgg=new Set<number>();for(const [id,c]of caches){const links=[...(c.expansions??[]),...(c.implementations??[]),...(c.compilations??[])];if(id===bgg)links.forEach(link=>relatedBgg.add(link.id));else if(links.some(link=>link.id===bgg))relatedBgg.add(id);}
  for(const g of gameRows)if(g.bgg_id&&relatedBgg.has(g.bgg_id))relatedIds.add(g.id);
  for(const link of identity.byBgg.values()){const ids=gameRows.filter(g=>g.bgg_id===link.bggId||g.seq===Number(link.notBggId.slice(7))).map(g=>g.id);if(ids.some(id=>relatedIds.has(id)))ids.forEach(id=>relatedIds.add(id));}
  const imageIds=new Set(relatedBgg);
@@ -44,7 +53,8 @@ export async function readPublicLiveRelations(db:D1Database,key:string,lang:'en'
   .bind(JSON.stringify(publicImageIds)).all<{bgg_id:number;image:string|null}>()):[];
  const bggImages=new Map(imageRows.map(row=>[row.bgg_id,row.image]));
  const notBggImages=new Map(gameRows.filter(row=>row.seq).map(row=>[row.seq,row.image]));
- const ownedRows=await db.prepare(`SELECT c.game_id,c.acquisition_status,CASE WHEN json_valid(c.notes) THEN json_extract(c.notes,'$.owned') END legacy_owned FROM v2_collection_items c LEFT JOIN v2_collection_management m ON m.collection_item_id=c.id LEFT JOIN notbgg_games n ON n.game_id=c.game_id WHERE c.record_scope='production' AND m.archived_at IS NULL AND n.archived_at IS NULL AND c.game_id IN(SELECT value FROM json_each(?))`).bind(JSON.stringify([...relatedIds])).all<{game_id:number;acquisition_status:string;legacy_owned:unknown}>();
+ // Unary + keeps the planner on the game_id index; nearly every row is in the production scope.
+ const ownedRows=await db.prepare(`SELECT c.game_id,c.acquisition_status,CASE WHEN json_valid(c.notes) THEN json_extract(c.notes,'$.owned') END legacy_owned FROM json_each(?) j CROSS JOIN v2_collection_items c ON c.game_id=j.value LEFT JOIN v2_collection_management m ON m.collection_item_id=c.id LEFT JOIN notbgg_games n ON n.game_id=c.game_id WHERE +c.record_scope='production' AND m.archived_at IS NULL AND n.archived_at IS NULL`).bind(JSON.stringify([...relatedIds])).all<{game_id:number;acquisition_status:string;legacy_owned:unknown}>();
  if(!ownedRows.success)throw new HttpError(503,'RELATIONS_UNAVAILABLE');
  const held=new Set(ownedRows.results.filter(c=>collectionOwned(c.acquisition_status,c.legacy_owned)).map(c=>c.game_id));
  const prefix=lang==='en'?'/en':'',rows:PublicLiveRelation[]=[];

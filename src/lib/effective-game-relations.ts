@@ -52,18 +52,34 @@ export function readStoredGameRelations<M extends GameRelationEdge>(
  ]);
 }
 
-export function readBggRelationCaches(db: D1Database, publicScope?: {ids: number[]; root: number}) {
- const scope = publicScope ? `AND bgg_id IN(SELECT value FROM json_each(?))` : '';
- const filter = publicScope ? `AND (bgg_id=? OR ${kinds.map(kind =>
-  `EXISTS(SELECT 1 FROM json_each(cache_json,'$.${kind}') WHERE json_extract(value,'$.id')=?)`).join(' OR ')}) LIMIT 1001` : '';
- const args = publicScope ? [JSON.stringify(publicScope.ids)] : [];
- const base = `FROM bgg_games WHERE last_success_at IS NOT NULL AND cache_json IS NOT NULL ${scope}`;
+/** Admin: every live cache and its type. */
+export function readBggRelationCaches(db: D1Database) {
+ const base = `FROM bgg_games WHERE last_success_at IS NOT NULL AND cache_json IS NOT NULL`;
  return Promise.all([
-  checkedRelationRead(db.prepare(`SELECT bgg_id,cache_json ${base} ${filter}`)
-   .bind(...args,...(publicScope ? Array<number>(4).fill(publicScope.root) : [])).all<CacheRow>(), publicScope ? 1000 : Infinity),
-  checkedRelationRead(db.prepare(`SELECT bgg_id,json_extract(cache_json,'$.gameType') game_type ${base}`)
-   .bind(...args).all<TypeRow>()),
+  checkedRelationRead(db.prepare(`SELECT bgg_id,cache_json ${base}`).all<CacheRow>()),
+  checkedRelationRead(db.prepare(`SELECT bgg_id,json_extract(cache_json,'$.gameType') game_type ${base}`).all<TypeRow>()),
  ]);
+}
+
+/** Public: the root's live cache plus every live cache that links to it. */
+export function readPublicRelationCacheRows(db: D1Database, ids: number[], root: number) {
+ return checkedRelationRead(db.prepare(`SELECT bgg_id,cache_json FROM bgg_games
+  WHERE last_success_at IS NOT NULL AND cache_json IS NOT NULL AND bgg_id IN(SELECT value FROM json_each(?))
+   AND (bgg_id=? OR ${kinds.map(kind =>
+    `EXISTS(SELECT 1 FROM json_each(cache_json,'$.${kind}') WHERE json_extract(value,'$.id')=?)`).join(' OR ')}) LIMIT 1001`)
+  .bind(JSON.stringify(ids),...Array<number>(4).fill(root)).all<CacheRow>(),1000);
+}
+
+/** Types for the root and its neighbours only. A baseline neighbour must be included even when its
+ * live cache no longer links back: its type row is what marks the stale baseline for removal. */
+export function readPublicRelationTypes(db: D1Database, rows: CacheRow[], baseline: Map<number, BggGameData>, ids: number[], root: number) {
+ const live = readRelationCaches(rows,new Map(),[]);
+ const wanted = new Set([root,...live.keys()]);
+ for (const game of [live.get(root),baseline.get(root)]) for (const kind of kinds) for (const link of game?.[kind] ?? []) wanted.add(link.id);
+ for (const [id, game] of baseline) if (kinds.some(kind => game[kind]?.some(link => link.id === root))) wanted.add(id);
+ return checkedRelationRead(db.prepare(`SELECT b.bgg_id,json_extract(b.cache_json,'$.gameType') game_type
+  FROM json_each(?) j CROSS JOIN bgg_games b ON b.bgg_id=j.value WHERE b.last_success_at IS NOT NULL AND b.cache_json IS NOT NULL`)
+  .bind(JSON.stringify(ids.filter(id => wanted.has(id)))).all<TypeRow>());
 }
 
 export function bggGameRelations(caches: Map<number, BggGameData>, typeRows: TypeRow[], root?: number) {

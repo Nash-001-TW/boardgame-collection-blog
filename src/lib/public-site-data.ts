@@ -37,10 +37,16 @@ const cte=`WITH ${publicStaticMetadataSql},
  CASE n.type WHEN 'boardgameaccessory' THEN 'accessory' WHEN 'boardgameexpansion' THEN 'expansion' ELSE 'boardgame' END,${publicNotBggPresentationSql.minPlayers},${publicNotBggPresentationSql.maxPlayers},n.min_playtime,n.max_playtime,NULL,NULL,n.mechanics_json,COALESCE((SELECT json_group_array(category) FROM notbgg_accessory_categories WHERE seq=n.seq),'[]')
  FROM notbgg_games n WHERE n.archived_at IS NULL AND NOT EXISTS(SELECT 1 FROM links l WHERE l.seq=n.seq AND l.primary_source='bgg'))`;
 const legacyOwned=`CASE lower(CAST(CASE WHEN json_valid(c.notes) THEN json_extract(c.notes,'$.owned') END AS TEXT)) WHEN 'true' THEN 1 WHEN '1' THEN 1 WHEN 'false' THEN 0 WHEN '0' THEN 0 ELSE c.acquisition_status='owned' END`;
-const matchCatalog=`(g.bgg_id=k.bgg_id OR n.seq=k.seq OR EXISTS(SELECT 1 FROM links l WHERE
- (l.candidate_bgg_id=k.bgg_id AND l.seq=n.seq) OR (l.seq=k.seq AND l.candidate_bgg_id=g.bgg_id)))`;
-const flag=(predicate:string)=>`EXISTS(SELECT 1 FROM v2_collection_items c JOIN v2_games g ON g.id=c.game_id LEFT JOIN notbgg_games n ON n.game_id=g.id LEFT JOIN v2_collection_management m ON m.collection_item_id=c.id WHERE ${active} AND ${matchCatalog} AND (${predicate}))`;
-const decorated=`SELECT k.*,${flag(legacyOwned)} owned,${flag('c.wishlist=1')} wishlist,${flag("c.acquisition_status='preordered'")} preordered FROM catalog k`;
+// Aggregate collection flags once per catalog key. A row counts for its own identity and for the
+// other end of a confirmed link, so one lookup replaces three collection scans per catalog game.
+const statusCte=`held AS MATERIALIZED(SELECT g.bgg_id,n.seq,${legacyOwned} owned,c.wishlist=1 wishlist,c.acquisition_status='preordered' preordered
+ FROM v2_collection_items c JOIN v2_games g ON g.id=c.game_id LEFT JOIN notbgg_games n ON n.game_id=g.id LEFT JOIN v2_collection_management m ON m.collection_item_id=c.id WHERE ${active}),
+ status AS MATERIALIZED(SELECT key,MAX(owned) owned,MAX(wishlist) wishlist,MAX(preordered) preordered FROM(
+ SELECT 'BGG:'||bgg_id key,owned,wishlist,preordered FROM held WHERE bgg_id IS NOT NULL
+ UNION ALL SELECT 'NotBGG:'||printf('%06d',seq),owned,wishlist,preordered FROM held WHERE seq IS NOT NULL
+ UNION ALL SELECT 'BGG:'||l.candidate_bgg_id,h.owned,h.wishlist,h.preordered FROM held h JOIN links l ON l.seq=h.seq
+ UNION ALL SELECT 'NotBGG:'||printf('%06d',l.seq),h.owned,h.wishlist,h.preordered FROM held h JOIN links l ON l.candidate_bgg_id=h.bgg_id) GROUP BY key)`;
+const decorated=`SELECT k.*,COALESCE(s.owned,0) owned,COALESCE(s.wishlist,0) wishlist,COALESCE(s.preordered,0) preordered FROM catalog k LEFT JOIN status s ON s.key=k.key`;
 
 export interface PublicCard {key:string;source:string;name:string;href:string|null;image:string|null;type:string;year:number|null;minPlayers:number|null;maxPlayers:number|null;minTime:number|null;maxTime:number|null;rating:number|null;weight:number|null;owned:boolean;wishlist:boolean;preordered:boolean;collectionId?:number;origin:string;status?:string}
 function number(value:unknown):number|null{return typeof value==='number'&&Number.isFinite(value)&&value>0?value:null;}
@@ -63,7 +69,7 @@ export async function readPublicBrowse(db:D1Database|undefined,params:URLSearchP
  FROM v2_collection_items c LEFT JOIN v2_games g ON g.id=c.game_id LEFT JOIN notbgg_games n ON n.game_id=g.id LEFT JOIN v2_collection_management m ON m.collection_item_id=c.id
  LEFT JOIN links l ON l.seq=n.seq OR l.candidate_bgg_id=g.bgg_id
  LEFT JOIN catalog k ON k.key=CASE WHEN l.primary_source='notbgg' THEN 'NotBGG:'||printf('%06d',l.seq) WHEN l.primary_source='bgg' THEN 'BGG:'||l.candidate_bgg_id WHEN n.seq IS NOT NULL THEN 'NotBGG:'||printf('%06d',n.seq) ELSE 'BGG:'||g.bgg_id END WHERE ${active}`;
- const selected=`${cte}, selected AS(${base}), filtered AS(SELECT * FROM selected WHERE (?='' OR instr(lower(COALESCE(name,'')||' '||COALESCE(display_name,'')||' '||COALESCE(aliases,'')||' '||COALESCE(key,'')),lower(?))>0)
+ const selected=`${cte}${collection?'':`, ${statusCte}`}, selected AS(${base}), filtered AS(SELECT * FROM selected WHERE (?='' OR instr(lower(COALESCE(name,'')||' '||COALESCE(display_name,'')||' '||COALESCE(aliases,'')||' '||COALESCE(key,'')),lower(?))>0)
  AND (?='all' OR source=?) AND (?='all' OR type=?) AND (?='all' OR (?='owned' AND owned=1) OR (?='wishlist' AND wishlist=1) OR (?='preordered' AND preordered=1)) AND (?=0 OR ((min_players<=? OR ?=1) AND max_players>=?))
  AND (?='' OR (max_time>? AND max_time<=?)) AND (?='' OR (weight>=? AND (weight<? OR (?=5 AND weight=5))))
  AND (?='' OR EXISTS(SELECT 1 FROM json_each(COALESCE(mechanics,'[]')) j WHERE CAST(CASE WHEN j.type='object' THEN json_extract(j.value,'$.id') ELSE j.value END AS TEXT)=? OR instr(lower(CASE WHEN j.type='object' THEN json_extract(j.value,'$.name') ELSE j.value END),lower(?))>0))
@@ -72,8 +78,11 @@ export async function readPublicBrowse(db:D1Database|undefined,params:URLSearchP
  const sql=selected;
  const args=[publicMetadataRegistry,q,q,source,source,type,type,status,status,status,status,players,players,Number(plus),players,time,timeMin,timeMax,weight,weightMin,weightMax,weightMax,mechanic,mechanic,mechanic,accessory,accessory];
  const ordering=sort==='name'?'COALESCE(display_name,name) COLLATE NOCASE ASC':sort==='name-desc'?'COALESCE(display_name,name) COLLATE NOCASE DESC':sort==='year'?'year DESC':sort==='year-asc'?'year IS NULL,year ASC':sort==='rating'?'rating DESC':'weight DESC';
- const [rows,count]=await Promise.all([db.prepare(`${sql} SELECT * FROM filtered ORDER BY ${ordering},key,${collection?'collection_id':'source'} LIMIT 20 OFFSET ?`).bind(...args,(page-1)*20).all<Record<string,unknown>>(),db.prepare(`${sql} SELECT COUNT(*) total FROM filtered`).bind(...args).first<{total:number}>()]);
- if(!rows.success||!count||!Number.isSafeInteger(count.total))throw new HttpError(503,'PUBLIC_DATA_UNAVAILABLE');
+ const rows=await db.prepare(`${sql} SELECT *,COUNT(*) OVER() total FROM filtered ORDER BY ${ordering},key,${collection?'collection_id':'source'} LIMIT 20 OFFSET ?`).bind(...args,(page-1)*20).all<Record<string,unknown>>();
+ if(!rows.success)throw new HttpError(503,'PUBLIC_DATA_UNAVAILABLE');
+ // A page past the end has no row to carry the window count, so only that case counts separately.
+ const count=rows.results.length||page===1?{total:Number(rows.results[0]?.total??0)}:await db.prepare(`${sql} SELECT COUNT(*) total FROM filtered`).bind(...args).first<{total:number}>();
+ if(!count||!Number.isSafeInteger(count.total))throw new HttpError(503,'PUBLIC_DATA_UNAVAILABLE');
  return {cards:rows.results.map(row=>card(row,lang)),total:count.total,page,pageSize:20,collection};
 }
 
@@ -109,10 +118,15 @@ export async function readPublicOverview(db:D1Database|undefined){
  const row=await db.prepare(`SELECT COUNT(*) records,COALESCE(SUM(${legacyOwned}),0) owned,COALESCE(SUM(c.wishlist=1),0) wishlist,COALESCE(SUM(c.acquisition_status='preordered'),0) preordered FROM v2_collection_items c LEFT JOIN v2_collection_management m ON m.collection_item_id=c.id LEFT JOIN notbgg_games n ON n.game_id=c.game_id WHERE ${active}`).first<{records:number;owned:number;wishlist:number;preordered:number}>();
  if(!row)throw new HttpError(503,'PUBLIC_DATA_UNAVAILABLE');return row;
 }
-/** Only identity keys, never all collection rows or raw metadata. */
+const staticBggIds=staticGames.filter(g=>g.bgg).map(g=>g.bggId);
+/** Only identity keys, never all collection rows or raw metadata. Static registrations are known
+ * without D1; only live entries need the qualification shared with the catalog CTE. */
 export async function readPublicBggIndex(db:D1Database){
- const result=await db.prepare(`${cte} SELECT id FROM bgg ORDER BY id LIMIT 20001`).bind(publicMetadataRegistry).all<{id:number}>();
- if(!result.success||result.results.length>20000)throw new HttpError(503,'PUBLIC_DATA_UNAVAILABLE');return result.results.map(r=>r.id);
+ const result=await db.prepare(`SELECT b.bgg_id id FROM bgg_games b WHERE b.cache_json IS NOT NULL AND b.last_success_at IS NOT NULL AND (${newQualification}) ORDER BY b.bgg_id LIMIT 20001`).all<{id:number}>();
+ if(!result.success||!Array.isArray(result.results))throw new HttpError(503,'PUBLIC_DATA_UNAVAILABLE');
+ const ids=[...new Set([...staticBggIds,...result.results.map(r=>r.id)])].sort((a,b)=>a-b);
+ if(result.results.length>20000||ids.length>20000)throw new HttpError(503,'PUBLIC_DATA_UNAVAILABLE');
+ return ids;
 }
 export async function publicBggRoute(db:D1Database|undefined,url:URL,id:number|null,lang:'en'|'zh-TW'){
  let data:Awaited<ReturnType<typeof readPublicBgg>>=null,unavailable=false;
