@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { classifyStoredComponents } from "../src/lib/component-classifier-adapter.ts";
 
-type MockRow = { kind: string; payload: string; total_rows: number };
+type MockRow = { kind: string; payload: string };
 type AssertTrue<T extends true> = T;
 export type AdapterAcceptsExistingD1Binding = AssertTrue<
     D1Database extends Parameters<typeof classifyStoredComponents>[0] ? true : false
 >;
 
 function row(kind: string, payload: Record<string, unknown>): MockRow {
-    return { kind, payload: JSON.stringify(payload), total_rows: 0 };
+    return { kind, payload: JSON.stringify(payload) };
 }
 
 function notes(legacyId = 7, type = "base") {
@@ -30,10 +30,6 @@ function fixture() {
     ];
 }
 
-function envelope(rows: MockRow[], total = rows.length) {
-    return rows.map(record => ({ ...record, total_rows: total }));
-}
-
 function mock(results: readonly unknown[], success = true) {
     const calls: string[] = [];
     let executions = 0;
@@ -48,7 +44,7 @@ function mock(results: readonly unknown[], success = true) {
 }
 
 test("one read statement loads the five real projections without limiting reverse evidence by requested IDs", async () => {
-    const db = mock(envelope(fixture()));
+    const db = mock(fixture());
     const [result] = await classifyStoredComponents(db, [41]);
     assert.equal(db.calls.length, 1);
     assert.equal(db.executions, 1);
@@ -58,7 +54,7 @@ test("one read statement loads the five real projections without limiting revers
         assert.match(sql, new RegExp("\\bFROM " + name + "\\b"));
     }
     assert.equal((sql.match(/\bUNION ALL\b/g) ?? []).length, 4);
-    assert.match(sql, /COUNT\(\*\) OVER \(\) AS total_rows\s+FROM evidence\s+LIMIT 10001\s*$/);
+    assert.match(sql, /SELECT kind, payload\s+FROM evidence\s+LIMIT 10001\s*$/);
     assert.doesNotMatch(sql, /;|\b(?:INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|PRAGMA|ATTACH)\b/i);
     assert.match(sql, /FROM v2_component_definitions\s+UNION ALL/);
     assert.match(sql, /legacy_table = 'collection_components' AND target_table = 'v2_component_definitions'/);
@@ -74,14 +70,8 @@ const scenarios: Array<{
     name: string;
     change: (rows: MockRow[]) => MockRow[];
     reason: Reason;
-    missingRows?: boolean;
 }> = [
     { name: "missing forward component map", change: rows => rows.filter((_, i) => i !== 4), reason: "LEGACY_MAP_MISSING" },
-    {
-        name: "omitted reverse component map invalidates the declared full snapshot",
-        change: rows => [...rows, row("map", { legacy_table: "collection_components", legacy_id: "7", target_table: "v2_component_definitions", target_id: 42 })],
-        reason: "EVIDENCE_UNAVAILABLE", missingRows: true,
-    },
     {
         name: "conflicting reverse component map with dangling V2 target",
         change: rows => [...rows, row("map", { legacy_table: "collection_components", legacy_id: "7", target_table: "v2_component_definitions", target_id: 42 })],
@@ -144,10 +134,10 @@ const scenarios: Array<{
     },
 ];
 
-for (const { name, change, reason, missingRows } of scenarios) {
+for (const { name, change, reason } of scenarios) {
     test(name, async () => {
-        const rows = envelope(change(fixture()));
-        const result = await classifyStoredComponents(mock(missingRows ? rows.slice(0, -1) : rows), [41]);
+        const rows = change(fixture());
+        const result = await classifyStoredComponents(mock(rows), [41]);
         assert.equal(result[0].classification, "UNKNOWN");
         assert.equal(result[0].reason, reason);
         assert.equal(result[0].canUseForInventory, false);
@@ -165,7 +155,7 @@ test("multiple definitions use one shared snapshot and retain independent result
         row("map", { legacy_table: "collection_items", legacy_id: "12", target_table: "v2_collection_items", target_id: 24 }),
         row("definition", { id: 53, collection_item_id: 24, notes: null }),
     ];
-    const db = mock(envelope([...fixture(), ...other]));
+    const db = mock([...fixture(), ...other]);
     const results = await classifyStoredComponents(db, [52, 53, 41, 52]);
     assert.equal(db.executions, 1);
     assert.deepEqual(results.map(r => [r.definitionId, r.classification, r.evidence.legacyProductType]), [
@@ -179,14 +169,14 @@ test("raw duplicate Notes keys reach the classifier unchanged", async () => {
     rows[0] = row("definition", {
         id: 41, collection_item_id: 23, notes: notes().slice(0, -1) + ',"legacy_id":7}',
     });
-    const [result] = await classifyStoredComponents(mock(envelope(rows)), [41]);
+    const [result] = await classifyStoredComponents(mock(rows), [41]);
     assert.equal(result.reason, "MIGRATION_NOTES_INVALID");
 });
 
 test("failed or malformed adapter reads make every requested definition unavailable", async () => {
     for (const db of [
-        mock(envelope(fixture()), false),
-        mock([{ kind: "definition", payload: "{", total_rows: 1 }]),
+        mock(fixture(), false),
+        mock([{ kind: "definition", payload: "{" }]),
         { prepare() { throw new Error("Unavailable"); } },
         { prepare() { return { async all() { throw new Error("Unavailable"); } }; } },
     ]) {
@@ -199,7 +189,7 @@ test("failed or malformed adapter reads make every requested definition unavaila
 test("over-limit evidence cannot produce a partial positive result", async () => {
     const [definition] = fixture();
     const evidence = Array.from({ length: 10001 }, () => definition);
-    const [result] = await classifyStoredComponents(mock(envelope(evidence)), [41]);
+    const [result] = await classifyStoredComponents(mock(evidence), [41]);
     assert.equal(result.reason, "EVIDENCE_UNAVAILABLE");
 });
 

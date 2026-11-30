@@ -125,6 +125,7 @@ test('B07, B14 and B15: isolated Miniflare page and rows_read before/after', asy
 
         let reads = 0;
         let classifications = 0;
+        let useHistoricalEvidenceProjection = false;
         let fail: 'progress' | 'evidence' | undefined;
         const measured = (result: D1Result) => {
             assert.equal(typeof result.meta.rows_read, 'number');
@@ -132,12 +133,17 @@ test('B07, B14 and B15: isolated Miniflare page and rows_read before/after', asy
         };
         const meteredDb = {
             prepare(sql: string) {
+                const isEvidence = sql.includes('WITH evidence(kind, payload) AS (');
+                // Keep the adopted B15/E18 percentages on their historical SQL baseline.
+                const measuredSql = isEvidence && useHistoricalEvidenceProjection
+                    ? sql.replace('SELECT kind, payload', 'SELECT kind, payload, COUNT(*) OVER () AS total_rows')
+                    : sql;
                 function wrap(statement: D1PreparedStatement): D1PreparedStatement {
                     return {
                         statement,
                         bind: (...args: unknown[]) => wrap(statement.bind(...args)),
                         async all() {
-                            if (sql.includes('COUNT(*) OVER () AS total_rows')) {
+                            if (isEvidence) {
                                 classifications++;
                                 if (fail === 'evidence') throw new Error('Injected evidence failure');
                             }
@@ -153,7 +159,7 @@ test('B07, B14 and B15: isolated Miniflare page and rows_read before/after', asy
                         },
                     } as unknown as D1PreparedStatement;
                 }
-                return wrap(db.prepare(sql));
+                return wrap(db.prepare(measuredSql));
             },
             async batch(statements: { statement: D1PreparedStatement }[]) {
                 if (fail === 'progress') throw new Error('Injected progress failure');
@@ -279,8 +285,10 @@ test('B07, B14 and B15: isolated Miniflare page and rows_read before/after', asy
                 revision: 0, actual: 3, countedOn: '2026-01-01',
             });
             if (index === 20 || index === 60) {
+                useHistoricalEvidenceProjection = true;
                 await measure(`${index + 1} managed components`, true);
                 await measureC2(managed.id, index + 1);
+                useHistoricalEvidenceProjection = false;
             }
         }
 

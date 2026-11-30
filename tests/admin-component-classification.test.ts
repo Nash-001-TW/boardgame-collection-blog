@@ -40,7 +40,6 @@ test('Admin component classification uses real Astro rendering and Access middle
     const auth = await accessFixture();
     let display = displayRows;
     let snapshot = globalRows;
-    let totalRows: number | undefined;
     let failure: 'display' | 'evidence' | undefined;
     const reads: string[] = [];
     const db = {
@@ -66,7 +65,7 @@ test('Admin component classification uses real Astro rendering and Access middle
                 if (failure === 'evidence') throw new Error('synthetic evidence failure');
                 return {
                     success: true,
-                    results: snapshot.map(row => ({ ...row, total_rows: totalRows ?? snapshot.length })),
+                    results: snapshot,
                 };
             } };
         },
@@ -142,7 +141,7 @@ test('Admin component classification uses real Astro rendering and Access middle
             failure = undefined;
         });
 
-        await t.test('10,000 rows can classify, while overflow and truncated rows fail closed', async () => {
+        await t.test('10,000 rows can classify, while overflow fails closed', async () => {
             const additional = Array.from({ length: 10_000 - globalRows.length }, (_, index) =>
                 evidence('collection', { id: 100 + index }));
             snapshot = [...globalRows, ...additional];
@@ -151,11 +150,6 @@ test('Admin component classification uses real Astro rendering and Access middle
             const overflow = await read();
             assert.match(overflow, /分類證據無法驗證/);
             assert.doesNotMatch(overflow, /歷史商品來源|已確認實體組件/);
-            snapshot = globalRows;
-            totalRows = snapshot.length + 1;
-            const truncated = await read();
-            assert.match(truncated, /待確認/);
-            assert.doesNotMatch(truncated, /歷史商品來源|已確認實體組件/);
         });
     } finally {
         auth.restore();

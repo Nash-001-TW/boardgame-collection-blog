@@ -42,7 +42,7 @@ test('public detail collection and sleeve projection from isolated synthetic SQL
             assert.equal((await handlePublicGameCollection(new Request('http://localhost/',{method:'POST'}),{DB:f.db},key)).status,405);
             assert.equal((await handlePublicGameCollection(new Request('http://localhost/'),{DB:f.db},'BGG:01')).status,400);
         });
-        await t.test('unavailable, truncated or invalid proof never confirms a card',async()=>{
+        await t.test('unavailable, over-limit or invalid proof never confirms a card',async()=>{
             const unavailable={prepare(sql:string){
                 if(sql.includes('WITH evidence'))return {all:async()=>({success:false,results:[]})};
                 return f.db.prepare(sql);
@@ -53,14 +53,20 @@ test('public detail collection and sleeve projection from isolated synthetic SQL
             assert.equal(result.componentVerificationUnavailable,true);
             const invalid=await readPublicGameCollection(f.db,key,'invalid signing key with at least thirty two bytes');
             assert.equal(invalid.requirements[0].component.status,'pending');
-            const truncated={prepare(sql:string){
-                if(sql.includes('WITH evidence'))return {all:async()=>{
-                    const original=await f.db.prepare(sql).all<Record<string,unknown>>();
-                    return {...original,results:original.results.map(row=>({...row,total_rows:10001}))};
-                }};
-                return f.db.prepare(sql);
-            }} as unknown as D1Database;
-            assert.equal((await readPublicGameCollection(truncated,key,f.secret)).requirements[0].component.status,'unavailable');
+            f.sqlite.exec('SAVEPOINT evidence_overflow');
+            try {
+                f.sqlite.exec(`
+                    WITH RECURSIVE extra(id) AS (
+                        VALUES(20000) UNION ALL SELECT id+1 FROM extra WHERE id<30000
+                    )
+                    INSERT INTO collection_items(id) SELECT id FROM extra
+                `);
+                const overflow=await readPublicGameCollection(f.db,key,f.secret);
+                assert.equal(overflow.requirements[0].component.status,'unavailable');
+                assert.equal(overflow.componentVerificationUnavailable,true);
+            } finally {
+                f.sqlite.exec('ROLLBACK TO evidence_overflow; RELEASE evidence_overflow');
+            }
         });
         await t.test('cross-collection evidence remains pending and only confirmed aliases combine records',async()=>{
             f.sqlite.exec('UPDATE v2_sleeve_requirements SET owned_copy_id=4 WHERE id=1');

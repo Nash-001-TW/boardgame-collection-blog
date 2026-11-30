@@ -34,6 +34,8 @@ const physicalProjection = `'id', d.id, 'collection_item_id', d.collection_item_
       LEFT JOIN v2_physical_component_sources p ON p.definition_id = d.id
       LEFT JOIN v2_collection_items c ON c.id = d.collection_item_id`;
 
+// The window count rereads the evidence roughly twice. LIMIT plus the
+// returned row count still rejects snapshots that exceed the limit.
 const evidenceSql = (physical: boolean) => /* sql */ `
     WITH evidence(kind, payload) AS (
         SELECT 'definition', json_object(
@@ -54,7 +56,7 @@ const evidenceSql = (physical: boolean) => /* sql */ `
         WHERE (legacy_table = 'collection_components' AND target_table = 'v2_component_definitions')
            OR (legacy_table = 'collection_items' AND target_table = 'v2_collection_items')
     )
-    SELECT kind, payload, COUNT(*) OVER () AS total_rows
+    SELECT kind, payload
     FROM evidence
     LIMIT ${maxEvidenceRows + 1}
 `;
@@ -79,7 +81,7 @@ function toSnapshot(rows: readonly unknown[], proofs: Map<number, PendingProof>)
     const legacyMaps: CompleteSnapshot["legacyMaps"][number][] = [];
 
     for (const row of rows) {
-        if (!isRecord(row) || row.total_rows !== rows.length || typeof row.payload !== "string") {
+        if (!isRecord(row) || typeof row.payload !== "string") {
             return unavailable;
         }
         const payload: unknown = JSON.parse(row.payload);

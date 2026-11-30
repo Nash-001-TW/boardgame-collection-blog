@@ -233,3 +233,6 @@
 | 2026-11-30 | P0C2-APPLY-A3A4 | 授權 0029 正式套用第 3、4 步（套用 1 次與唯讀對帳）；推送部署 C2 另行授權 | 使用者 | Claude Code 對話「執行 A3＋A4」 | 已授權（已執行，台北 14:25 套用，對帳通過） |
 | 2026-11-30 | P0C2-DEPLOY | 授權提交紀錄並推送 `main` 部署 R06-P0-C2（`f83600c`），連同 `39ac88c` 與套用紀錄；0029 已先正式套用 | 使用者 | Claude Code 對話「提交並推送」 | 已授權 |
 | 2026-11-30 | T23-UPDATE | #23 的 R06-P0-C1 存檔後原地更新已由使用者的正式清點通過；剩 P0-A 適用性切換與歷史，依 T23-DEFER 以後補 | 使用者 | Claude Code 對話「已清點，請確認」「有看到已確認」 | 已驗證 |
+| 2026-11-30 | EVIDENCE-READ-PLAN | Claude 完成組件證據查詢唯讀調查，提出選項 A～D 與 Q241～Q242（docs/component-evidence-read-plan-20261130.md），未授權實作 | 使用者 | Claude Code 對話「照建議做」 | 候選 |
+| 2026-11-30 | EVIDENCE-READ-AUTH | Q241 採 A、Q242 接受失去「成功但少列」的偵測；批准工作命令 `EVR-20261130-01`（docs/component-evidence-read-plan-20261130.md §6）交 Codex 本機實作，含修改 `component-classifier-adapter.ts` 的查詢與 `total_rows` 檢查及依賴它的測試。不含提交、推送、部署、正式 D1 | 使用者 | Claude Code 對話「採 A，交 Codex」 | 已授權 |
+| 2026-11-30 | EVIDENCE-READ-DEPLOY | 授權提交 `EVR-20261130-01` 並推送 `main` 部署（含 `bb4fb7c`）；不需 Migration | 使用者 | Claude Code 對話「提交並推送」 | 已授權 |
