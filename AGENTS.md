@@ -79,6 +79,7 @@ npm run astro -- dev status | logs | stop
 * **機密**：不得讀取、輸出或提交 `.env`、`.dev.vars`、`backups/`、資料庫匯出 `*.sql` 備份等檔案的內容。不得把 Token、密碼、Cookie、JWT、完整 AUD、Secret 寫進程式碼、文件、Git 或聊天。文件中只記變數名稱（如 `ACCESS_AUD`、`BGG_API_TOKEN`、`PHYSICAL_COMPONENT_SIGNING_KEY`）。
 * **認證**：任何登入／OAuth／MFA 由使用者親自完成。AI 只提供確切 URL 或命令、步驟與成功條件；不得要求使用者在聊天中貼上認證值。
 * **正式環境**：未取得明確授權，不得執行正式 D1 寫入、Migration、Cloudflare 設定變更、部署，或 P3／Stage 系列執行。每次授權只涵蓋該次工作單，不可延伸。
+* **API 讀取量**：除非必要測試，否則大量讀取 API 前須先取得使用者授權（DECISION_LOG API-READ-AUTH）。請求授權時說明目的、請求數與預估影響；不確定是否屬於「大量」或「必要測試」時先詢問。
 * **UI**：Admin 頁面須經使用者逐頁確認布局、欄位與流程後，才可修改 UI 或部署。Release-03 的功能／登入通過不代表設計已核准。
 * **依賴與設定**：未經指示不得升級框架、更換套件，或修改建置腳本、`wrangler.json`、CI/CD。
 * **介面契約**：修改公開函式簽章、API 回傳格式或資料庫 Schema 前，先列出受影響的呼叫端並取得確認。
