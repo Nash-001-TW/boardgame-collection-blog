@@ -82,6 +82,8 @@
 
 ## 7. 工作命令 `P0C1-20261126-01`：C1 讀取判定與 R06 頁首整盒進度（候選）
 
+> **2026-11-30：已由 §8 `P0C1-20261130-02` 取代**。本節從未授權、未執行，保留為歷史；§7.2 與 §7.4 仍由 §8 沿用。
+
 執行者：Codex（本機實作與測試）。依據：DECISION_LOG `R06-P0C-Q86～Q93`；本文件 §1、§3、§6。**不需要 Migration，不改任何寫入路徑**，正式套用時只需部署。
 
 ### 7.1 補充盤點（Claude，2026-11-26）
@@ -192,3 +194,256 @@
 - 讀取或複製 `.env`、`.dev.vars`、`backups/`、`*.sql` 備份。
 
 暫存資料放在 repo 外的系統暫存目錄，結束前自行清除；刪不掉時回報路徑。
+
+---
+
+## 8. 修訂版工作命令 `P0C1-20261130-02`（2026-11-30 已授權）
+
+> 狀態：2026-11-30 使用者「全採建議，交 Codex」，Q228～Q232 **已採納**，本命令**已授權**在本機實作（DECISION_LOG P0C1-AUTH）。取代 §7 的 `P0C1-20261126-01`（§7 保留為歷史，從未授權、未執行）。判定規格 §7.2（`box-v1`）與畫面規格 §7.4 **沿用**，本節只改下列差異；沒有改動已採納的 Q86～Q93。
+> 仍然不需要 Migration，不改任何寫入路徑與 API。執行者：Codex（本機、不連網）；審查與測試重跑由 Claude。
+
+### 8.1 為什麼要更新（Claude 靜態核對，2026-11-30）
+
+| 項目 | 2026-11-26 草稿 | 現況與影響 |
+| --- | --- | --- |
+| 更新方式 | 每次清點或適用性成功後，重新抓整頁 | 整頁會重跑分類證據查詢，正式統計平均約 **4,350 列／次**（11-26：152 次、66 萬列），另加頁面其他查詢；伺服器儲存本身也跑一次。推估每筆多讀約 5,000 列，清點 21 項約多 10 萬列 → **Q228** |
+| 分類 | 進度另外呼叫一次 `classifyStoredComponents` | 頁面已呼叫一次，但只傳有 `physical_creation_token` 的定義；U 需要**全部**定義。證據查詢的讀取量與傳入 ID 數無關（每次都讀全部定義），所以合併成一次呼叫即可，不多讀 → **Q229** |
+| #36 新增並清點 | 不存在 | `refreshComponentLists()` 已會抓新頁面並替換清點清單與組件清單；進度區塊也要從同一份新頁面替換，否則會過時 → **Q230** |
+| 清點清單精簡版（R06-COMPACT） | 不存在 | 進度區塊要放在 `[data-count-picker]` 與 `[data-count-list]` 附近，不可撐高每列，也不可改清點列版面 |
+| #37 組件照片 | 不存在 | 照片不影響判定；照片中繼資料讀取失敗不得影響進度 |
+| 適用性 | 同 | 沿用 `v2_component_applicability_current`；頁面已有 `readApplicabilityHistory`，進度另讀目前值 |
+| Migration 範圍 | 測試套用 0001～0026 | 改為 **0001～0028** |
+| C2 的 Migration 編號 | 0027 | 0027、0028 已使用；C2 屆時取 **0029 以後** |
+| 測試分工 | Codex 全跑 | Codex 沙箱 `tsx` 常以 `uv_os_get_passwd ENOMEM` 失敗；可用替代載入方式並註明，**由 Claude 以原 `tsx` 重跑才算已驗證** |
+| 正式資料 | 副本 0、組件 0 | 已有 #262、副本 #1 與組件（使用者上傳過 21 張照片）；組件數量與清點狀態未重新查詢 |
+
+### 8.2 決策 Q228～Q232（2026-11-30 已採納，全採 A）
+
+| 編號 | 項目 | A | B | 建議 |
+| --- | --- | --- | --- | --- |
+| Q228 | 儲存後怎麼更新進度 | 前端用**與伺服器相同的純函式**重算，只採用伺服器已回覆成功的清點值、日期與適用性；不再讀資料庫 | 每次成功後重抓整頁（原草稿） | **A**：不多讀。代價是另一分頁同時修改時，要重新整理才看得到；因此任何儲存失敗、結果未知、衝突或重抓失敗，都把區塊標為「可能不是最新，請重新整理」，且在重新整理前不顯示「完成」。伺服器首次輸出仍是唯一權威判定，寫入守衛不變。第三種做法（新增輕量讀取 API）要多一個介面，暫不建議 |
+| Q229 | 分類次數 | 頁面只分類一次，傳入該收藏全部定義 ID；清點清單仍只用原本那批 | 進度另外再分類一次 | **A**：B 每開一次頁面多讀約 4,350 列 |
+| Q230 | 新增組件（#36）後 | 使用 `refreshComponentLists()` 已抓回的新頁面，同時替換進度區塊與資料 | 不更新，等重新整理 | **A**：不增加請求 |
+| Q231 | 部分讀取失敗 | 進度資料讀取失敗時只有進度區塊顯示錯誤，頁面 200；分類證據不可用時，進度也顯示「暫時無法取得」，不顯示任何狀態 | 整頁 503 | **A**（同 §7.3）；既有共用讀取（收藏、定義、清點）失敗仍維持原本的 503 |
+| Q232 | 正式驗收 | 部署後與 #23 一起由你操作、Claude 唯讀確認 | 分開 | **A**：同一個收藏、同一個副本一次看完 |
+
+### 8.3 判定與資料流（差異）
+
+1. `src/lib/box-completion.ts` 分成兩層：
+   - 純函式 `evaluateBoxCompletion(input)`：不碰資料庫、不 import 伺服器模組，前後端共用；輸入副本狀態、分類結果、適用性、清點值，輸出 §7.2 的結果。
+   - `readBoxCompletionInput(db, collectionId)`：只讀副本、全部定義 ID、清點列（含 `inspection_status`、`counted_on`）、不適用目前值。**分類結果由呼叫端傳入**，本函式不分類。用 `db.batch()`，不用複合 SELECT。
+2. `PhysicalComponentsPanel.astro`：一次分類全部定義；進度輸入以 JSON 內嵌（`<` 需跳脫），只含**可操作副本**的 ID、狀態、N 的定義 ID、清點值、日期、適用性與 U 數；**不得內嵌** token、簽章、notes、操作人或證據內容。
+3. 前端：清點成功用回覆的 `countedOn` 與送出的 `actual` 更新；適用性成功用既有回覆更新；副本切換即時換算。`counted` 只代表伺服器已成功回覆。
+4. 標記過時（Q228）：逾時、`SERVICE_UNAVAILABLE`、衝突、`COMPONENT_NOT_APPLICABLE`、未知回應 → 顯示「可能不是最新」。之後同一列確認成功仍保留標記，直到頁面重新載入或 `refreshComponentLists()` 成功。
+5. 預期數量更正（D1）、退役、組件編輯：沿用既有重載流程，由伺服器重新判定。
+6. 收藏封存、沒有可清點副本、N=0、U>0、0 與 NULL、日期缺漏：完全依 §7.2。
+
+### 8.4 允許修改
+
+| 檔案 | 範圍 |
+| --- | --- |
+| `src/lib/box-completion.ts`（新增） | §8.3 第 1 點 |
+| `src/components/admin/PhysicalComponentsPanel.astro` | 一次分類、進度區塊、內嵌資料；既有輸出與行為不變 |
+| `src/lib/physical-component-admin-controller.ts` | 只限 §8.3 第 3～4 點與 Q230；清點、適用性、日期、D1 更正、#36、#37 的既有行為不變 |
+| `src/styles/admin-theme.css` | 必要時 |
+| `tests/box-completion.test.ts`（新增） | §8.5 |
+| `tests/physical-quantity-browser.mjs`、`tests/admin-collection-detail-browser.mjs` | 只增 |
+| `docs/P0C1-screenshots/` | 新增 |
+| 本文件 §8.7 | Codex 回報 |
+
+不得修改：§7.3 列出的禁止檔案，以及 `migrations/`、`component-photo*`、`public-*`、`relation-*`、`cross-layer-*`、`wrangler.json`、`astro.config.mjs`、middleware、依賴。超出範圍時停下回報。
+
+### 8.5 測試與驗收
+
+| 編號 | 情境 | 預期 |
+| --- | --- | --- |
+| B01 | N=M>0、U=0 | 完成；完成日期取最大值 |
+| B02 | 實點 0／NULL、`unchecked`／`needs_review` | 0 有效；其餘不計入 M |
+| B03 | 部分／全部不適用 | 不計入 N；全部時為「沒有可清點組件」 |
+| B04 | `LEGACY_PRODUCT`／`UNKNOWN`／實體但不可清點 | 前者不計；後兩者計入 U |
+| B05 | 售出、送出、遺失、未知、借出、封膜、收藏封存 | 依 §7.2；理由順序固定 |
+| B06 | 任一日期為 NULL | 完成但日期「未記錄」；不使用 `last_checked_at` |
+| B07 | 分類證據不可用、D1 讀取失敗 | 不回報狀態；只有進度區塊顯示錯誤 |
+| B08 | 伺服器結果與前端重算 | 同一輸入逐欄相同（用同一組案例測兩端） |
+| B09 | 存一筆清點 | 進度原地更新，**網路紀錄沒有新的 GET** |
+| B10 | 設為不適用／恢復 | 進度改變，完成與完成日期隨之出現／消失 |
+| B11 | 換副本 | 顯示各自進度，未存的輸入行為不變 |
+| B12 | 儲存逾時、衝突、未知結果 | 顯示「可能不是最新」，不顯示完成 |
+| B13 | #36 新增並清點、新增但清點失敗 | 進度與清單一起更新；失敗時不誤報 |
+| B14 | 內嵌資料 | 不含 token、簽章、notes、操作人；含 `<` 的名稱不會破壞頁面 |
+| B15 | 頁面讀取量 | 分類只執行一次；Miniflare 比對修改前後 `rows_read`，增加量要列出，**超過 300 列或 10% 就停下回報**。〔2026-11-30 修訂，P0C1-B15-REV：以正式規模合成資料（基準至少 3,500 列，約 20 與 60 個組件各一次）判定；極小資料只記錄，不當停止條件〕 |
+| B16 | 1440／768／375、中英文、鍵盤、`role=status` | 沒有橫向捲動；觸控 ≥44px；清點列高度不變 |
+| B17 | 既有功能 | `physical-quantity-browser`、`admin-collection-detail-browser` 既有項目全數通過 |
+
+- Node：`box-completion`，加上 P0B §7.6 的 18 個檔（改用 0001～0028）、`component-photo`、`migration-0025`。`tests/` 中已知過時項目（CURRENT_TASK #43）照實列出，不得為通過而改。
+- 瀏覽器：`physical-quantity`、`admin-collection-detail`、`sleeve-workflow`、`sleeve-shortage`、`admin-dashboard`；每支用全新空輸出資料夾。
+- `astro check` 維持 6 個既有錯誤；`npm run build`。
+- 截圖：1280／768／375 的「未完成」「完成」「可能不是最新」，英文 1280 一組，讀取失敗一張。使用者確認後才談提交。
+
+### 8.6 限制、部署與回退
+
+- 本機實作；不連網、不碰正式 D1、不提交、不推送、不部署；不做 worktree、`reset`、`clean`、`stash`；不讀 `.env`、`.dev.vars`、`backups/`、`*.sql` 備份。
+- 暫存放 repo 外；刪不掉的列出，由 Claude 清除。
+- 部署另行授權。正式抽查依 API-READ-AUTH，只開必要頁面。
+- 回退：只有讀取與顯示，回退部署即可。
+
+### 8.7 Codex 執行回報
+
+**2026-11-30（Asia/Taipei）｜首輪歷史紀錄。原 B15 口徑以極小樣本觸發停止，後續已依 P0C1-B15-REV 續作。**
+
+同一隔離 Miniflare D1 資料庫使用 Migration 0001–0028，內含兩個副本（一個可清點）、兩個定義（一個已確認）與一筆清點。以同一 R06 頁面比對基準 `6070e562` 的面板和工作樹面板。D1 `rows_read` 為 **40 → 48，+8 列（+20.00%）**，分類呼叫 **1 → 1**。20% 超過 10% 門檻。此數據來自合成資料，正式環境未量測。
+
+| 檔案 | 變更 |
+| --- | --- |
+| 新增 `src/lib/box-completion.ts` | 批次讀取、分類投影、前後端共用純判定 |
+| 新增 `tests/box-completion.test.ts` | 純判定、瀏覽器版 bundle 對照、隔離 D1 頁面量測與故障注入 |
+| 修改 `src/components/admin/PhysicalComponentsPanel.astro` | 全收藏一次分類、保留受控定義清單篩選、伺服器初始進度與精簡 JSON |
+| 修改 `src/lib/physical-component-admin-controller.ts` | 副本切換、成功回覆後重算、過時鎖定、沿用建立後清單刷新 |
+| 修改本文件 §8.7 | 本次回報 |
+
+刪除檔案、修改既有斷言或調整既有測試均為零。兩支瀏覽器測試擴充及截圖在 B15 停止點尚未完成。API、寫入路徑與 Schema 未改。
+
+| 編號 | 測試 | 結果 |
+| --- | --- | --- |
+| B01 | 完成且日期取最大值 | 已執行通過 |
+| B02 | 0、NULL、非 checked、無效數量 | 已執行通過（非 checked 共用投影旗標案例，兩個 DB 狀態未逐一播種） |
+| B03 | 部分／全部不適用 | 已執行通過（純判定） |
+| B04 | 三類分類與不可清點的實體 | 已執行通過 |
+| B05 | 封存、退出、未知、借出及原因順序 | 已執行通過（判定）；封膜照常判定的獨立案例未涵蓋。B14 有驗證封膜副本不進頁面 JSON |
+| B06 | 日期缺漏 | 已執行通過（完成日期為 null）；畫面文字未涵蓋 |
+| B07 | 證據與進度讀取失敗 | 已執行通過（均為 200、顯示暫時無法取得、保留清點清單、沒有進度資料） |
+| B08 | 同案例逐欄比較伺服器模組和瀏覽器 esbuild bundle | 已執行通過（包含 JSON 往返，不含瀏覽器事件整合） |
+| B09 | 成功後原地更新、零 GET | 未執行；瀏覽器斷言尚未新增 |
+| B10 | 適用性來回與完成日期 | 未執行 |
+| B11 | 切換副本及未儲存輸入 | 未執行 |
+| B12 | 過時提示與後續成功維持鎖定 | 未執行 |
+| B13 | 新增並清點與新增後清點失敗 | 未執行 |
+| B14 | JSON 精簡與含 `</script>` 名稱 | 已執行通過（頁面與 JSON 斷言） |
+| B15 | 隔離 Miniflare 完整頁面讀取量 | 已執行未通過，40 → 48 列（+20.00%） |
+| B16 | 版面、鍵盤、觸控與雙語 | 未執行 |
+| B17 | 既有瀏覽器功能 | 未執行 |
+
+- `node --import tsx --test tests/box-completion.test.ts` 結束碼 1，`uv_os_get_passwd returned ENOMEM`，測試未開始。
+- `node --experimental-transform-types --import <data: 解析器> --test tests/box-completion.test.ts` 結束碼 1。Node 24 的記憶體內 `registerHooks` 解析器為無副檔名的相對匯入補上 `.ts`。結果為 2 通過、1 失敗，失敗訊息為 `B15 exceeded the adopted read budget`，同組 B07、B14 斷言先於門檻斷言執行完畢。Claude 原版 tsx 重跑未執行。
+- `npx --no-install astro check` 首輪結束碼 1，403 檔、8 錯誤、0 警告、28 提示。其中兩個本次型別錯誤已在 B15 前修正（狀態的字面型別與 DOM append 型別），修正後未重跑，最終 6 錯誤基準未驗證。
+- P0B 18 檔、照片和 Migration 0025 回歸、五支瀏覽器腳本、`npm run build`、截圖均未執行。build 的 prebuild 含 Wrangler types，留待 Claude 在確認本機設定後執行。
+
+停止後的未決事項是如何在不變更已採納讀取規則的前提下達到 B15 門檻。清點、適用性、D1 更正、照片、清點列高度與刷新流程的瀏覽器回歸尚未確認。未執行完整測試驗證。未提交、未推送、未部署。替代載入器無暫存檔，Miniflare 目錄已由 fixture 清理。
+
+最終 `git diff --check` 結束碼 0，只有 Git 的 safe.directory 與換行提示。Astro check 更新本機生成檔 `.astro/content.d.ts`、`.astro/types.d.ts`，兩檔保留。
+
+#### 2026-11-30（Asia/Taipei）｜P0C1-B15-REV 續作結果
+
+本機實作及 B01–B17 已執行通過。五支 Edge 腳本結束碼皆為 0。Node 回歸保留兩個已知 Migration 0026 斷言失敗，build 未執行。Claude 原版 tsx 重跑與正式環境驗收尚待進行。
+
+| 檔案 | 變更 |
+| --- | --- |
+| 新增 `src/lib/box-completion.ts` | 批次讀取、分類投影、前後端共用判定 |
+| 新增 `tests/box-completion.test.ts` | 判定、前後端逐欄比對、D1 資料庫與讀取量案例 |
+| 修改 `src/components/admin/PhysicalComponentsPanel.astro` | 一次分類、進度、內嵌 JSON、進度區專用空白樣式 |
+| 修改 `src/lib/physical-component-admin-controller.ts` | 回覆確認後重算、副本切換、過時鎖定、清單刷新 |
+| 修改 `tests/physical-quantity-browser.mjs`、`tests/admin-collection-detail-browser.mjs` | 增加整盒進度情境與斷言 |
+| 新增 `docs/P0C1-screenshots/` | 11 張 PNG。中文未完成、完成、過時各三種寬度，英文及讀取失敗各一張 |
+| 修改本文件 §8.7 | 本機驗收回報 |
+
+沒有刪除檔案。既有回歸斷言均保留。依 P0C1-B15-REV，原先對極小樣本的增量斷言改為記錄值，將 300 列與 10% 的門檻套用於基準至少 3,500 列的兩次正式規模合成量測。新瀏覽器日期斷言先正規化 HTML 排版空白，再比較重算和重載日期。原有適用性對話框 helper 新增可選的列選擇器，原呼叫和斷言保持原樣。截圖審查發現全站狀態樣式保留縮排，已在進度區局部改用正常空白規則並重拍。清點列高度在瀏覽器實測相同。
+
+| B | 測試 | 結果 |
+| --- | --- | --- |
+| B01 | N=M>0、U=0、完成日期取最大值 | 已執行通過 |
+| B02 | 0、NULL、無效數量，D1 各自播種 unchecked 和 needs_review | 已執行通過 |
+| B03 | 部分／全部不適用 | 已執行通過 |
+| B04 | LEGACY_PRODUCT、UNKNOWN、不可清點的實體 | 已執行通過 |
+| B05 | 退出、未知、借出、封膜、封存與理由順序 | 已執行通過。獨立封膜副本在 box-v1 判定可完成，頁面省略其資料 |
+| B06 | 舊清點缺日期，雙語可見「未記錄」 | 已執行通過 |
+| B07 | 注入證據與進度讀取失敗，頁面 200、清點清單可用 | 已執行通過 |
+| B08 | 同組案例經伺服器模組與瀏覽器版 bundle 逐欄比對 | 已執行通過 |
+| B09 | 清點成功原地重算，CDP 網路紀錄零新增 GET | 已執行通過 |
+| B10 | 設為不適用及恢復，完成與日期出現／消失，兩次零新增 GET | 已執行通過 |
+| B11 | 切換副本更新進度，沿用確認與未存輸入行為 | 已執行通過 |
+| B12 | 逾時、SERVICE_UNAVAILABLE、衝突、COMPONENT_NOT_APPLICABLE、未知回應 | 已執行通過。同列成功重試仍過時，重載或成功刷新清單後恢復 |
+| B13 | 建立並清點、建立後清點失敗 | 已執行通過。成功使用原有一次頁面 GET 刷新，清點失敗保留未清點 |
+| B14 | 精簡 JSON、排除敏感欄位與含 `</script>` 的名稱 | 已執行通過 |
+| B15 | Miniflare 完整頁面基準與新版讀取量 | 已執行通過，數據如下 |
+| B16 | 雙語、1440／768／375、鍵盤、live region、對比、44px 和列高度 | 已執行通過。真實報讀器未實測 |
+| B17 | physical-quantity、admin-collection-detail 及照片模式既有流程 | 已執行通過 |
+
+| B15 合成資料 | 變更前 | 變更後 | 增加 | 分類呼叫 |
+| --- | ---: | ---: | ---: | --- |
+| 極小，僅記錄 | 40 | 48 | 8（20.00%） | 1 → 1 |
+| 21 個受控組件 | 3,839 | 3,910 | 71（1.85%） | 1 → 1 |
+| 61 個受控組件 | 4,279 | 4,470 | 191（4.46%） | 1 → 1 |
+
+B15 採 Migration 0001–0028 的同一隔離 Miniflare D1、同一頁面與基準面板 `6070e562`。量測前加入 264 筆 V2 收藏、178 筆分散定義、264 筆副本、256 筆 V1 收藏、434 筆對照，受控組件透過現有服務建立及清點。
+
+| 指令 | 實際輸出 |
+| --- | --- |
+| `node --import tsx --test tests/box-completion.test.ts`（首輪） | 結束碼 1，`uv_os_get_passwd returned ENOMEM`，測試未開始 |
+| `node --experimental-transform-types --import <data: 解析器> --test tests/box-completion.test.ts` | 結束碼 0，3 通過、0 失敗 |
+| 同一 Node 載入方式，`--test` 加上 P0B §7.6 全部 18 檔及 `tests/component-photo.test.ts`、`tests/migration-0025.test.ts` | 結束碼 1，231 通過、2 失敗。兩項皆在 `migration-0026.test.ts:22`，production upgrade 和 filename order 預期檔案只到 0026，實際含 0027、0028 |
+| `node tests/physical-quantity-browser.mjs <新輸出目錄>` | 結束碼 0，原 15 項及後續日期、建立與 B09–B13、B16 均輸出 PASS |
+| `node tests/physical-quantity-browser.mjs <新輸出目錄> --photos` | 結束碼 0，5 個照片檢查輸出 PASS |
+| `node tests/admin-collection-detail-browser.mjs <新輸出目錄>` | 結束碼 0，`Checks passed: 74` |
+| `node --experimental-transform-types --import <data: 解析器> tests/sleeve-workflow-browser.mjs <新輸出目錄>` | 結束碼 0，5 組 PASS |
+| `node tests/sleeve-shortage-browser.mjs <新輸出目錄>` | 結束碼 0，`8 shortage browser checks passed.` |
+| `node tests/admin-dashboard-browser.mjs <新輸出目錄>` | 結束碼 0，`7 browser checks passed` |
+| `npx --no-install astro check` | 結束碼 1，404 檔、6 個既有錯誤、0 警告、28 提示 |
+| `git diff --check` | 結束碼 0 |
+| `npm run build` | 未執行。本機有環境檔，無法確認 prebuild 的 Wrangler types 會避開機密檔 |
+
+替代載入器使用 Node 24 的 `registerHooks`，原解析器對無副檔名的相對匯入拋出 `ERR_MODULE_NOT_FOUND` 時補上 `.ts`。五支瀏覽器腳本均以本機 Edge、隔離 SQLite、loopback 及各自全新的輸出目錄執行。完整 Node 回歸仍是 231／233，Claude 需重跑。API、寫入路徑與 Schema 未改。未提交、未推送、未部署。
+
+Astro 更新的生成檔為 `.astro/content.d.ts`、`.astro/types.d.ts`。替代載入器無檔案，Miniflare 在測試結束時清理。沙盒拒絕遞迴清理命令，下列是尚存的瀏覽器產物目錄（皆位於 `D:\TEMP`）：
+
+- `P0C1-admin-collection-detail-04ce3030-d9d4-459d-b6a3-ffd0b8a91b63`
+- `P0C1-admin-dashboard-a6650813-1eea-4cb5-a064-f0e45721a7e4`
+- `P0C1-detail-reviewed-58b37285-a38a-4f5e-8274-0cc8403441da`
+- `P0C1-photos-3e07f028-39d3-4141-a9f7-33bda73a733e`
+- `P0C1-physical-final-bdc96412-6797-4321-b55d-7f2fe6d75502`
+- `P0C1-physical-layout-51bce19e-1d2a-4892-befe-87684c37ba5e`
+- `P0C1-physical-quantity-dbaa1c34-48a3-46da-9ad4-1cfee749e548`
+- `P0C1-physical-retry-a775bf9e-dc05-45c6-aba3-e09776cef8c2`
+- `P0C1-physical-reviewed-d44c5dac-70dc-478b-b119-29357c495485`
+- `P0C1-sleeve-shortage-b5a9caa3-4d4d-4861-a8e9-a8c35e351f49`
+- `P0C1-sleeve-workflow-14a44128-3495-401c-80fe-80e7e4710451`
+
+#### 2026-11-30（Asia/Taipei）｜第一次審查退回三項修正
+
+三項修正已實作並在本機重跑指定驗證。新增、編輯、指派失敗或結果不明時，整盒進度標為可能過時。D1 更正結果不明或因狀態變更遭拒也會標記過時。現有重載流程與儲存通知保留。未提交、未推送、未部署。
+
+| 修改檔案 | 變更與驗證 |
+| --- | --- |
+| `src/components/admin/PhysicalComponentsPanel.astro` | 無可清點副本時只分類既有受控定義。有可清點副本時以全部定義分類一次 |
+| `src/lib/physical-component-admin-controller.ts` | 補上儲存失敗過時標記。刷新抓頁前記錄變更序號與在途操作，有重疊時仍替換清單，進度保持過時 |
+| `tests/box-completion.test.ts` | 新增同一未受控收藏的封膜／解封案例，分別斷言證據查詢 0／1 次。封膜時沒有進度區塊，解封後顯示 U=1 |
+| `tests/physical-quantity-browser.mjs` | 新增已提交但回覆逾時的新增、遭拒編輯，以及快照與未知清點結果／在途清點重疊的案例。既有 D1 更正逾時及狀態變更測試增加過時斷言 |
+| 本文件 §8.7 | 將首輪停止文字標成歷史紀錄，追加本次結果 |
+
+既有斷言均保留。新增的瀏覽器案例從完成狀態確認儲存失敗會隱藏完成日期，並在釋放刷新回覆後檢查清單確實換新、進度仍過時。指派走與編輯共用的失敗分支，本輪未新增獨立的指派失敗注入。原 11 張截圖狀態未受三項修正影響，保留原檔。本輪未新增或刪除原始檔案。
+
+| Miniflare R06 頁面（基準 `6070e562` → 本輪） | `rows_read` | 證據查詢 |
+| --- | ---: | ---: |
+| 只有未受控定義、無可清點副本 | 15 → 15 | 0 → 0 |
+| 極小樣本，僅記錄 | 40 → 48（+8，20.00%） | 1 → 1 |
+| 21 個受控組件 | 3,839 → 3,910（+71，1.85%） | 1 → 1 |
+| 61 個受控組件 | 4,279 → 4,470（+191，4.46%） | 1 → 1 |
+
+同一未受控收藏解封後測得 1 次證據查詢。兩組正式規模 B15 合成量測仍符合門檻。
+
+| 本輪指令 | 實際輸出 |
+| --- | --- |
+| `node --import tsx --test tests/box-completion.test.ts` | 結束碼 1，`uv_os_get_passwd returned ENOMEM`，測試未開始 |
+| `node --experimental-transform-types --import <記憶體內相對匯入解析器> --test tests/box-completion.test.ts` | 結束碼 0，3 通過、0 失敗 |
+| `node tests/physical-quantity-browser.mjs <新目錄>` | 結束碼 0。原 15 項及日期、建立、B09–B13、B16 通過，新增兩組 review 檢查均輸出 PASS |
+| `node tests/physical-quantity-browser.mjs <新目錄> --photos` | 結束碼 0，5 項 PASS |
+| `node tests/admin-collection-detail-browser.mjs <新目錄>` | 結束碼 0，74 項通過 |
+| `node --experimental-transform-types --import <記憶體內相對匯入解析器> tests/sleeve-workflow-browser.mjs <新目錄>` | 結束碼 0，5 組 PASS |
+| `npx --no-install astro check` | 結束碼 1，404 檔、6 個基準錯誤、0 警告、28 提示 |
+| `git diff --check` | 結束碼 0 |
+
+Claude 在本次修正前以原版 tsx 重跑 234／236，兩項為 Migration 0026 寫死 26 檔的既有失敗。本輪未重跑完整 Node 回歸、build 或正式環境驗收。API、寫入路徑及 Schema 未改。替代載入器沒有建立檔案，Miniflare 暫存已由 fixture 清理。Astro 生成檔 `.astro/content.d.ts`、`.astro/types.d.ts` 保留。除先前列出的目錄，本輪新增的瀏覽器暫存如下：
+
+- `D:\TEMP\P0C1-review-physical-quantity-c1f2c744-be44-48f2-bd57-60b0bf75bab8`
+- `D:\TEMP\P0C1-review-physical-quantityphoto-803943e1-4500-4a58-af68-7a22fc9168d0`
+- `D:\TEMP\P0C1-review-admin-collection-detail-c87b5f77-ee4b-4354-a3ce-2f63570ef45c`
+- `D:\TEMP\P0C1-review-sleeve-workflow-ff0d06a4-2f61-44d2-9940-e6316983f2a8`

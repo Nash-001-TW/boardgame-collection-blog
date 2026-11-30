@@ -216,3 +216,7 @@
 | 2026-11-30 | XREL-D-AUTH | Q216～Q227 全部採建議（含 Q222 對 Q172 的例外、Q226 不納入項目 9）；批准工作命令 XREL-D-20261130-01（規劃 §17）交給 Codex 在本機實作，包含 `POST /api/admin/bgg` 新增 `save-with-game`、`add-game` 兩個動作與錯誤碼。不含 Migration、`wrangler.json`、middleware、公開頁、正式 D1、提交、推送、部署 | 使用者 | Claude Code 對話「全採建議，交 Codex」 | 已授權 |
 | 2026-11-30 | XREL-D-COMMIT | 使用者在收到截圖與修改說明後授權本機提交 #46 D（XREL-D-20261130-01）；不含推送、部署與正式補建 #264／#265 | 使用者 | Claude Code 對話「提交變更」 | 已授權 |
 | 2026-11-30 | XREL-D-DEPLOY | 使用者依 DEPLOY-01 授權推送 `main`，部署 #46 D（`7621a26`），並一起推送 `b97fe43`、`cb3f77a` 與本筆文件；不需要 Migration，不含正式補建 #264／#265 | 使用者 | Claude Code 對話「推送部署」 | 已授權 |
+| 2026-11-30 | R06-P0C1-REV | Claude 更新 R06-P0-C1 工作命令為 `P0C1-20261130-02`，取代從未授權的 `P0C1-20261126-01`（docs/R06-P0C-box-completion-plan-20261126.md §8），新增 Q228～Q232；已採納的 Q86～Q93 不變。未授權實作 | 使用者 | Claude Code 對話「更新工作命令」 | 候選 |
+| 2026-11-30 | P0C1-AUTH | Q228～Q232 全部採 A；批准工作命令 `P0C1-20261130-02`（docs/R06-P0C-box-completion-plan-20261126.md §8）交給 Codex 在本機實作。不含 Migration、寫入路徑、API、`wrangler.json`、middleware、正式 D1、提交、推送、部署 | 使用者 | Claude Code 對話「全採建議，交 Codex」 | 已授權 |
+| 2026-11-30 | P0C1-B15-REV | 修訂 `P0C1-20261130-02` §8.5 B15：門檻（300 列或 10%）改以正式規模合成資料判定（基準至少 3,500 列，約 20 與 60 個組件各一次），極小資料只記錄；同意 Codex 繼續完成本機實作 | 使用者 | Claude Code 對話「同意，繼續」 | 已採納 |
+| 2026-11-30 | P0C1-DEPLOY | 使用者在收到截圖後依 DEPLOY-01 授權提交並推送 `main`，部署 R06-P0-C1（`P0C1-20261130-02`），並一起推送 `6070e56` 與相關文件；不需要 Migration | 使用者 | Claude Code 對話「提交並推送」 | 已授權 |
