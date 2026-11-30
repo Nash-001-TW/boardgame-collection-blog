@@ -692,3 +692,55 @@ repo 外暫存與完整日誌：D:/temp/P0C2-20261130-01-e512600c45a44c278ee7d99
 - E18 讀取量數字取自 Codex 回報，對應斷言由 Claude 以原 `tsx` 重跑通過；正式讀取量未量測。
 - `v2_box_completion_current.generation` 存寫入後的世代（§9.4 原文為判定所依據的世代；准入守衛仍比對寫入前世代）。
 - 0029 SHA-256：`9508def408e0245c74332ce0d1615d3c227447e3b240676f0787182dca22574a`。正式尚未套用；套用前不得推送。
+
+### 9.12 正式套用 0029（P0C2-APPLY，比照 0026，每步另行授權）
+
+#### A1 唯讀預檢（2026-11-30，Claude 執行，使用者授權「開始唯讀預檢」）：通過
+
+遠端操作：Metadata 1 次（`wrangler deployments status`）、唯讀 SELECT 2 次，各讀 1,976 列，寫入 0。第 1 次用 `--file`，Wrangler 在遠端只回統計、不回結果（會上傳該唯讀查詢檔），因此改用 `--command` 再查一次。
+
+| 項目 | 預期 | 實際 |
+| --- | --- | --- |
+| 流量版本 | `316e0758`（P0-C1） | `316e0758`，100% |
+| `d1_migrations` | 28 筆，最後 0028，沒有 0029 | 28，`0028_collection_game_changes.sql`，0029 為 0 |
+| 0029 物件 | 0 | 0 |
+| 依賴的表與檢視 | 5 個 | 5 |
+| `v2_copy_components` 欄位 | 9 個，所需 4 個都在 | 9／4 |
+| `v2_component_definitions` 所需欄位 | 3 個 | 3 |
+| 外鍵違反 | 0 | 0 |
+| 基準值 | — | schema 物件 295；清點 21、副本 4、定義 199、收藏 260、適用性事件 0；世代列 260、總和 349 |
+
+尚待確認：使用者在 A2～A4 期間沒有其他 D1 變更或部署；`sqlite_schema` 的 STRICT 與延後外鍵相容性已由隔離 Miniflare 驗證（E16），正式環境要到 A3 才會實際執行。
+
+#### A2 備份與本機預演（2026-11-30，Claude 執行，使用者授權「開始 A2」）：通過
+
+- **官方 Export 1 次**（唯讀）：`D:/CodexHome/private-0029-backup-26692a19937b/boardgame-collection-db-before-0029.sql`，2,229,346 bytes，SHA-256 `d88cfacf9dde204cb09fa60e97dfbfb98f5173c0c828d91d3349e7de49be7b5d`。資料夾在專案外，已停用繼承，只有目前使用者有 FullControl；不加入 Git。備份內容與下載連結沒有輸出。
+- **套用檔**：採 Git 內的 0029（LF，SHA-256 `95ed258ddf36441abac6627a46ba8b52db93de7572932c8da54dfa87332d6876`）＋ `INSERT INTO d1_migrations(name) VALUES ('0029_box_completion_events.sql');`，合併後 SHA-256 `a5c38d63f330b2dd1a8f94b3c3c313ba2196a326ac3b8dc4be4d9c698f22810b`。放在 scratchpad，A3 用同一份。
+- **還原後**與 A1 一致：ledger 28、最後 0028、清點 21、副本 4、定義 199、收藏 260、世代總和 349。schema 294，正式 295，差 1 個是 D1 內部表 `_cf_KV`。
+- **在交易中套用成功**：ledger 29；schema 294 → 311（正好多 17 個 0029 物件，含自動索引），正式環境預期 295 → 312。既有 55 張表的資料雜湊與既有 schema 雜湊都不變；新表 0 筆。
+- 重複套用被拒，ledger 仍是 29。`foreign_key_check` 0，`integrity_check` ok。
+- **寫入測試**（記憶體資料庫，結束即丟棄）19／19 符合預期，包含：舊版清點語句可寫入；跳號、重複請求鍵、跨收藏、錯誤轉換順序、缺少轉換事件、事件與判定改刪全部被拒；事件＋轉換＋目前判定同批可寫入。
+
+遠端操作：Export 1 次，寫入 0。
+
+#### A3 正式套用（2026-11-30，Claude 執行，使用者授權「執行 A3＋A4」）
+
+- 套用前再次確認：套用檔 SHA-256 `a5c38d63…810b`、流量 `316e0758`、A1 的基準值全部未變（SELECT 1 次）。
+- 台北 14:25:19～14:25:27 執行 `wrangler d1 execute boardgame-collection-db --remote --json --yes --file <套用檔>`，**正式寫入只有這 1 次**，沒有使用 `migrations apply`。
+- 結果：結束碼 0、`success: true`、14 個查詢、寫入 23 列、`last_row_id` 29；資料表 56 → 59；D1 大小 2.06 MB。
+
+#### A4 套用後唯讀對帳（2026-11-30）：通過
+
+| 項目 | 預期 | 實際 |
+| --- | --- | --- |
+| `d1_migrations` | 29，最後 0029，0029 共 1 筆 | 29、`0029_box_completion_events.sql`、1 |
+| schema 物件 | 312 | 312 |
+| 0029 物件／觸發器 | 17／9（與預演相同） | 17／9 |
+| 新表資料 | 0 | 0 |
+| 清點／副本／定義／收藏／適用性事件 | 21／4／199／260／0 | 相同 |
+| 世代列／總和 | 260／349 | 相同 |
+| 外鍵違反 | 0 | 0 |
+
+網站抽查 7 條：`/`、`/collection`、`/games`、`/games/bgg/404893` 回 200；`/admin`、`/admin/collection/262/components`、`/api/admin/auth-check` 回 302。流量仍是 `316e0758`。
+
+遠端操作合計（A1～A4）：Metadata 3、SELECT 4、Export 1、正式寫入 1、HTTP 7。**C2 程式尚未部署**，現行程式不會寫事件。
