@@ -734,6 +734,10 @@ try {
     const datePicker = '[data-count-date]';
     const savedDate = row + ' [data-counted-on]';
     const saveCount = countForm + ' [data-count-save]';
+    const countButton = selector => evaluate(selector => {
+        const button = document.querySelector(selector);
+        return [button.textContent.trim(), button.disabled, button.dataset.variant];
+    }, selector);
     const historical = '2026-01-04';
     const dateShots = join(output, 'P0B-screenshots');
     const taipeiToday = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei',
@@ -745,6 +749,7 @@ try {
     assert.deepEqual(initial.slice(0, 4), [taipeiToday, '2000-01-01', taipeiToday, '清點日期']);
     assert.ok(initial[4] >= 44);
     assert.equal(await text(savedDate), '2026-01-05', 'restoring applicability preserves the date');
+    assert.deepEqual(await countButton(saveCount), ['再次確認', false, 'secondary']);
     const setField = (selector, value) => evaluate(([selector, value]) => {
         const input = document.querySelector(selector);
         input.value = value;
@@ -1023,6 +1028,7 @@ try {
     await saveBox(1);
     const busyRetry = boxForm + ' [data-count-retry]';
     await until(() => visible(busyRetry), 'count busy retry visible');
+    assert.deepEqual(await countButton(boxForm + ' [data-count-save]'), ['儲存', true, 'primary']);
     const busyCount = submittedAs('count').at(-1);
     for (const width of [375, 768, 1280]) await boxShot('zh-busy', width, busyRetry);
     await click(busyRetry);
@@ -1094,6 +1100,7 @@ try {
         const current = Number(await text(boxRow + ' [data-count-current]'));
         await saveBox(current + 1);
         await boxText(stale);
+        assert.deepEqual(await countButton(boxForm + ' [data-count-save]'), ['儲存', true, 'primary']);
         assert.equal(await visible(dates), false);
         assert.equal(await visible(progress + ' [data-box-summary] strong'), false);
         if (['timeout', 'SERVICE_UNAVAILABLE', 'unknown'].includes(failure)) {
@@ -1112,11 +1119,13 @@ try {
     await boxText(/3／3.*完成只代表/s);
     assert.deepEqual(browserGets.slice(refreshStart), [boxPage]);
     assert.equal(await text(createdRow('Box newly counted') + ' [data-count-current]'), '2');
+    assert.deepEqual(await countButton(createdRow('Box newly counted') + ' [data-count-save]'), ['儲存', true, 'primary']);
     await fillCreate('Box newly uncounted', 2);
     rejectCreateCount = true;
     await submitCreate('Box newly uncounted');
     await boxText(/3／4.*未完成/s);
     assert.equal(await text(createdRow('Box newly uncounted') + ' [data-count-current]'), '未清點');
+    assert.deepEqual(await countButton(createdRow('Box newly uncounted') + ' [data-count-save]'), ['儲存', true, 'primary']);
     pass('B13 create refresh clears the stale mark and counts only a confirmed initial count');
 
     await cdp('Page.navigate', { url: boxPage + '&lang=en' });
@@ -1200,6 +1209,7 @@ try {
     nextBoxCount = 'hold-success';
     await saveBox(Number(await text(boxRow + ' [data-count-current]')) + 1);
     await until(() => releaseBoxCount, 'count reply is still in flight');
+    assert.deepEqual(await countButton(boxForm + ' [data-count-save]'), ['儲存', true, 'primary']);
     await beginHeldRefresh('Box refresh overlapped a confirmed count');
     await finishHeldRefresh('Box refresh overlapped a confirmed count');
     releaseBoxCount();
@@ -1263,6 +1273,163 @@ try {
     await submitCreate('Replayed counted');
     assert.match(await text(createStatus), /這筆組件已建立並清點過/);
     pass('E19 count replay, matching applicability retry, history failure isolation and replayed create conflicts');
+
+    fixture.sqlite.exec(`
+        INSERT INTO v2_collection_items(id,display_name,acquisition_status) VALUES(3,'Reconfirm fixture','owned');
+        INSERT INTO v2_owned_copies(id,collection_item_id,copy_label,seal_status)
+            VALUES(5,3,'First','unsealed'),(6,3,'Second','unsealed');
+    `);
+    const seedReconfirm = async (name, copyId, actual, countedOn) => {
+        const { id } = await writePhysicalComponent(fixture.db, fixture.secret, 'fixture', 'create-' + name, {
+            action: 'create', collectionId: 3, name, type: 'token', unit: 'piece', expected: 2, confirmed: true,
+        });
+        await writePhysicalComponent(fixture.db, fixture.secret, 'fixture', 'count-' + name, {
+            action: 'count', definitionId: id, definitionRevision: 1, copyId, revision: 0, actual, countedOn,
+        });
+        return id;
+    };
+    const reconfirmId = await seedReconfirm('Markers', 5, 0, '2026-01-04');
+    await seedReconfirm('Tiles', 5, 2, '2026-01-03');
+    fixture.sqlite.prepare(`INSERT INTO v2_copy_components
+        (owned_copy_id, component_definition_id, actual_quantity, inspection_status, count_revision)
+        VALUES(6, ?, 0, 'checked', 0)`).run(reconfirmId);
+    const reconfirmPage = origin + '/admin/collection/3/components?copy=5';
+    const markers = createdRow('Markers');
+    const markerSave = markers + ' [data-count-save]';
+    const markerActual = markers + ' [name="actual"]';
+    const tileSave = createdRow('Tiles') + ' [data-count-save]';
+    const reconfirm = ['再次確認', false, 'secondary'];
+    const disabledSave = ['儲存', true, 'primary'];
+    const enabledSave = ['儲存', false, 'primary'];
+    const ready = async (url, label) => {
+        await cdp('Page.navigate', { url });
+        await until(async () => (await countButton(markerSave))[0] === label, label);
+    };
+    await ready(reconfirmPage, '再次確認');
+    assert.deepEqual(await countButton(markerSave), reconfirm);
+    await setField(markerActual, '1');
+    assert.deepEqual(await countButton(markerSave), enabledSave);
+    await setField(markerActual, '');
+    assert.deepEqual(await countButton(markerSave), disabledSave);
+    await setField(markerActual, '0');
+    assert.deepEqual(await countButton(markerSave), reconfirm);
+    await setField(datePicker, '2026-01-04');
+    assert.deepEqual(await countButton(markerSave), disabledSave);
+    await setField(datePicker, '');
+    assert.deepEqual(await countButton(markerSave), disabledSave);
+    await setField(datePicker, taipeiToday);
+    assert.deepEqual(await countButton(markerSave), reconfirm);
+    pass('C04 quantity and date edits, reversions, and invalid fields');
+
+    await evaluate(() => {
+        window.copyPrompts = [];
+        window.confirm = message => { window.copyPrompts.push(message); return false; };
+    });
+    await useCopy(6);
+    assert.deepEqual(await countButton(markerSave), reconfirm);
+    assert.equal(await text(markers + ' [data-counted-on]'), '未記錄');
+    assert.deepEqual(await countButton(tileSave), disabledSave);
+    assert.deepEqual(await evaluate(() => window.copyPrompts), []);
+    await setField(markerActual, '1');
+    await useCopy(5);
+    assert.equal(await evaluate(() => document.querySelector('[data-count-copy]').value), '6');
+    assert.match((await evaluate(() => window.copyPrompts))[0], /尚未儲存/);
+    await setField(markerActual, '0');
+    await useCopy(5);
+    assert.equal(await evaluate(() => window.copyPrompts.length), 1);
+    pass('C05 copy switch preserves discard prompts only for unsaved quantities');
+
+    const markApplicable = async (include, state) => {
+        await evaluate(() => { window.confirm = () => true; });
+        await click(markers + ' [data-applicability-toggle]');
+        await until(async () => await visible(markerSave) === include, 'applicability changed');
+        assert.deepEqual(await countButton(markerSave), state);
+    };
+    await markApplicable(false, disabledSave);
+    await markApplicable(true, reconfirm);
+    pass('C01 row labels and eligibility include zero and legacy dates');
+
+    const countEvents = () => fixture.sqlite.prepare(`
+        SELECT actual, counted_on, before_actual, before_counted_on, before_status, before_revision
+        FROM v2_count_events WHERE copy_id=5 AND definition_id=? ORDER BY seq`).all(reconfirmId);
+    const eventStart = countEvents().length;
+    const postStart = submitted.length;
+    await noGet(async () => {
+        await click(markerSave);
+        await until(async () => await text(markers + ' [data-counted-on]') === taipeiToday, 'same quantity saved');
+    });
+    assert.equal(submitted.length, postStart + 1);
+    assert.deepEqual(submitted.at(-1).body, {
+        action: 'count', definitionId: reconfirmId, definitionRevision: 1, copyId: 5,
+        revision: 1, actual: 0, countedOn: taipeiToday,
+    });
+    assert.ok(submitted.at(-1).key);
+    assert.ok((await dateLine()).includes(taipeiToday));
+    assert.equal(countEvents().length, eventStart + 1);
+    assert.deepEqual({ ...countEvents().at(-1) }, {
+        actual: 0, counted_on: taipeiToday, before_actual: 0, before_counted_on: '2026-01-04',
+        before_status: 'checked', before_revision: 1,
+    });
+    pass('C02 reconfirm posts once without GET and updates the box date and history');
+    assert.deepEqual(await countButton(markerSave), disabledSave);
+    await click(markerSave);
+    assert.equal(submitted.length, postStart + 1);
+    assert.equal(countEvents().length, eventStart + 1);
+    pass('C03 same date and quantity do not write again');
+
+    await setField(datePicker, '2026-01-02');
+    assert.deepEqual(await countButton(markerSave), reconfirm);
+    await click(markerSave);
+    await until(async () => (await dateLine()).includes('2026-01-03'), 'box date moves back to the other row date');
+    assert.equal(await text(markers + ' [data-counted-on]'), '2026-01-02');
+    pass('C07 backdating moves the completion date back to the maximum counted date');
+
+    const reconfirmShots = join(output, 'R06-RECONFIRM-screenshots');
+    await mkdir(reconfirmShots);
+    for (const [lang, label] of [['zh', '再次確認'], ['en', 'Confirm again']]) {
+        await ready(reconfirmPage + '&lang=' + lang, label);
+        for (const width of [1440, 1280, 768, 375]) {
+            await viewport(width, 1050);
+            await setField(datePicker, '2026-01-02');
+            const layout = () => evaluate(selector => {
+                const button = document.querySelector(selector);
+                return [button.offsetWidth, button.offsetHeight, button.closest('[data-count-row]').offsetHeight];
+            }, markerSave);
+            assert.equal((await countButton(markerSave))[1], true);
+            const savedLayout = await layout();
+            await setField(datePicker, '2026-01-03');
+            assert.equal((await countButton(markerSave))[0], label);
+            assert.equal((await countButton(tileSave))[1], true);
+            assert.deepEqual(await layout(), savedLayout);
+            assert.ok(await evaluate(selector => {
+                const button = document.querySelector(selector);
+                const style = getComputedStyle(button);
+                const luminance = color => color.match(/\d+/g).slice(0, 3).map(Number).map(value => value / 255)
+                    .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+                    .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+                const colors = [luminance(style.color), luminance(style.backgroundColor)];
+                const status = button.form.querySelector('[role=status]');
+                return button.offsetWidth >= 44 && button.offsetHeight >= 44 &&
+                    button.scrollWidth <= button.clientWidth && document.documentElement.scrollWidth <= innerWidth &&
+                    (Math.max(...colors) + 0.05) / (Math.min(...colors) + 0.05) >= 4.5 &&
+                    status?.getAttribute('aria-live') === 'polite';
+            }, markerSave));
+            if (width === 1440 || (lang === 'en' && width !== 1280)) continue;
+            await evaluate(width => document.querySelector(width === 375 ? '[data-count-list]' : '[data-count-picker]')
+                .scrollIntoView({ block: 'start', behavior: 'instant' }), width);
+            assert.ok(await evaluate((...selectors) => selectors.every(selector => {
+                const { top, bottom } = document.querySelector(selector).getBoundingClientRect();
+                return top >= 0 && bottom <= innerHeight;
+            }), markerSave, tileSave));
+            const { data } = await cdp('Page.captureScreenshot', { format: 'png', fromSurface: true });
+            await writeFile(join(reconfirmShots, lang + '-' + width + '.png'), Buffer.from(data, 'base64'), { flag: 'wx' });
+        }
+    }
+    await evaluate(selector => document.querySelector(selector).focus(), markerSave);
+    await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', text: '\r', windowsVirtualKeyCode: 13 });
+    await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    await until(async () => (await countButton(markerSave))[0] === 'Save', 'keyboard reconfirm saved');
+    pass('C09 bilingual fixed geometry, AA contrast, 44px targets, keyboard, and live status');
         }
 
 } finally {

@@ -521,8 +521,6 @@ if (manager) {
         const dateStatus = manager.querySelector<HTMLElement>('[data-count-date-status]')!;
         const dateError = t('清點日期須為 2000-01-01 到今天之間的有效日期',
             'Count date must be a valid date between 2000-01-01 and today.');
-        // An explicit date selection can correct the date even when the quantity is unchanged.
-        let dateEdited = false;
         const unrecorded = t('未記錄', 'Not recorded');
         const uncounted = t('未清點', 'Uncounted');
         let selectedCopy = copyPicker.value;
@@ -576,8 +574,13 @@ if (manager) {
             function syncRow() {
                 if (input && save && retry && reload) {
                     input.disabled = inFlight || !!pending || blocked || pair().excluded || !!toggleRequest || toggleBlocked;
-                    const dateChanged = dateEdited && dateInput.value !== count().countedOn;
-                    save.disabled = input.disabled || (!dirty() && !dateChanged)
+                    const quantityChanged = dirty();
+                    // A stored count of zero also qualifies for confirmation on a different date.
+                    const reconfirm = !input.disabled && !quantityChanged && count().actual !== null
+                        && dateInput.validity.valid && dateInput.value !== count().countedOn;
+                    save.textContent = reconfirm ? save.dataset.reconfirmLabel! : save.dataset.saveLabel!;
+                    save.dataset.variant = reconfirm ? 'secondary' : 'primary';
+                    save.disabled = input.disabled || (!quantityChanged && !reconfirm)
                         || !input.validity.valid || !dateInput.validity.valid;
                     retry.hidden = inFlight || !pending;
                     reload.hidden = !blocked;
@@ -811,10 +814,7 @@ if (manager) {
             dateStatus.textContent = invalid ? dateError : '';
             rows.forEach(row => row.syncRow());
         }
-        dateInput.addEventListener('input', () => {
-            dateEdited = true;
-            syncDate();
-        });
+        dateInput.addEventListener('input', syncDate);
         syncDate();
 
         function switchCopy(copy: string) {

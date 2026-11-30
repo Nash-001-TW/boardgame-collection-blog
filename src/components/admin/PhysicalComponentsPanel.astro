@@ -299,7 +299,8 @@ const eventDate = new Intl.DateTimeFormat(en ? 'en' : 'zh-TW', {
                                     <label>{t('實際數量', 'Actual quantity')}
                                         <input name="actual" type="number" required min="0" max={maxComponentQuantity} step="1" value={actual ?? ''} />
                                     </label>
-                                    <button type="submit" class="admin-button" data-count-save disabled>{t('儲存', 'Save')}</button>
+                                    <button type="submit" class="admin-button" data-count-save
+                                        data-save-label={t('儲存', 'Save')} data-reconfirm-label={t('再次確認', 'Confirm again')} disabled>{t('儲存', 'Save')}</button>
                                     <p data-count-status role="status" aria-live="polite"></p>
                                     <button type="button" class="admin-button" data-count-retry hidden>{t('重試', 'Retry')}</button>
                                     <button type="button" class="admin-button" data-count-reload hidden>{t('重新載入', 'Reload')}</button>
@@ -486,6 +487,11 @@ const eventDate = new Intl.DateTimeFormat(en ? 'en' : 'zh-TW', {
     .count-actions .count-controls { margin: 0; }
     .count-actions form.count-controls > label { display: flex; align-items: center; gap: 8px; margin: 0; }
     .count-actions form.count-controls input[name="actual"][type="number"] { width: 9ch; }
+    .count-actions button[data-count-save] { width: 142px; min-height: 44px; white-space: nowrap; }
+    .count-actions button[data-count-save][data-variant="secondary"] {
+        background: var(--bg-app); border-color: var(--border-strong); color: var(--ink);
+    }
+    .count-actions button[data-count-save][data-variant="secondary"]:hover { background: var(--wood-soft); }
     [data-count-status]:empty, [data-applicability-status]:empty { display: none; }
     [data-component-management] { margin-top: 20px; }
     [data-component-management] > summary { align-content: center; }

@@ -236,3 +236,6 @@
 | 2026-11-30 | EVIDENCE-READ-PLAN | Claude 完成組件證據查詢唯讀調查，提出選項 A～D 與 Q241～Q242（docs/component-evidence-read-plan-20261130.md），未授權實作 | 使用者 | Claude Code 對話「照建議做」 | 候選 |
 | 2026-11-30 | EVIDENCE-READ-AUTH | Q241 採 A、Q242 接受失去「成功但少列」的偵測；批准工作命令 `EVR-20261130-01`（docs/component-evidence-read-plan-20261130.md §6）交 Codex 本機實作，含修改 `component-classifier-adapter.ts` 的查詢與 `total_rows` 檢查及依賴它的測試。不含提交、推送、部署、正式 D1 | 使用者 | Claude Code 對話「採 A，交 Codex」 | 已授權 |
 | 2026-11-30 | EVIDENCE-READ-DEPLOY | 授權提交 `EVR-20261130-01` 並推送 `main` 部署（含 `bb4fb7c`）；不需 Migration | 使用者 | Claude Code 對話「提交並推送」 | 已授權 |
+| 2026-11-30 | R06-RECONFIRM-PLAN | Claude 起草 R06 數量相同時的重新清點規劃與工作命令 `R06-RECONFIRM-20261130-01`（docs/R06-reconfirm-plan-20261130.md），待決 Q243～Q245；未授權實作 | 使用者 | Claude Code 對話「提交並開始」 | 候選 |
+| 2026-11-30 | R06-RECONFIRM-AUTH | Q243～Q245 全採 A；批准工作命令 `R06-RECONFIRM-20261130-01`（docs/R06-reconfirm-plan-20261130.md §4）交 Codex 本機實作。不含 API、Migration、提交、推送、部署 | 使用者 | Claude Code 對話「全採建議，交 Codex」 | 已授權 |
+| 2026-11-30 | R06-RECONFIRM-DEPLOY | 使用者在收到截圖後授權提交並推送 `main` 部署 `R06-RECONFIRM-20261130-01`；不需 Migration | 使用者 | Claude Code 對話「提交並推送」 | 已授權 |

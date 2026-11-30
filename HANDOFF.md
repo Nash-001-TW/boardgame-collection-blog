@@ -494,3 +494,6 @@ node --import tsx --test tests/public-site-data.test.ts tests/public-site-sqlite
 - **2026-11-30（Asia/Taipei）｜EVR-20261130-01 已部署**：推送 `afa5ef2` → Worker `a69d300c`（台北 14:55:50，100%），抽查 7 條符合（公開 4 條 200、不存在 404、後台 2 條 302）。正式讀取量待有使用後以 `wrangler d1 insights` 對照。此紀錄尚未提交。
 - **2026-11-30（Asia/Taipei）**：登入有效期內載入 #262 一次（唯讀）：21 列清點、進度 21／21 完成、系統確認時間仍為 14:35:43，證據查詢正常。此紀錄尚未提交。
 - **2026-11-30（Asia/Taipei 15:15）｜EVR 正式讀取量**：`wrangler d1 insights`（3h，1 次，分析資料、次數為取樣）：證據查詢修改前平均 4,382 列（1 次）→ 修改後平均 1,727 列（2 次），減少 60.6%，與本機 4,381 → 1,726 相符。目前單次最大的是遊戲列表三個查詢（約 13,683、11,221、8,156 列，各 3 次）。此紀錄尚未提交。
+- **2026-11-30（Asia/Taipei）**：起草 R06 數量相同時的重新清點規劃（docs/R06-reconfirm-plan-20261130.md，候選，Q243～Q245），只做靜態閱讀。HANDOFF 的 EVR 正式數據已本機提交（未推送）。此紀錄尚未提交。
+- **2026-11-30（Asia/Taipei）**：Q243～Q245 全採 A，`R06-RECONFIRM-20261130-01` 已授權本機實作，交 Codex。寫入時尚未提交。
+- **2026-11-30（Asia/Taipei）｜R06-RECONFIRM-20261130-01 審查通過（本機，未提交）**：Codex 完成，既有斷言未修改。Claude 補回按鈕的伺服器端預設文字「儲存」（原實作在 JS 執行前是空白按鈕），並重跑：瀏覽器 `physical-quantity`（36 個 PASS）、照片模式（5）、`admin-collection-detail`（74）、`sleeve-workflow`（5）；Node 3 檔 30／30；`astro check` 6 個既有錯誤；`npm run build` 通過。截圖在 docs/R06-RECONFIRM-screenshots/（合成資料），待使用者確認。暫存 `D:/Temp/RECONF-claude-152915`。
