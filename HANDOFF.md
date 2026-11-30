@@ -497,3 +497,5 @@ node --import tsx --test tests/public-site-data.test.ts tests/public-site-sqlite
 - **2026-11-30（Asia/Taipei）**：起草 R06 數量相同時的重新清點規劃（docs/R06-reconfirm-plan-20261130.md，候選，Q243～Q245），只做靜態閱讀。HANDOFF 的 EVR 正式數據已本機提交（未推送）。此紀錄尚未提交。
 - **2026-11-30（Asia/Taipei）**：Q243～Q245 全採 A，`R06-RECONFIRM-20261130-01` 已授權本機實作，交 Codex。寫入時尚未提交。
 - **2026-11-30（Asia/Taipei）｜R06-RECONFIRM-20261130-01 審查通過（本機，未提交）**：Codex 完成，既有斷言未修改。Claude 補回按鈕的伺服器端預設文字「儲存」（原實作在 JS 執行前是空白按鈕），並重跑：瀏覽器 `physical-quantity`（36 個 PASS）、照片模式（5）、`admin-collection-detail`（74）、`sleeve-workflow`（5）；Node 3 檔 30／30；`astro check` 6 個既有錯誤；`npm run build` 通過。截圖在 docs/R06-RECONFIRM-screenshots/（合成資料），待使用者確認。暫存 `D:/Temp/RECONF-claude-152915`。
+- **2026-11-30（Asia/Taipei）｜R06-RECONFIRM 已部署**：推送 `9549348` → Worker `ef8c8b2a`（台北 15:38:25，100%），抽查 7 條符合。登入後的按鈕顯示驗收見下一筆。此紀錄尚未提交。
+- **2026-11-30（Asia/Taipei）｜R06-RECONFIRM 正式唯讀驗收：通過**（使用者登入，Claude 檢查 #262 副本 #1，未重新載入、未點擊、無寫入）：20 列「再次確認」可按（次要樣式），「玩家標記」（日期已是 2026-11-30）為停用的「儲存」；按鈕 142×46，無水平溢出，主控台無錯誤；歷史仍是 1 筆清點與 1 筆轉換。未在正式環境實際按下「再次確認」。此紀錄尚未提交。
