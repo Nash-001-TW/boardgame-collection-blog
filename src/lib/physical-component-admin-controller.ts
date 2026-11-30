@@ -1,3 +1,4 @@
+import { evaluateBoxCompletion, type BoxCompletionInput } from './box-completion';
 import { initComponentPhotoDialog } from './component-photo-controller';
 import { quantityPreviewView } from './d1-quantity-preview-view';
 import type { previewSharedQuantity } from './shared-quantity-preview';
@@ -220,7 +221,8 @@ if (manager) {
         const progress = check ? t('正在查詢結果…', 'Checking result…') : t('正在更正…', 'Applying correction…');
         if (!fromDialog) showPending(form, pending, progress);
         const body = check ? JSON.stringify({ ...JSON.parse(pending.body), action }) : pending.body;
-        const { httpStatus, payload } = await sendQuantity(action, body, pending.key);
+        const endBoxSave = beginBoxSave();
+        const { httpStatus, payload } = await sendQuantity(action, body, pending.key).finally(endBoxSave);
         quantityBusy = false;
         if (fromDialog) {
             setDialogBusy(false);
@@ -228,6 +230,7 @@ if (manager) {
         }
         const outcome = payload?.data?.outcome;
         const code = payload?.data?.code ?? payload?.error?.code ?? '';
+        if (outcome !== 'COMMITTED' || (check && httpStatus >= 400 && httpStatus < 500)) markBoxStale();
         if (!(check && httpStatus >= 400 && httpStatus < 500) &&
             (outcome === 'COMMITTED' || outcome === 'NOT_COMMITTED')) {
             try {
@@ -352,7 +355,10 @@ if (manager) {
         const message = timedOut ? t('預覽逾時，請再試一次。', 'The preview timed out. Try again.')
             : previewErrors[code] ?? errors[code] ?? t('無法預覽更正，請稍後再試。', 'Could not preview the correction. Try again later.');
         formNotice(form, message);
-        if (code === 'COMPONENT_STATE_CHANGED') saved(JSON.stringify({ tone: 'error', message }));
+        if (code === 'COMPONENT_STATE_CHANGED') {
+            markBoxStale();
+            saved(JSON.stringify({ tone: 'error', message }));
+        }
     }
 
     cancelButton?.addEventListener('click', () => dialog?.close());
@@ -407,7 +413,6 @@ if (manager) {
             if (await runQuantity(form, pending, true, false, true)) return;
         }
     }
-    void restoreQuantityOperations(manager);
 
     manager.addEventListener('click', event => {
         if (!(event.target instanceof Element)) return;
@@ -429,6 +434,73 @@ if (manager) {
     });
 
     const picker = manager.querySelector('[data-count-copy]');
+    let boxProgress = manager.querySelector<HTMLElement>('[data-box-progress]');
+    let boxInput = readBoxInput(boxProgress);
+    let boxStale = false;
+    let boxMutation = 0;
+    let boxSavesInFlight = 0;
+
+    function beginBoxSave() {
+        boxMutation++;
+        boxSavesInFlight++;
+        return () => {
+            boxMutation++;
+            boxSavesInFlight--;
+        };
+    }
+
+    function readBoxInput(block: HTMLElement | null): BoxCompletionInput | undefined {
+        const json = block?.querySelector('[data-box-input]')?.textContent;
+        return json ? JSON.parse(json) as BoxCompletionInput : undefined;
+    }
+
+    function selectedBoxCopy() {
+        return boxInput?.copies.find(copy => picker instanceof HTMLSelectElement && copy.id === Number(picker.value));
+    }
+
+    function renderBoxProgress() {
+        if (!boxProgress) return;
+        const summary = boxProgress.querySelector<HTMLElement>('[data-box-summary]')!;
+        const dates = boxProgress.querySelector<HTMLElement>('[data-box-dates]')!;
+        const unverified = boxProgress.querySelector<HTMLElement>('[data-box-unverified]')!;
+        const unknown = boxProgress.querySelector<HTMLElement>('[data-box-unknown]')!;
+        const copy = selectedBoxCopy();
+        const box = !boxStale && boxInput && copy && evaluateBoxCompletion({ ...boxInput, copies: [copy] })[0];
+        dates.hidden = !box || box.status !== 'complete';
+        unverified.hidden = !box || !box.u;
+        unknown.hidden = !box || !box.inventoryUnknown;
+        if (!box) {
+            summary.textContent = boxStale
+                ? t('整盒進度可能不是最新，請重新整理', 'Whole-box progress may be out of date. Reload the page.')
+                : t('整盒進度暫時無法取得', 'Whole-box progress is temporarily unavailable');
+            return;
+        }
+        const labels = boxProgress.querySelector<HTMLTemplateElement>('[data-box-labels]')!;
+        const label = document.createElement('strong');
+        label.textContent = labels.content.querySelector(`[data-box-label="${box.status}"]`)!.textContent;
+        summary.replaceChildren(t(`${box.m}／${box.n} 種已清點 · `, `${box.m}/${box.n} types counted · `), label);
+        if (box.status === 'complete') {
+            const explanation = document.createElement('small');
+            explanation.textContent = t('完成只代表全部組件都已清點', 'Complete means all components have been counted');
+            summary.appendChild(document.createTextNode(' '));
+            summary.appendChild(explanation);
+            dates.textContent = t(
+                `完成日期：${box.completedOn ?? '未記錄'} · 系統確認時間：尚未記錄`,
+                `Completion date: ${box.completedOn ?? 'Not recorded'} · System confirmation time: Not yet recorded`,
+            );
+        }
+        if (box.u) unverified.textContent = t(
+            `另有 ${box.u} 個組件定義待確認，確認前不會判定完成`,
+            `${box.u} component definition(s) require verification before completion`,
+        );
+    }
+
+    function markBoxStale() {
+        boxMutation++;
+        boxStale = true;
+        renderBoxProgress();
+    }
+
     let rebindCountRows: (() => void) | undefined;
     if (picker instanceof HTMLSelectElement) {
         const copyPicker = picker;
@@ -533,16 +605,25 @@ if (manager) {
             async function saveCount() {
                 if (!pending || !message || !form || inFlight) return;
                 inFlight = true;
+                const endBoxSave = beginBoxSave();
                 saving++;
                 syncPicker();
                 syncRow();
                 message.textContent = t('儲存中…', 'Saving…');
                 try {
                     const { ok, payload } = await send(pending, AbortSignal.timeout(quantityTimeoutMs));
+                    if (!(ok && payload?.success === true && typeof payload.data?.countedOn === 'string')) markBoxStale();
                     const code = payload?.error?.code;
                     if (ok && payload?.success === true && typeof payload.data?.countedOn === 'string') {
                         const { actual, revision } = JSON.parse(pending.body);
                         values.set(selectedCopy, { actual, revision: revision + 1, countedOn: payload.data.countedOn });
+                        const boxCopy = selectedBoxCopy();
+                        const id = Number(definitionId);
+                        if (boxCopy && boxInput?.definitionIds.includes(id)) {
+                            boxCopy.counts = boxCopy.counts.filter(count => count.definitionId !== id);
+                            boxCopy.counts.push({ definitionId: id, actual, countedOn: payload.data.countedOn, counted: true });
+                            renderBoxProgress();
+                        }
                         render();
                         message.textContent = t('已確認', 'Confirmed');
                     } else if (code === 'INVALID_COUNT_DATE') {
@@ -558,9 +639,11 @@ if (manager) {
                         message.textContent = t('儲存失敗，可重試。', 'Save failed. You can retry.');
                     }
                 } catch (error) {
+                    markBoxStale();
                     logErrorType(error);
                     message.textContent = t('儲存失敗，可重試。', 'Save failed. You can retry.');
                 } finally {
+                    endBoxSave();
                     inFlight = false;
                     saving--;
                     syncPicker();
@@ -588,6 +671,7 @@ if (manager) {
             async function saveApplicability(checkFirst = false) {
                 if (!toggleRequest || !applicabilityMessage || inFlight) return;
                 inFlight = true;
+                const endBoxSave = beginBoxSave();
                 saving++;
                 syncPicker();
                 syncRow();
@@ -602,6 +686,7 @@ if (manager) {
                         : t('已恢復適用。', 'Applicability restored.');
                 }
                 function reject(code: string) {
+                    markBoxStale();
                     toggleRequest = undefined;
                     toggleBlocked = true;
                     applicabilityMessage!.textContent = errors[code] ?? fallback;
@@ -642,6 +727,13 @@ if (manager) {
                             list?.insertBefore(item, list.firstChild);
                             historyPanel.querySelector<HTMLElement>('[data-applicability-empty]')!.hidden = true;
                         }
+                        const boxCopy = selectedBoxCopy();
+                        const id = Number(definitionId);
+                        if (boxCopy && boxInput?.definitionIds.includes(id)) {
+                            boxCopy.excluded = boxCopy.excluded.filter(value => value !== id);
+                            if (data.status === 'not_applicable') boxCopy.excluded.push(id);
+                            renderBoxProgress();
+                        }
                         complete();
                     } else if (payload?.error?.code && payload.error.code !== 'SERVICE_UNAVAILABLE') {
                         reject(payload.error.code);
@@ -649,9 +741,11 @@ if (manager) {
                         throw new Error('Applicability result unknown');
                     }
                 } catch (error) {
+                    markBoxStale();
                     logErrorType(error);
                     applicabilityMessage.textContent = t('儲存失敗，可重試。', 'Save failed. You can retry.');
                 } finally {
+                    endBoxSave();
                     inFlight = false;
                     saving--;
                     syncPicker();
@@ -709,6 +803,7 @@ if (manager) {
             }
             selectedCopy = copy;
             copyPicker.value = copy;
+            renderBoxProgress();
             rememberCopy();
             rows.forEach(row => row.render());
             syncPicker();
@@ -744,6 +839,8 @@ if (manager) {
 
     async function refreshComponentLists() {
         const url = location.href;
+        const mutationAtFetch = boxMutation;
+        const saveOverlapsFetch = boxSavesInFlight > 0;
         const response = await fetch(url, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(quantityTimeoutMs) });
         if (!response.ok) throw new Error('Component list refresh failed');
         const page = new DOMParser().parseFromString(await response.text(), 'text/html');
@@ -759,8 +856,18 @@ if (manager) {
             !Array.from(freshCopies).some(option => option.getAttribute('value') === picker.value)) {
             throw new Error('Selected copy missing from refreshed page');
         }
+        const freshBox = page.querySelector<HTMLElement>('[data-physical-manager] [data-box-progress]');
+        if (boxProgress && !freshBox) throw new Error('Box completion block missing from refreshed page');
+        const freshBoxInput = readBoxInput(freshBox);
         componentList.replaceWith(freshComponentList);
         countList.replaceWith(freshCountList);
+        const previousBox = boxProgress;
+        boxProgress = freshBox;
+        boxInput = freshBoxInput;
+        // The fetched page can predate any write or uncertain outcome that overlaps its request.
+        if (saveOverlapsFetch || boxMutation !== mutationAtFetch) markBoxStale();
+        else boxStale = false;
+        if (previousBox && freshBox) previousBox.replaceWith(freshBox);
         rebindCountRows?.();
         void restoreQuantityOperations(freshComponentList);
     }
@@ -774,6 +881,7 @@ if (manager) {
                 'Component created, but the count for this copy was not saved. You can save it in the count list.');
             message = notSaved;
             tone = 'error';
+            const endBoxSave = beginBoxSave();
             try {
                 const { ok, httpStatus, payload } = await send({
                     key: crypto.randomUUID(),
@@ -785,9 +893,14 @@ if (manager) {
                 } else if (result.replayed && httpStatus === 409) {
                     message = t('這筆組件已建立並清點過。', 'This component was already created and counted.');
                     tone = 'success';
+                } else {
+                    markBoxStale();
                 }
             } catch (error) {
+                markBoxStale();
                 logErrorType(error);
+            } finally {
+                endBoxSave();
             }
         }
         requests.delete(form);
@@ -796,6 +909,7 @@ if (manager) {
         try {
             await refreshComponentLists();
         } catch (error) {
+            markBoxStale();
             logErrorType(error);
             message += t(' 清單更新失敗，請重新載入以查看最新資料。', ' The lists could not be refreshed. Reload to see the latest records.');
             tone = 'error';
@@ -866,9 +980,12 @@ if (manager) {
         if (button) button.disabled = true;
         const target = action === 'create' ? createStatus : status;
         notify(t('儲存中…', 'Saving…'), 'pending', target);
+        const endBoxSave = beginBoxSave();
         try {
-            const { ok, payload } = await send(pending, action === 'create' ? AbortSignal.timeout(quantityTimeoutMs) : undefined);
+            const { ok, payload } = await send(pending, action === 'create' ? AbortSignal.timeout(quantityTimeoutMs) : undefined)
+                .finally(endBoxSave);
             if (!ok || payload?.success !== true) {
+                markBoxStale();
                 notify(errors[payload?.error?.code ?? ''] ?? fallback, 'error', target);
                 return;
             }
@@ -881,6 +998,7 @@ if (manager) {
                 saved(action);
             }
         } catch (error) {
+            markBoxStale();
             logErrorType(error);
             notify(t('無法確認儲存結果。請重試或重新載入。', 'Could not confirm the save. Retry or reload.'), 'error', target);
         } finally {
@@ -888,4 +1006,5 @@ if (manager) {
             if (button) button.disabled = false;
         }
     });
+    void restoreQuantityOperations(manager);
 }

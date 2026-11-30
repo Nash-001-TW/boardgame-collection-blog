@@ -1,4 +1,5 @@
 ---
+import { evaluateBoxCompletion, projectBoxCompletionInput, readBoxCompletionInput, type BoxCompletionInput } from '../../lib/box-completion';
 import { env } from 'cloudflare:workers';
 import PhysicalComponentFields from '../PhysicalComponentFields.astro';
 import D1QuantityPreviewDialog from './D1QuantityPreviewDialog.astro';
@@ -41,6 +42,7 @@ let copies: Copy[] = [];
 let requirements: Requirement[] = [];
 let counts: Count[] = [];
 let classifications = new Map<number, Awaited<ReturnType<typeof classifyStoredComponents>>[number]>();
+let boxInput: BoxCompletionInput | undefined;
 let error = '';
 let history: QuantityHistory = { status: 'unavailable' };
 let applicabilityHistory: Awaited<ReturnType<typeof readApplicabilityHistory>> = [];
@@ -55,9 +57,10 @@ try {
         error = t('找不到收藏。', 'Collection not found.');
     } else {
         const [list, copyList, sleeveList, countList] = await Promise.all([
-            db.prepare(`SELECT id, component_name, component_type, quantity_unit, expected_quantity, physical_revision
-                        FROM v2_component_definitions WHERE collection_item_id = ? AND physical_creation_token IS NOT NULL
-                        ORDER BY id`).bind(collectionId).all<Definition>(),
+            db.prepare(`SELECT id, component_name, component_type, quantity_unit, expected_quantity, physical_revision,
+                               physical_creation_token IS NOT NULL AS managed
+                        FROM v2_component_definitions WHERE collection_item_id = ?
+                        ORDER BY id`).bind(collectionId).all<Definition & { managed: number }>(),
             db.prepare(`SELECT id, copy_label FROM v2_owned_copies WHERE collection_item_id = ?
                         AND inventory_status = 'in_collection' AND seal_status <> 'sealed' ORDER BY id`).bind(collectionId).all<Copy>(),
             db.prepare(`SELECT r.id, r.component_definition_id, r.quantity_sheets, r.assignment_revision,
@@ -71,12 +74,23 @@ try {
                           AND d.physical_creation_token IS NOT NULL`).bind(collectionId).all<Count>(),
         ]);
         if (![list, copyList, sleeveList, countList].every(result => result.success)) throw new Error('Read failed');
-        definitions = list.results;
+        definitions = list.results.filter(row => row.managed === 1);
         copies = copyList.results;
         requirements = sleeveList.results;
         counts = countList.results;
-        classifications = new Map((await classifyStoredComponents(db, definitions.map(row => row.id), { secret }))
+        const classificationDefinitions = copies.length ? list.results : definitions;
+        classifications = new Map((await classifyStoredComponents(db, classificationDefinitions.map(row => row.id), { secret }))
             .map(result => [result.definitionId, result]));
+        if (copies.length) {
+            try {
+                boxInput = projectBoxCompletionInput(await readBoxCompletionInput(db, collectionId), classifications,
+                    collection.archived_at !== null, new Set(copies.map(copy => copy.id)));
+                if (boxInput.copies.length !== copies.length) throw new Error('Box completion copies changed');
+            } catch {
+                boxInput = undefined;
+                console.warn('Box completion unavailable');
+            }
+        }
         history = await readQuantityHistory(db, collectionId, en);
         applicabilityHistory = await readApplicabilityHistory(db, collectionId);
     }
@@ -125,6 +139,16 @@ const photoButton = (component: Definition, verified: boolean) => {
 };
 const requestedCopy = Astro.url.searchParams.get('copy');
 const selectedCopy = copies.find(copy => String(copy.id) === requestedCopy) ?? copies[0];
+const box = boxInput && evaluateBoxCompletion(boxInput).find(result => result.copyId === selectedCopy?.id);
+const boxLabels = {
+    complete: t('完成', 'Complete'),
+    incomplete: t('未完成', 'Incomplete'),
+    no_applicable_components: t('沒有可清點組件', 'No applicable components'),
+    unverified: t('有待確認的組件定義', 'Has unverified definitions'),
+    not_in_scope: t('不在清點範圍', 'Not in counting scope'),
+    archived: t('收藏已封存', 'Collection archived'),
+};
+const boxUnavailable = t('整盒進度暫時無法取得', 'Whole-box progress is temporarily unavailable');
 const copyLink = '/admin/collection/' + collectionId + '/copies?' + new URLSearchParams({
     scope, ...(en ? { lang: 'en' } : {}),
 });
@@ -171,6 +195,28 @@ const eventDate = new Intl.DateTimeFormat(en ? 'en' : 'zh-TW', {
                 </p>}
                 <p id="count-date-status" data-count-date-status role="status" hidden></p>
             </section>
+            {selectedCopy && <section data-box-progress aria-labelledby="box-progress-heading">
+                <h3 id="box-progress-heading">{t('整盒進度', 'Whole-box progress')}</h3>
+                <div role="status" aria-live="polite" aria-atomic="true">
+                    <p data-box-summary>{box ? <>{en ? `${box.m}/${box.n} types counted` : `${box.m}／${box.n} 種已清點`}
+                        {' · '}<strong>{boxLabels[box.status]}</strong>
+                        {box.status === 'complete' && <> <small>{t('完成只代表全部組件都已清點', 'Complete means all components have been counted')}</small></>}
+                    </> : boxUnavailable}</p>
+                    <p data-box-dates hidden={box?.status !== 'complete'}>
+                        {t('完成日期：', 'Completion date: ')}{box?.completedOn ?? t('未記錄', 'Not recorded')}
+                        {' · '}{t('系統確認時間：尚未記錄', 'System confirmation time: Not yet recorded')}
+                    </p>
+                    <p data-box-unverified hidden={!box?.u}>{t(
+                        `另有 ${box?.u ?? 0} 個組件定義待確認，確認前不會判定完成`,
+                        `${box?.u ?? 0} component definition(s) require verification before completion`,
+                    )}</p>
+                    <p data-box-unknown hidden={!box?.inventoryUnknown}>{t('此副本庫存狀態未知，可能漏計', 'This copy has unknown inventory status and may be missed')}</p>
+                </div>
+                {box && <script is:inline type="application/json" data-box-input set:html={JSON.stringify(boxInput).replace(/</g, '\\u003c')} />}
+                <template data-box-labels>
+                    {Object.entries(boxLabels).map(([key, label]) => <span data-box-label={key}>{label}</span>)}
+                </template>
+            </section>}
             <section data-count-list aria-labelledby="count-list-heading">
                 <h3 id="count-list-heading">{t('清點清單', 'Count list')}</h3>
                 {!definitions.length && <p>{t('尚無由受控流程建立的組件。', 'No components have been created through the managed workflow.')}</p>}
@@ -365,6 +411,8 @@ const eventDate = new Intl.DateTimeFormat(en ? 'en' : 'zh-TW', {
         outline: 3px solid var(--brand-purple);
         outline-offset: 3px;
     }
+    .physical-manager [data-box-progress] [role="status"]:not(:empty) { white-space: normal; margin-block: 8px 0; }
+    [data-box-progress] [role="status"] p { margin-block: 4px; }
     .count-controls [hidden] { display: none; }
     [data-count-status] { flex-basis: 100%; margin: 0; }
     /* Count-card thumbnail, sized to the card's three lines (title, info line, controls line).

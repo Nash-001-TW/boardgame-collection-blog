@@ -1081,6 +1081,13 @@ try {
     await cdp('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9});
     await cdp('Input.dispatchKeyEvent', {type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9});
     assert.equal(await evaluate(() => document.activeElement.name), 'actual');
+    assert.ok(await evaluate(() => {
+        const progress = document.querySelector('[data-box-progress]');
+        const picker = document.querySelector('[data-count-picker]');
+        const list = document.querySelector('[data-count-list]');
+        return picker.nextElementSibling === progress && progress.nextElementSibling === list &&
+            progress.querySelector('[role=status]').getAttribute('aria-live') === 'polite';
+    }));
     pass('R06 scenario 1: server-selected copy, default URL, panel order and pending row');
 
     for (const width of [375, 768, 1280, 1440]) {
@@ -1093,6 +1100,7 @@ try {
     await resize(1280);
     await navigate(components + '?lang=en&copy=1');
     assert.match(await evaluate(() => document.querySelector('[data-count-list]').textContent), /Pending verification/);
+    assert.match(await evaluate(() => document.querySelector('[data-box-summary]').textContent), /Has unverified definitions/);
     await captureR06('count-list-en-1280');
     await navigate(countPath);
 
@@ -1142,6 +1150,8 @@ try {
     assert.match((await rowState())[0].status, /資料已變更/);
     assert.deepEqual((await rowState())[1], {input: '8', revision: 0, current: '未清點', status: '', reload: false, retry: false});
     assert.deepEqual([storedCount().actual_quantity, storedCount().count_revision], [26, 5]);
+    assert.match(await evaluate(() => document.querySelector('[data-box-summary]').textContent), /可能不是最新/);
+    assert.equal(await evaluate(() => document.querySelector('[data-box-dates]').hidden), true);
     await captureR06('count-conflict-zh-1280', '[data-count-row]');
     pass('R06 scenario 5: second-tab conflict stays in its row and does not write');
 

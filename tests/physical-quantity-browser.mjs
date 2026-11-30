@@ -23,6 +23,7 @@ const harness = await build({
             'export { memoryPhotoStore } from "./tests/helpers/component-photo-store.ts";' +
             'export { dashboardPreview } from "./tests/helpers/admin-dashboard-preview.ts";' +
             'export { accessFixture } from "./tests/helpers/notbgg-access-fixture.ts";' +
+            'export { writePhysicalComponent } from "./src/lib/physical-component-management.ts";' +
             'export { sleeveWorkflowFixture } from "./tests/helpers/sleeve-workflow-fixture.ts";',
     },
     bundle: true, write: false, format: 'cjs', platform: 'node', packages: 'external',
@@ -33,7 +34,7 @@ new Function('require', 'module', 'exports', harness.outputFiles[0].text)(
     createRequire(import.meta.url), loaded, loaded.exports,
 );
 const { handlePhysicalComponentRequest, dashboardPreview, accessFixture, sleeveWorkflowFixture,
-    adminPhotoPath, handleComponentPhotoRead, handleComponentPhotoWrite, memoryPhotoStore } = loaded.exports;
+    adminPhotoPath, handleComponentPhotoRead, handleComponentPhotoWrite, memoryPhotoStore, writePhysicalComponent } = loaded.exports;
 const fixture = await sleeveWorkflowFixture();
 const auth = await accessFixture();
 let server, browser, ws;
@@ -42,6 +43,13 @@ let nextCommit;
 let blockedCommitKey;
 let rejectStatus = false;
 let rejectCreateCount = false;
+let nextBoxCount;
+let failBoxRead = false;
+let dropCreateReply = false;
+let rejectBoxEdit = false;
+let holdBoxRefresh = false;
+let releaseBoxRefresh;
+let releaseBoxCount;
 let releaseCommit;
 const timeoutMs = 4_000;
 
@@ -109,6 +117,25 @@ try {
                         res.destroy();
                         return;
                     }
+                } else if (body.action === 'create' && dropCreateReply) {
+                    dropCreateReply = false;
+                    response = await handlePhysicalComponentRequest(request, bindings);
+                    if (response.ok) return; // Let the browser time out after the actual commit.
+                } else if (body.action === 'edit' && rejectBoxEdit) {
+                    rejectBoxEdit = false;
+                    response = Response.json({ success: false, error: { code: 'COMPONENT_STATE_CHANGED' } }, { status: 409 });
+                } else if (body.action === 'count' && nextBoxCount) {
+                    const failure = nextBoxCount;
+                    nextBoxCount = undefined;
+                    if (failure === 'timeout') return;
+                    if (failure === 'hold-success') {
+                        response = await handlePhysicalComponentRequest(request, bindings);
+                        await new Promise(resolve => { releaseBoxCount = resolve; });
+                    } else {
+                        const status = failure === 'SERVICE_UNAVAILABLE' ? 503 : 409;
+                        response = failure === 'unknown' ? new Response('unknown response') :
+                            Response.json({ success: false, error: { code: failure } }, { status });
+                    }
                 } else if (body.action === 'count' && rejectCreateCount) {
                     rejectCreateCount = false;
                     response = Response.json({ success: false, error: { code: 'SERVICE_UNAVAILABLE' } }, { status: 503 });
@@ -128,9 +155,20 @@ try {
             } else if (url.pathname === '/physical-controller.js') {
                 response = new Response(script, { headers: { 'Content-Type': 'text/javascript' } });
             } else {
-                const rendered = await renderPage(request);
+                const originalBatch = bindings.DB.batch;
+                if (failBoxRead) bindings.DB.batch = async () => { throw new Error('Injected box progress read failure'); };
+                let rendered;
+                try {
+                    rendered = await renderPage(request);
+                } finally {
+                    bindings.DB.batch = originalBatch;
+                }
                 response = new Response((await rendered.text()).replace('</body>', '<script src="/physical-controller.js"></script></body>'),
                     { status: rendered.status, headers: rendered.headers });
+                if (holdBoxRefresh && url.pathname === '/admin/collection/2/components') {
+                    holdBoxRefresh = false;
+                    await new Promise(resolve => { releaseBoxRefresh = resolve; });
+                }
             }
             const headers = new Headers(response.headers);
             headers.delete('Content-Length');
@@ -169,8 +207,12 @@ try {
 
     let sequence = 0;
     const calls = new Map();
+    const browserGets = [];
     ws.addEventListener('message', ({ data }) => {
         const message = JSON.parse(data);
+        if (message.method === 'Network.requestWillBeSent' && message.params.request.method === 'GET') {
+            browserGets.push(message.params.request.url);
+        }
         calls.get(message.id)?.(message);
     });
     function cdp(method, params = {}) {
@@ -505,6 +547,7 @@ try {
     assert.equal(history(), 3);
     const timedOut = await pending();
     assert.ok(timedOut?.key);
+    assert.match(await text('[data-box-summary]'), /可能不是最新/);
     pass('injected timeout leaves pending operation and locks quantity');
 
     rejectStatus = true;
@@ -545,6 +588,7 @@ try {
     await confirm();
     const rejection = select + ' [data-quantity-notice]';
     await until(async () => (await text(rejection)).includes('預覽之後資料有變動'), 'superseded confirmation');
+    assert.match(await text('[data-box-summary]'), /可能不是最新/);
     assert.equal(await pending(), null);
     assert.equal(await locked(), false);
     assert.equal(history(), 4);
@@ -584,7 +628,7 @@ try {
         await mkdir(p0aScreenshots, { recursive: true });
         await writeFile(join(p0aScreenshots, name + '-' + width + '.png'), Buffer.from(data, 'base64'), { flag: 'wx' });
     };
-    const setApplicable = async prompt => {
+    const setApplicable = async (prompt, selector = toggle) => {
         const opened = new Promise(resolve => {
             const listener = ({ data }) => {
                 const event = JSON.parse(data);
@@ -594,7 +638,7 @@ try {
             };
             ws.addEventListener('message', listener);
         });
-        const clicked = click(toggle);
+        const clicked = click(selector);
         const event = await Promise.race([opened, clicked.then(() => { throw new Error('Missing confirmation dialog'); })]);
         assert.equal(event.type, 'confirm');
         assert.match(event.message, prompt);
@@ -857,9 +901,251 @@ try {
         await captureCreate(language + '-no-copy', createForm, language === 'en' ? [1280] : [375, 1280]);
     }
     pass('bilingual no-copy state and responsive create form');
+
+    // Separate signed fixture, so unverified definitions in the original tests cannot mask completion.
+    fixture.sqlite.exec("INSERT INTO v2_owned_copies(id,collection_item_id,copy_label,seal_status) VALUES(4,2,'Other second','unsealed')");
+    const boxCard = await writePhysicalComponent(fixture.db, fixture.secret, 'fixture', 'box-browser-cards', {
+        action: 'create', collectionId: 2, name: 'Box cards', type: 'card', unit: 'card', expected: 3, confirmed: true,
+    });
+    await writePhysicalComponent(fixture.db, fixture.secret, 'fixture', 'box-browser-tokens', {
+        action: 'create', collectionId: 2, name: 'Box tokens', type: 'token', unit: 'piece', expected: 2, confirmed: true,
+    });
+    await writePhysicalComponent(fixture.db, fixture.secret, 'fixture', null, {
+        action: 'count', definitionId: boxCard.id, definitionRevision: 1, copyId: 3,
+        revision: 0, actual: 3, countedOn: '2026-01-03',
+    });
+    const boxPage = origin + '/admin/collection/2/components?copy=3';
+    const progress = '[data-box-progress]';
+    const summary = progress + ' [data-box-summary]';
+    const dates = progress + ' [data-box-dates]';
+    const boxRow = createdRow('Box tokens');
+    const boxForm = boxRow + ' [data-physical-action=count]';
+    const boxShots = join(output, 'P0C1-screenshots');
+    await mkdir(boxShots);
+    const boxShot = async (name, width) => {
+        await viewport(width, 1050);
+        await evaluate(selector => document.querySelector(selector).scrollIntoView({ block: 'center', behavior: 'instant' }), progress);
+        const { data } = await cdp('Page.captureScreenshot', { format: 'png', fromSurface: true });
+        await writeFile(join(boxShots, name + '-' + width + '.png'), Buffer.from(data, 'base64'), { flag: 'wx' });
+    };
+    const boxText = pattern => until(async () => pattern.test(await text(summary) ?? ''), String(pattern));
+    const checkBoxDates = async pattern => {
+        assert.equal(await visible(dates), true);
+        assert.match(await text(dates), pattern);
+    };
+    const saveBox = async value => {
+        await setField(boxForm + ' [name="actual"]', String(value));
+        await click(boxForm + ' [data-count-save]');
+    };
+    const noGet = async operation => {
+        const start = browserGets.length;
+        await operation();
+        assert.deepEqual(browserGets.slice(start), [], 'successful save issues no GET');
+    };
+    await cdp('Page.navigate', { url: boxPage });
+    await boxText(/1／2.*未完成/s);
+    await until(() => evaluate(selector => document.querySelector(selector)?.disabled === true, boxForm + ' [data-count-save]'), 'box controller ready');
+    for (const width of [375, 768, 1440]) {
+        await viewport(width, 1050);
+        assert.ok(await evaluate(selector => {
+            const block = document.querySelector(selector);
+            const live = block.querySelector('[role=status]');
+            const rows = [...document.querySelectorAll('[data-count-row]')];
+            const heights = rows.map(row => row.getBoundingClientRect().height);
+            const targets = [...document.querySelectorAll('[data-count-picker] :is(select, button, input), [data-count-list] :is(button, input[type=number])')]
+                .filter(target => target.getClientRects().length);
+            const luminance = color => {
+                const channels = color.match(/\d+/g).slice(0, 3).map(Number).map(value => value / 255);
+                return channels.map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+                    .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+            };
+            const foreground = luminance(getComputedStyle(live.querySelector('strong')).color);
+            const background = luminance(getComputedStyle(live).backgroundColor);
+            const contrast = (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+            block.hidden = true;
+            const withoutBlock = rows.map(row => row.getBoundingClientRect().height);
+            block.hidden = false;
+            return live.getAttribute('aria-live') === 'polite' && getComputedStyle(live).whiteSpace === 'normal' &&
+                contrast >= 4.5 && document.documentElement.scrollWidth <= innerWidth &&
+                heights.every((height, index) => height === withoutBlock[index]) &&
+                targets.length > 0 && targets.every(target => target.offsetHeight >= 44 && target.offsetWidth >= 44);
+        }, progress));
+    }
+    pass('B16 progress is polite, responsive and preserves count row heights and touch targets');
+    for (const width of [375, 768, 1280]) await boxShot('zh-incomplete', width);
+    await noGet(async () => {
+        await saveBox(0);
+        await boxText(/2／2.*完成只代表/s);
+    });
+    await checkBoxDates(/完成日期：\d{4}-\d{2}-\d{2}/);
+    const dateLine = async () => (await text(dates)).replace(/\s+/g, ' ').trim();
+    const beforeReload = await dateLine();
+    for (const width of [375, 768, 1280]) await boxShot('zh-complete', width);
+    pass('B09 count success updates progress without a GET');
+
+    // The uncounted second copy distinguishes exclusion from restoring the row.
+    await useCopy(4);
+    await boxText(/0／2.*未完成/s);
+    await setField(boxForm + ' [name="actual"]', '1');
+    const confirmCopy = await evaluate(() => {
+        const original = window.confirm;
+        let confirmation = '';
+        window.confirm = message => { confirmation = message; return true; };
+        try {
+            document.querySelector('[data-count-step="-1"]').click();
+            return confirmation;
+        } finally {
+            window.confirm = original;
+        }
+    });
+    assert.match(confirmCopy, /1 列尚未儲存/);
+    await boxText(/2／2.*完成只代表/s);
+    pass('B11 copy switch updates progress after the existing unsaved-input confirmation');
+    await useCopy(4);
+    await boxText(/0／2.*未完成/s);
+    assert.equal(await evaluate(selector => document.querySelector(selector).value, boxForm + ' [name="actual"]'), '');
+    const boxCardRow = createdRow('Box cards');
+    const countDate = '[data-count-date]';
+    await setField(countDate, '2026-01-04');
+    await setField(boxCardRow + ' [name="actual"]', '3');
+    await click(boxCardRow + ' [data-count-save]');
+    await boxText(/1／2.*未完成/s);
+    const applyBox = prompt => setApplicable(prompt, boxRow + ' [data-applicability-toggle]');
+    await noGet(async () => { await applyBox(/不適用/); await boxText(/1／1.*完成只代表/s); });
+    await checkBoxDates(/2026-01-04/);
+    await noGet(async () => { await applyBox(/恢復/); await boxText(/1／2.*未完成/s); });
+    assert.equal(await visible(dates), false);
+    pass('B10 applicability updates completion and dates with zero GET');
+
+    const stale = /可能不是最新/;
+    for (const failure of ['timeout', 'SERVICE_UNAVAILABLE', 'COMPONENT_STATE_CHANGED', 'COMPONENT_NOT_APPLICABLE', 'unknown']) {
+        await cdp('Page.navigate', { url: boxPage });
+        await boxText(/2／2.*完成只代表/s);
+        if (failure === 'timeout') assert.equal(await dateLine(), beforeReload);
+        if (failure === 'timeout') await evaluate(() => {
+            const timeout = AbortSignal.timeout.bind(AbortSignal);
+            AbortSignal.timeout = ms => timeout(ms === 20_000 ? 400 : ms);
+        });
+        nextBoxCount = failure;
+        const current = Number(await text(boxRow + ' [data-count-current]'));
+        await saveBox(current + 1);
+        await boxText(stale);
+        assert.equal(await visible(dates), false);
+        assert.equal(await visible(progress + ' [data-box-summary] strong'), false);
+        if (['timeout', 'SERVICE_UNAVAILABLE', 'unknown'].includes(failure)) {
+            await click(boxForm + ' [data-count-retry]');
+            await until(async () => await text(boxRow + ' [data-count-current]') === String(current + 1), 'same row retry confirmed');
+            await boxText(stale);
+            assert.equal(await visible(dates), false);
+        }
+    }
+    for (const width of [375, 768, 1280]) await boxShot('zh-stale', width);
+    pass('B12 five uncertain/conflict responses suppress completion and successful retries keep the stale mark');
+    await evaluate(() => { window.createNavigationMarker = true; });
+    await fillCreate('Box newly counted', 2);
+    const refreshStart = browserGets.length;
+    await submitCreate('Box newly counted');
+    await boxText(/3／3.*完成只代表/s);
+    assert.deepEqual(browserGets.slice(refreshStart), [boxPage]);
+    assert.equal(await text(createdRow('Box newly counted') + ' [data-count-current]'), '2');
+    await fillCreate('Box newly uncounted', 2);
+    rejectCreateCount = true;
+    await submitCreate('Box newly uncounted');
+    await boxText(/3／4.*未完成/s);
+    assert.equal(await text(createdRow('Box newly uncounted') + ' [data-count-current]'), '未清點');
+    pass('B13 create refresh clears the stale mark and counts only a confirmed initial count');
+
+    await cdp('Page.navigate', { url: boxPage + '&lang=en' });
+    await boxText(/3\/4 types counted.*Incomplete/s);
+    for (const width of [375, 768, 1440]) {
+        await viewport(width, 1050);
+        assert.ok(await evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
+    await boxShot('en-incomplete', 1280);
+    failBoxRead = true;
+    try {
+        await cdp('Page.navigate', { url: boxPage + '&lang=zh' });
+        await boxText(/暫時無法取得/);
+        await boxShot('zh-unavailable', 1280);
+    } finally {
+        failBoxRead = false;
+    }
+
+    await cdp('Page.navigate', { url: boxPage });
+    await boxText(/3／4.*未完成/s);
+    async function countNewBoxRow(name) {
+        const target = createdRow(name);
+        await setField(target + ' [name="actual"]', '2');
+        await click(target + ' [data-count-save]');
+    }
+    await countNewBoxRow('Box newly uncounted');
+    await boxText(/4／4.*完成只代表/s);
+    await evaluate(() => {
+        const timeout = AbortSignal.timeout.bind(AbortSignal);
+        AbortSignal.timeout = ms => timeout(ms === 20_000 ? 1000 : ms);
+    });
+    dropCreateReply = true;
+    await fillCreate('Box committed before timeout');
+    await click(createForm + ' [type="submit"]');
+    await boxText(stale);
+    assert.equal(await visible(dates), false);
+    assert.ok(fixture.sqlite.prepare('SELECT id FROM v2_component_definitions WHERE collection_item_id=2 AND component_name=?')
+        .get('Box committed before timeout'), 'server committed before the client timed out');
+
+    // Reload the same page and finish the new count to restore a complete starting point.
+    await cdp('Page.navigate', { url: boxPage });
+    await boxText(/4／5.*未完成/s);
+    await countNewBoxRow('Box committed before timeout');
+    await boxText(/5／5.*完成只代表/s);
+    const boxEdit = '[data-physical-action="edit"]:has([name="definitionId"][value="' + boxCard.id + '"])';
+    await evaluate(selector => {
+        const form = document.querySelector(selector);
+        form.closest('details').open = true;
+        form.elements.namedItem('name').value = 'Rejected edit';
+    }, boxEdit);
+    rejectBoxEdit = true;
+    await click(boxEdit + ' [data-quantity-submit]');
+    await boxText(stale);
+    assert.equal(await visible(dates), false);
+    pass('review: committed create timeout and rejected edit each invalidate a complete box');
+
+    await cdp('Page.navigate', { url: boxPage });
+    await boxText(/5／5.*完成只代表/s);
+    async function beginHeldRefresh(name) {
+        holdBoxRefresh = true;
+        await fillCreate(name, 2);
+        await click(createForm + ' [type="submit"]');
+        await until(() => releaseBoxRefresh, 'refresh snapshot is captured and held');
+    }
+    async function finishHeldRefresh(name) {
+        releaseBoxRefresh();
+        releaseBoxRefresh = undefined;
+        await until(() => visible(createdRow(name)), 'refreshed list replaces the prior list');
+        await boxText(stale);
+        assert.equal(await visible(dates), false);
+    }
+    await beginHeldRefresh('Box refresh raced an unknown count');
+    nextBoxCount = 'unknown';
+    await saveBox(Number(await text(boxRow + ' [data-count-current]')) + 1);
+    await boxText(stale);
+    await finishHeldRefresh('Box refresh raced an unknown count');
+
+    await cdp('Page.navigate', { url: boxPage });
+    await boxText(/6／6.*完成只代表/s);
+    nextBoxCount = 'hold-success';
+    await saveBox(Number(await text(boxRow + ' [data-count-current]')) + 1);
+    await until(() => releaseBoxCount, 'count reply is still in flight');
+    await beginHeldRefresh('Box refresh overlapped a confirmed count');
+    await finishHeldRefresh('Box refresh overlapped a confirmed count');
+    releaseBoxCount();
+    releaseBoxCount = undefined;
+    await boxText(stale);
+    pass('review: refreshed lists replace in place but an unknown or still in-flight count keeps progress stale');
     }
 
 } finally {
+    releaseBoxRefresh?.();
+    releaseBoxCount?.();
     releaseCommit?.();
     ws?.close();
     browser?.kill();
