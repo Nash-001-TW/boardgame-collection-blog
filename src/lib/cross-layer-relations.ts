@@ -6,12 +6,12 @@ import {HttpError} from './notbgg-admin-api';
 import {collectionRelationTypes, endpoints, gameRelationTypes, isRelationDirectionAllowed} from './relation-admin';
 
 type Row = Record<string, unknown>;
-type Game = {id: number; bgg_id: number | null; seq: number | null};
+type Game = {id: number; bgg_id: number | null; seq: number | null; displayName?: string};
 type Collection = {id: number; game_id: number | null; record_scope: string; display_name: string; archived_at: string | null};
 type Combination = {id: number; source_item_id: number; target_item_id: number; relation_type: string; archived_at: string | null};
 type Manual = GameRelationEdge & {admin_confirmed: number; archived_at: string | null};
 type Check = {state: 'linked' | 'addable' | 'blocked' | 'not_applicable' | 'unavailable'; sources: RelationSource[];
- confirmation: 'confirmed' | 'unconfirmed' | null; reason?: string; sourceGame?: number; differentType?: boolean};
+ confirmation: 'confirmed' | 'unconfirmed' | null; reason?: string; sourceGame?: number; targetGame?: number; sourceName?: string; targetName?: string; differentType?: boolean};
 export type CrossLayerCheck = Check;
 const symmetric = ['standalone_related', 'same_series', 'integrates_with'];
 const key = (type: string, source: string | number, target: string | number) =>
@@ -28,16 +28,18 @@ export async function readCrossLayerCollections(db: D1Database) {
  return {collections,combinations};
 }
 
-export async function readCrossLayerRelations(db: D1Database, games: Game[], data: Awaited<ReturnType<typeof readCrossLayerCollections>>) {
+export async function readCrossLayerRelations(db: D1Database, games: Game[], data: Awaited<ReturnType<typeof readCrossLayerCollections>>,
+ expected?: {caches:ReadonlyMap<number,string|null>; identities:ReadonlyMap<number,string>}) {
  const {collections,combinations} = data;
  const byId = new Map(collections.map(row => [row.id,row]));
- const active = collections.filter(row => !row.archived_at);
+ const active = collections.filter(row => row.archived_at === null);
  const gamesById = new Map(games.map(game => [game.id,game]));
  const identity = new Map<number,string>();
  const validCaches = new Set<string>();
  const relations = new Map<string,{sources: RelationSource[]; confirmation: Check['confirmation']}>();
  const pairTypes = new Map<string, Set<string>>();
  const suggestionsByGame = new Map<string,{target: string; type: string; priority: number; confirmation: Check['confirmation']}[]>();
+ const archivedGames = new Set<string>();
  let readFailed = false;
  try {
   const [cacheRows,[manual,site]] = await Promise.all([
@@ -45,8 +47,17 @@ export async function readCrossLayerRelations(db: D1Database, games: Game[], dat
     .all<{bgg_id: number; cache_json: string}>()),
    readStoredGameRelations<Manual>(db,'1',[],false),
   ]);
+  if (expected) {
+   const observed = new Map(cacheRows.map(row => [row.bgg_id,row.cache_json]));
+   for (const [id,cache] of expected.caches) {
+    if ((observed.get(id) ?? null) !== cache) throw new HttpError(409,'RELATION_GAME_STATE_CHANGED');
+   }
+  }
   const aliases = await publicIdentityIndex(db,[],[...cacheRows.map(row => row.bgg_id),...games.flatMap(game => game.bgg_id ? [game.bgg_id] : [])]);
   for (const game of games) identity.set(game.id,relationGameIdentity(game,aliases));
+  if (expected) for (const [id,canonical] of expected.identities) {
+   if (identity.get(id) !== canonical) throw new HttpError(409,'RELATION_GAME_STATE_CHANGED');
+  }
   const caches = new Map<number,BggGameData>();
   for (const row of cacheRows) {
    const id = 'bgg:' + row.bgg_id;
@@ -63,7 +74,11 @@ export async function readCrossLayerRelations(db: D1Database, games: Game[], dat
     continue;
    }
   }
-  const effective = effectiveGameRelations(bggGameRelations(caches,[]),manual.filter(row => !row.archived_at),site,games,aliases);
+  for (const row of manual) {
+   const source = identity.get(row.source_game_id), target = identity.get(row.target_game_id);
+   if (row.archived_at !== null && source && target) archivedGames.add(key(row.relation_type,source,target));
+  }
+  const effective = effectiveGameRelations(bggGameRelations(caches,[]),manual.filter(row => row.archived_at === null),site,games,aliases);
   for (const row of effective) {
    const stored = row.manual ?? row.site;
    const link = row.bgg;
@@ -89,11 +104,19 @@ export async function readCrossLayerRelations(db: D1Database, games: Game[], dat
     suggestionsByGame.set(from,entries);
    }
   }
- } catch {
+ } catch (error) {
+  if (error instanceof HttpError && error.code === 'RELATION_GAME_STATE_CHANGED') throw error;
   readFailed = true;
  }
 
- async function assess(sourceId: number, targetId: number, type: string): Promise<Check> {
+ const activeCombinations = new Set(combinations.filter(row => row.archived_at === null)
+  .map(row => key(row.relation_type,row.source_item_id,row.target_item_id)));
+ const archivedOnlyCombinations = new Set(combinations.filter(row => row.archived_at !== null)
+  .map(row => key(row.relation_type,row.source_item_id,row.target_item_id)).filter(id => !activeCombinations.has(id)));
+
+ type GamePair = Awaited<ReturnType<typeof endpoints>>;
+ async function assessState(sourceId: number, targetId: number, type: string, assessedPair?: GamePair): Promise<Check> {
+  if (archivedOnlyCombinations.has(key(type,sourceId,targetId))) return check('blocked','previously_archived');
   if (type === 'bundle_contains') return check('not_applicable');
   const sourceGame = byId.get(sourceId)?.game_id ?? undefined;
   const targetGame = byId.get(targetId)?.game_id ?? undefined;
@@ -106,31 +129,30 @@ export async function readCrossLayerRelations(db: D1Database, games: Game[], dat
   const differentType = Boolean(types && [...types].some(value => value !== type));
   const linked = relations.get(key(type,source,target));
   if (linked) return {...check('linked',undefined,sourceGame),...linked,differentType};
+  if (archivedGames.has(key(type,source,target))) return check('blocked','previously_archived',sourceGame);
   if (source === target) return check('blocked','same_game',sourceGame);
   if (!(gameRelationTypes as readonly string[]).includes(type)) return check('blocked','direction',sourceGame);
   try {
-   const pair = await endpoints(db,'game',sourceGame,targetGame);
+   const pair = assessedPair ?? await endpoints(db,'game',sourceGame,targetGame);
    const alias = await checkedRelationRead(db.prepare(`SELECT 1 FROM notbgg_bgg_links WHERE status='linked'
     AND ((seq=? AND candidate_bgg_id=?) OR (seq=? AND candidate_bgg_id=?))`)
     .bind(pair.a.seq??-1,pair.b.bgg_id??-1,pair.b.seq??-1,pair.a.bgg_id??-1).all());
    if (alias.length) return check('blocked','same_game',sourceGame);
    if (!isRelationDirectionAllowed(type,pair.sourceType,pair.targetType)) return check('blocked','direction',sourceGame);
-   // Mirrors migration 0022's insert trigger, including the shared expansion family.
-   if (['requires_base','expansion_of','accessory_for','compilation_of'].includes(type)) {
-    const cycle = await checkedRelationRead(db.prepare(`WITH RECURSIVE reach(id) AS (
-     SELECT ? UNION SELECT r.target_game_id FROM v2_game_relations r JOIN reach x ON r.source_game_id=x.id
-     WHERE r.archived_at IS NULL AND ((? IN('requires_base','expansion_of') AND r.relation_type IN('requires_base','expansion_of')) OR r.relation_type=?)
-    ) SELECT 1 FROM reach WHERE id=?`).bind(targetGame,type,type,sourceGame).all());
-    if (cycle.length) return check('blocked','cycle',sourceGame);
-   }
-   return {...check('addable',undefined,sourceGame),differentType};
+   if (await readRelationCycle(db,'game',sourceGame,targetGame,type)) return check('blocked','cycle',sourceGame);
+   return {...check('addable',undefined,sourceGame),differentType,sourceName:gamesById.get(sourceGame)?.displayName ?? String(pair.a.primary_name),
+    targetName:gamesById.get(targetGame)?.displayName ?? String(pair.b.primary_name)};
   } catch (error) {
    return error instanceof HttpError && error.status === 400 ? check('blocked','missing_game',sourceGame) : check('unavailable','read_failed',sourceGame);
   }
  }
 
- const activeCombinations = new Set(combinations.filter(row => !row.archived_at)
-  .map(row => key(row.relation_type,row.source_item_id,row.target_item_id)));
+ async function assess(sourceId: number, targetId: number, type: string, assessedPair?: GamePair): Promise<Check> {
+  const sourceGame = byId.get(sourceId)?.game_id ?? undefined;
+  const targetGame = byId.get(targetId)?.game_id ?? undefined;
+  return {...await assessState(sourceId,targetId,type,assessedPair),sourceGame,targetGame};
+ }
+
  const byGame = new Map<string,Collection[]>();
  for (const row of active) {
   const id = identity.get(row.game_id ?? 0);
@@ -150,7 +172,7 @@ export async function readCrossLayerRelations(db: D1Database, games: Game[], dat
    for (const entry of [...entries].sort((a,b) => a.priority-b.priority)) for (const to of byGame.get(entry.target) ?? []) {
     if (to.id === from.id || from.record_scope !== to.record_scope) continue;
     const id = key(entry.type,from.id,to.id);
-    if (activeCombinations.has(id) || seen.has(id)) continue;
+    if (activeCombinations.has(id) || archivedOnlyCombinations.has(id) || seen.has(id)) continue;
     if (++count > 1000) return null;
     seen.add(id);
     (result[from.id] ??= []).push({target:to.id,name:to.display_name,type:entry.type,confirmation:entry.confirmation});
@@ -161,7 +183,7 @@ export async function readCrossLayerRelations(db: D1Database, games: Game[], dat
 
  async function reverse(row: Row) {
   const type = row.relation_type === 'expansions' && row.direction_confirmed ? 'expansion_of' : String(row.relation_type);
-  if (row.archived_at || !collectionType(type) || type === 'bundle_contains') return null;
+  if (row.archived_at != null || !collectionType(type) || type === 'bundle_contains') return null;
   const owned = (id: unknown, bgg: unknown) => {
    const canonical = identity.get(Number(id)) ?? (bgg ? 'bgg:' + String(bgg) : undefined);
    return canonical ? byGame.get(canonical) ?? [] : active.filter(item => item.game_id === id);
@@ -172,9 +194,10 @@ export async function readCrossLayerRelations(db: D1Database, games: Game[], dat
   const pairs = [];
   for (const from of sources) for (const to of targets) {
    if (from.record_scope !== to.record_scope) continue;
-   const existing = activeCombinations.has(key(type,from.id,to.id));
-   let reason: string | undefined;
-   if (!existing) {
+   const combination = key(type,from.id,to.id);
+   const existing = activeCombinations.has(combination);
+   let reason: string | undefined = archivedOnlyCombinations.has(combination) ? 'previously_archived' : undefined;
+   if (!existing && !reason) {
     try {
      const pair = await endpoints(db,'collection',from.id,to.id);
      if (from.id === to.id || !isRelationDirectionAllowed(type,pair.sourceType,pair.targetType)) reason = 'direction';
@@ -189,11 +212,23 @@ export async function readCrossLayerRelations(db: D1Database, games: Game[], dat
  return {assess,suggestions,reverse};
 }
 
+// Read-only preflight/diagnostic for the dependency families enforced by migration 0022.
+export async function readRelationCycle(db:D1Database,domain:'game'|'collection',source:number,target:number,type:string) {
+ const game=domain==='game';
+ if (!['requires_base','expansion_of','accessory_for',game?'compilation_of':'bundle_contains'].includes(type)) return false;
+ const table=game?'v2_game_relations':'v2_collection_relations',kind=game?'game':'item';
+ const rows=await checkedRelationRead(db.prepare(`WITH RECURSIVE reach(id) AS (
+  SELECT ? UNION SELECT r.target_${kind}_id FROM ${table} r JOIN reach x ON r.source_${kind}_id=x.id
+  WHERE r.archived_at IS NULL AND ((? IN('requires_base','expansion_of') AND r.relation_type IN('requires_base','expansion_of')) OR r.relation_type=?)
+ ) SELECT 1 FROM reach WHERE id=?`).bind(target,type,type,source).all());
+ return rows.length > 0;
+}
+
 export interface CrossLayerSuggestion {target: number; name: string; type: string; confirmation: Check['confirmation']}
 
 export async function collectionRelationPage(data: Awaited<ReturnType<typeof readCrossLayerCollections>>,
  cross: Awaited<ReturnType<typeof readCrossLayerRelations>>, filter: number, state: string, after: number) {
- const production = new Set(data.collections.filter(row => !row.archived_at && row.record_scope === 'production').map(row => row.id));
+ const production = new Set(data.collections.filter(row => row.archived_at === null && row.record_scope === 'production').map(row => row.id));
  const checks = new Map<number,Check>();
  const counts = {all:0,linked:0,addable:0,blocked:0};
  const rows = [];
@@ -203,7 +238,7 @@ export async function collectionRelationPage(data: Awaited<ReturnType<typeof rea
   const assessed = await Promise.all(batch.map(row => cross.assess(row.source_item_id,row.target_item_id,row.relation_type)));
   for (const [index,row] of batch.entries()) {
    const result = assessed[index];
-   if (!row.archived_at && production.has(row.source_item_id) && production.has(row.target_item_id)) {
+   if (row.archived_at === null && production.has(row.source_item_id) && production.has(row.target_item_id)) {
     counts.all++;
     if (result.state === 'linked' || result.state === 'addable' || result.state === 'blocked') counts[result.state]++;
    }

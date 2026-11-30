@@ -7,7 +7,7 @@ export const gameRelationTypes=['requires_base','expansion_of','standalone_relat
 export const collectionRelationTypes=['requires_base','expansion_of','standalone_related','same_series','integrates_with','bundle_contains','accessory_for','other'] as const;
 const symmetric=['standalone_related','same_series','integrates_with'];
 function integer(value:unknown){if(typeof value!=='number'||!Number.isSafeInteger(value)||value<0)throw new HttpError(400,'INVALID_RELATION');return value;}
-async function digest(value:unknown){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value))))].map(n=>n.toString(16).padStart(2,'0')).join('');}
+export async function digest(value:unknown){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value))))].map(n=>n.toString(16).padStart(2,'0')).join('');}
 function model(domain:unknown){if(domain==='game')return {table:'v2_game_relations',source:'source_game_id',target:'target_game_id',types:gameRelationTypes};if(domain==='collection')return {table:'v2_collection_relations',source:'source_item_id',target:'target_item_id',types:collectionRelationTypes};throw new HttpError(400,'INVALID_RELATION');}
 function effectiveType(row:Record<string,unknown>){
  const declared=String(row.game_type??'unknown');
@@ -31,6 +31,19 @@ export function isRelationDirectionAllowed(type:string,sourceType:string,targetT
    ||type==='accessory_for'&&(sourceType!=='accessory'||!['base','standalone','expansion'].includes(targetType))
    ||['compilation_of','bundle_contains'].includes(type)&&sourceType!=='bundle');
 }
+export function relationEndpointCondition(domain:unknown,source:number,target:number,pair:Awaited<ReturnType<typeof endpoints>>){
+  // Pin endpoint identity/type/scope snapshots inside the mutation as well as validating server-side.
+  const guard=domain==='game'?`EXISTS(SELECT 1 FROM v2_games s JOIN v2_games t ON t.id=? LEFT JOIN notbgg_games sn ON sn.game_id=s.id LEFT JOIN notbgg_games tn ON tn.game_id=t.id WHERE s.id=? AND s.game_type=? AND t.game_type=? AND sn.archived_at IS NULL AND tn.archived_at IS NULL
+   AND s.bgg_id IS ? AND t.bgg_id IS ? AND (SELECT cache_json FROM bgg_games WHERE bgg_id=s.bgg_id) IS ? AND (SELECT cache_json FROM bgg_games WHERE bgg_id=t.bgg_id) IS ?)`
+   :`EXISTS(SELECT 1 FROM v2_collection_items s JOIN v2_collection_items t ON t.id=? LEFT JOIN v2_collection_management sm ON sm.collection_item_id=s.id LEFT JOIN v2_collection_management tm ON tm.collection_item_id=t.id WHERE s.id=? AND s.record_scope=t.record_scope AND s.item_type=? AND t.item_type=? AND sm.archived_at IS NULL AND tm.archived_at IS NULL)`;
+  const proof=[target,source,domain==='game'?pair.a.game_type:pair.a.item_type,domain==='game'?pair.b.game_type:pair.b.item_type,...(domain==='game'?[pair.a.bgg_id??null,pair.b.bgg_id??null,pair.a.cache_json??null,pair.b.cache_json??null]:[])];
+ return {guard,proof};
+}
+export function relationInsert(db:D1Database,game:boolean,values:unknown[],guard:string,duplicate:string,proof:unknown[],dup:unknown[]){
+ const m=model(game?'game':'collection');
+ return db.prepare(`INSERT INTO ${m.table}(${m.source},${m.target},relation_type,notes,${game?'admin_confirmed,relation_source,':''}admin_revision)
+   SELECT ?,?,?,?,${game?"?,'manual',":''}1 WHERE ${guard} AND ${duplicate} RETURNING id`).bind(...values,...proof,...dup);
+}
 export async function writeRelation(db:D1Database,actor:string,key:string|null,body:Record<string,unknown>){
  if(Object.keys(body).some(k=>!['domain','action','id','revision','sourceId','targetId','type','confirmed','notes'].includes(k)))throw new HttpError(400,'INVALID_RELATION');
  const m=model(body.domain),id=integer(body.id),revision=integer(body.revision);
@@ -49,11 +62,7 @@ export async function writeRelation(db:D1Database,actor:string,key:string|null,b
    if(alias)throw new HttpError(400,'INVALID_RELATION_REFERENCE');
   }
   if(!isRelationDirectionAllowed(type,pair.sourceType,pair.targetType))throw new HttpError(400,'RELATION_DIRECTION_UNVERIFIED');
-  // Pin endpoint identity/type/scope snapshots inside the mutation as well as validating server-side.
-  const guard=body.domain==='game'?`EXISTS(SELECT 1 FROM v2_games s JOIN v2_games t ON t.id=? LEFT JOIN notbgg_games sn ON sn.game_id=s.id LEFT JOIN notbgg_games tn ON tn.game_id=t.id WHERE s.id=? AND s.game_type=? AND t.game_type=? AND sn.archived_at IS NULL AND tn.archived_at IS NULL
-   AND s.bgg_id IS ? AND t.bgg_id IS ? AND (SELECT cache_json FROM bgg_games WHERE bgg_id=s.bgg_id) IS ? AND (SELECT cache_json FROM bgg_games WHERE bgg_id=t.bgg_id) IS ?)`
-   :`EXISTS(SELECT 1 FROM v2_collection_items s JOIN v2_collection_items t ON t.id=? LEFT JOIN v2_collection_management sm ON sm.collection_item_id=s.id LEFT JOIN v2_collection_management tm ON tm.collection_item_id=t.id WHERE s.id=? AND s.record_scope=t.record_scope AND s.item_type=? AND t.item_type=? AND sm.archived_at IS NULL AND tm.archived_at IS NULL)`;
-  const proof=[target,source,body.domain==='game'?pair.a.game_type:pair.a.item_type,body.domain==='game'?pair.b.game_type:pair.b.item_type,...(body.domain==='game'?[pair.a.bgg_id??null,pair.b.bgg_id??null,pair.a.cache_json??null,pair.b.cache_json??null]:[])];
+  const {guard,proof}=relationEndpointCondition(body.domain,source,target,pair);
   const duplicate=`NOT EXISTS(SELECT 1 FROM ${m.table} r WHERE r.id<>? AND r.archived_at IS NULL AND r.relation_type=?
    ${body.domain==='game'?"AND r.relation_source='manual'":''} AND ((r.${m.source}=? AND r.${m.target}=?) OR (?=1 AND r.${m.source}=? AND r.${m.target}=?)))
    ${body.domain==='game'?`AND NOT EXISTS(SELECT 1 FROM site_game_relations WHERE source_game_id=? AND target_game_id=? AND relation_type=? AND archived_at IS NULL)`:''}`;
@@ -61,8 +70,7 @@ export async function writeRelation(db:D1Database,actor:string,key:string|null,b
   const game=body.domain==='game',values=[source,target,type,body.notes,...(game?[Number(body.confirmed)]:[])];
   if(id)statement=db.prepare(`UPDATE ${m.table} SET ${m.source}=?,${m.target}=?,relation_type=?,notes=?,${game?'admin_confirmed=?,':''}admin_revision=admin_revision+1
    WHERE id=? AND admin_revision=? AND archived_at IS NULL ${game?"AND relation_source='manual'":''} AND ${guard} AND ${duplicate} RETURNING id`).bind(...values,id,revision,...proof,...dup);
-  else statement=db.prepare(`INSERT INTO ${m.table}(${m.source},${m.target},relation_type,notes,${game?'admin_confirmed,relation_source,':''}admin_revision)
-   SELECT ?,?,?,?,${game?"?,'manual',":''}1 WHERE ${guard} AND ${duplicate} RETURNING id`).bind(...values,...proof,...dup);
+  else statement=relationInsert(db,game,values,guard,duplicate,proof,dup);
  }
  try{const result=await db.batch<{id:number}>([statement,db.prepare(`INSERT INTO v2_relation_admin_commands(request_key,request_hash,result_id) VALUES(?,?,CASE WHEN changes()=1 THEN ${id?'?':'last_insert_rowid()'} ELSE NULL END)`).bind(requestKey,hash,...(id?[id]:[]))]);return {id:result[0].results[0].id,replayed:false};}
  catch(error){const saved=await replay();if(saved)return saved;if(/constraint|RELATION_CYCLE/i.test(String(error)))throw new HttpError(409,'RELATION_STATE_CHANGED');throw error;}

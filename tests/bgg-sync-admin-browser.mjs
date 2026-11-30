@@ -1,8 +1,9 @@
-// Real Edge + compiled Astro pages + actual JWT boundary + disposable SQLite only.
+// Real Chromium browser + compiled Astro pages + actual JWT boundary + disposable SQLite only.
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {readFile,mkdtemp,mkdir,writeFile} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
+import {resolve} from 'node:path';
 import {build} from 'esbuild';
 import {sleeveWorkflowFixture} from './helpers/sleeve-workflow-fixture.ts';
 import {accessFixture} from './helpers/notbgg-access-fixture.ts';
@@ -18,6 +19,9 @@ import {getGames} from '../src/lib/games.ts';
 import {seedXrelB} from './helpers/xrel-b-fixture.ts';
 
 const out=process.argv[2];if(!out)throw new Error('An artifact directory is required');await mkdir(out,{recursive:true});
+const selectedShots=process.argv.slice(6);
+const captureAll=selectedShots.length===0;
+const relationPosts=[];
 const f=await sleeveWorkflowFixture(),auth=await accessFixture();let server,browser,ws;
 async function until(check,label){const end=Date.now()+15000;while(Date.now()<end){try{const value=await check();if(value)return value;}catch{}await new Promise(r=>setTimeout(r,70));}throw new Error('Timeout: '+label);}
 try{
@@ -37,7 +41,13 @@ try{
  server=createServer(async(req,res)=>{try{
   const url=new URL(req.url,'http://'+req.headers.host),chunks=[];for await(const c of req)chunks.push(c);
   const request=new Request(url,{method:req.method,headers:req.headers,body:['POST','PATCH'].includes(req.method)?Buffer.concat(chunks):undefined});let response;
-  if(url.pathname==='/api/admin/bgg')response=await handleBggAdminRequest(request,bindings,{sleep:async()=>{},fetcher:async url=>{const id=Number(new URL(String(url)).searchParams.get('id'));return fail&&id===900002?new Response('mock failure',{status:503}):new Response(bggXml(id));}});
+  if(url.pathname==='/api/admin/bgg'){
+   if(req.method==='POST'){
+    const payload=JSON.parse(Buffer.concat(chunks).toString());
+    if(payload.domain==='collection')relationPosts.push(payload);
+   }
+   response=await handleBggAdminRequest(request,bindings,{sleep:async()=>{},fetcher:async url=>{const id=Number(new URL(String(url)).searchParams.get('id'));return fail&&id===900002?new Response('mock failure',{status:503}):new Response(bggXml(id));}});
+  }
   else if(url.pathname.startsWith('/api/public/relations/'))response=await handlePublicLiveRelations(request,f.db,decodeURIComponent(url.pathname.split('/').at(-1)));
   else if(url.pathname.startsWith('/api/admin/collection/'))response=await handleCollectionCopiesRequest(request,bindings);
   else if(url.pathname.startsWith('/api/public/collection/'))response=await handlePublicGameCollection(request,bindings,decodeURIComponent(url.pathname.split('/').at(-1)));
@@ -52,10 +62,11 @@ try{
   res.writeHead(response.status,Object.fromEntries(headers));res.end(body);
  }catch(error){console.error(error);res.writeHead(500);res.end('Fixture error');}});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
- browser=spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',['--headless=new',...(process.env.D1_A3_EDGE_LOCAL_TEST_MODE==='1'?['--no-sandbox']:[]),'--disable-gpu','--no-first-run','--disable-extensions','--disable-background-networking','--disable-component-update','--disable-sync','--proxy-server=http://127.0.0.1:9','--remote-debugging-port=0','--user-data-dir='+await mkdtemp(out+'/edge-'),'about:blank'],{windowsHide:true,stdio:['ignore','ignore','inherit']});
+ const executable=process.env.XREL_BROWSER_EXECUTABLE??'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+ browser=spawn(executable,['--headless=new',...(process.env.D1_A3_EDGE_LOCAL_TEST_MODE==='1'?['--no-sandbox']:[]),'--disable-gpu','--disable-breakpad','--disable-crash-reporter','--no-first-run','--disable-extensions','--disable-background-networking','--disable-component-update','--disable-sync','--proxy-server=http://127.0.0.1:9','--remote-debugging-port=0','--user-data-dir='+await mkdtemp(resolve(out,'edge-')),'about:blank'],{windowsHide:true,stdio:['ignore','ignore','inherit']});
  // The last argument before about:blank is the isolated profile.
  const profile=browser.spawnargs.find(a=>a.startsWith('--user-data-dir=')).slice('--user-data-dir='.length);
- const port=await until(async()=>Number((await readFile(profile+'/DevToolsActivePort','utf8')).split('\n')[0]),'Edge debugging');
+ const port=await until(async()=>Number((await readFile(profile+'/DevToolsActivePort','utf8')).split('\n')[0]),'Chromium debugging');
  const tabs=await(await fetch('http://127.0.0.1:'+port+'/json/list')).json();ws=new WebSocket(tabs.find(t=>t.type==='page').webSocketDebuggerUrl);await new Promise(r=>ws.addEventListener('open',r,{once:true}));
  let serial=0;const pending=new Map(),jsErrors=[];
  ws.addEventListener('message',({data})=>{const reply=JSON.parse(data);if(reply.method==='Runtime.exceptionThrown')jsErrors.push(reply.params.exceptionDetails.text);if(reply.method==='Page.javascriptDialogOpening'){jsErrors.push('Unexpected native dialog');void send('Page.handleJavaScriptDialog',{accept:false});}pending.get(reply.id)?.(reply);});
@@ -80,10 +91,16 @@ try{
   await evaluate((selector,values)=>{const form=document.querySelector(selector);for(const [name,value]of Object.entries(values)){const input=form.querySelector('[name='+name+']');if(input.type==='checkbox')input.checked=value;else input.value=String(value);input.dispatchEvent(new Event('change',{bubbles:true}));}},selector,values);
  }
  async function shot(name){
+  if(!captureAll)return;
   const image=await send('Page.captureScreenshot',{format:'png'});
   await writeFile(out+'/'+name+'.png',Buffer.from(image.data,'base64'),{flag:'wx'});
  }
  async function submit(selector){const box=await evaluate(selector=>{const button=document.querySelector(selector+' button:not([type=button])');button.scrollIntoView({block:'center'});const r=button.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};},selector);await send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...box});await send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...box});}
+ const submitCollectionOnly=async()=>{
+  await until(()=>evaluate(()=>!document.querySelector('#relation-editor [data-relation-submit]').disabled),'collection preview resolved');
+  if(await evaluate(()=>document.querySelector('[data-cross-create]').checked))await click('[data-cross-create]');
+  await submit(create);
+ };
  await send('Page.enable');await send('Runtime.enable');await send('Network.enable');
  await send('Network.setExtraHTTPHeaders',{headers:{'Cf-Access-Jwt-Assertion':jwt}});await width(1440);
  await goto('/admin/bgg?lang=en');
@@ -130,7 +147,7 @@ try{
  console.log('PASS archive confirmation, cancel, archive and raw BGG row protection');
  console.log('PASS game relation create/edit, pending excluded from public page, confirmed manual source shown and self relation rejected');
  const count=f.sqlite.prepare('SELECT COUNT(*) n FROM v2_owned_copies').get().n;
- await goto('/admin/bgg?view=relations&domain=collection&lang=en');await fill(create,{sourceId:403,targetId:401,type:'bundle_contains'});await submit(create);await text('[data-bgg-status]','Relation saved.');
+ await goto('/admin/bgg?view=relations&domain=collection&lang=en');await fill(create,{sourceId:403,targetId:401,type:'bundle_contains'});await submitCollectionOnly();await text('[data-bgg-status]','Relation saved.');
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM v2_owned_copies').get().n,count);assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM v2_collection_relations').get().n,1);
  console.log('PASS collection combination saved independently without creating copies or purchases');
  const collectionPath='/admin/bgg?view=relations&domain=collection';
@@ -165,14 +182,14 @@ try{
   assert.equal(await field('sourceId'),'');
   await fill(create,{sourceId:source});
   assert.equal(await field('type'),type);
-  await submit(create);
+  await submitCollectionOnly();
   await text('[data-bgg-status]','關聯已儲存。');
   assert.equal(f.sqlite.prepare('SELECT target_item_id FROM v2_collection_relations WHERE source_item_id=? AND relation_type=?').get(source,type).target_item_id,401);
  }
  assert.equal(await field('targetId'),'401');
  await text('.relation-type','配件 → 適用遊戲');
  await fill(create,{sourceId:401,targetId:402,type:'expansion_of'});
- await submit(create);
+ await submitCollectionOnly();
  await text('#relation-editor [role=alert]','無法驗證關聯方向或角色');
  assert.equal(await field('sourceId'),'401');assert.equal(await field('targetId'),'402');
  await width(375);await shot('collection-zh-error-375');
@@ -251,7 +268,7 @@ try{
   }
   await click('#relation-rules button');
  }
- await writeFile(out+'/layouts.json',JSON.stringify(layouts,null,2));
+ if(captureAll)await writeFile(out+'/layouts.json',JSON.stringify(layouts,null,2));
  await width(375);
  await goto(collectionPath);
  await click('[data-shell-open]');
@@ -309,11 +326,13 @@ try{
      assert.ok(firstRowY>=0&&firstRowY<=300,JSON.stringify(measurements.at(-1)));
      assert.ok(await evaluate(()=>[...document.querySelectorAll('.relation-heading-actions button,.relation-actions summary,[data-relation-origin-filter],[data-relation-filter-toggle],.relation-filter-tags a')].every(el=>{const r=el.getBoundingClientRect();return r.width>=44&&r.height>=44;})));
     }
-    const image=await send('Page.captureScreenshot',{format:'png'});
-    await writeFile(screenshots+'/game-relations-'+filter+'-'+n+'.png',Buffer.from(image.data,'base64'));
+    if(captureAll){
+     const image=await send('Page.captureScreenshot',{format:'png'});
+     await writeFile(screenshots+'/game-relations-'+filter+'-'+n+'.png',Buffer.from(image.data,'base64'));
+    }
    }
   }
-  await writeFile(screenshots+'/admin-first-row-y.json',JSON.stringify(measurements,null,2));
+  if(captureAll)await writeFile(screenshots+'/admin-first-row-y.json',JSON.stringify(measurements,null,2));
   await send('Page.reload');
   await until(()=>evaluate(()=>document.readyState==='complete'&&document.querySelector('[data-relation-origin-filter][aria-pressed=true]')?.value==='all'),'reload origin');
   await text('.relation-filter-tags','全部關聯');
@@ -380,8 +399,10 @@ try{
     assert.ok(metrics.fits,JSON.stringify({name,n,...metrics}));
     if(n<768&&!dialog)assert.ok(metrics.firstRowY>=0&&metrics.firstRowY<=295,JSON.stringify({name,n,...metrics}));
     crossLayouts.push({view:name,width:n,...metrics});
-    const image=await send('Page.captureScreenshot',{format:'png'});
-    await writeFile(crossShots+'/'+name+'-'+n+'.png',Buffer.from(image.data,'base64'));
+    if(captureAll){
+     const image=await send('Page.captureScreenshot',{format:'png'});
+     await writeFile(crossShots+'/'+name+'-'+n+'.png',Buffer.from(image.data,'base64'));
+    }
    }
    // Keep the acceptance screenshots focused on the three official combinations.
    const collectionFixture=collectionPath;
@@ -396,7 +417,7 @@ try{
    await text('.relation-cross-layer','查看組合');
    for(const n of [1440,375])await crossShot('game-my-collection',n);
    const rel=f.sqlite.prepare('SELECT id FROM v2_collection_relations WHERE source_item_id=263').get().id;
-   f.sqlite.prepare('UPDATE v2_collection_relations SET archived_at=CURRENT_TIMESTAMP WHERE id=?').run(rel);
+   f.sqlite.prepare('DELETE FROM v2_collection_relations WHERE id=?').run(rel);
    await goto(path+'&origin=all');
    const before=f.sqlite.prepare('SELECT count(*) n FROM v2_collection_relations').get().n;
    await click('[data-id="1"] .relation-cross-layer a');
@@ -411,8 +432,179 @@ try{
    await text('[data-cross-preview]','已有');
    assert.deepEqual(await evaluate(()=>['targetId','type'].map(name=>document.querySelector('#relation-editor [name='+name+']').value)),['262','expansion_of']);
    for(const n of [1440,375])await crossShot('collection-suggestion',n,true);
-   await writeFile(crossShots+'/first-row-y.json',JSON.stringify(crossLayouts,null,2)+'\n');
+   if(captureAll)await writeFile(crossShots+'/first-row-y.json',JSON.stringify(crossLayouts,null,2)+'\n');
    console.log('PASS XREL-C statuses and filter, reverse view and prefill without save, suggestion selection and state preview, ten responsive screenshots');
+   const dShots=process.argv[5];
+   if(dShots){
+    await mkdir(dShots,{recursive:true});
+    const screenshot=async name=>{
+     for(const n of [1440,375,320]){
+      await width(n);
+      const fits=await evaluate(async()=>{
+       await document.fonts.ready;
+       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+       const active=document.querySelector('dialog:modal');
+       const box=active.getBoundingClientRect();
+       return document.documentElement.scrollWidth<=innerWidth&&box.left>=0&&box.right<=innerWidth&&active.scrollWidth<=active.clientWidth;
+      });
+      assert.ok(fits,name+' at '+n);
+      if(captureAll||selectedShots.includes(name)){
+       const image=await send('Page.captureScreenshot',{format:'png'});
+       await writeFile(dShots+'/'+name+'-'+n+'.png',Buffer.from(image.data,'base64'));
+      }
+     }
+    };
+    await screenshot('linked-zh');
+    await fill(create,{targetId:263});
+    await text('[data-cross-preview]','請選擇不同的來源與目標收藏。');
+    assert.ok(await evaluate(()=>document.querySelector('#relation-editor [data-relation-submit]').disabled));
+    await fill(create,{targetId:262});
+    await text('[data-cross-preview]','已有');
+    assert.ok(await evaluate(()=>document.querySelector('[data-cross-create]').disabled&&document.querySelector('[data-cross-confirmation]').hidden));
+    await fill(create,{type:'accessory_for'});
+    await text('[data-cross-preview]','類型或方向不符');
+    assert.ok(await evaluate(()=>document.querySelector('[data-cross-create]').disabled));
+    await screenshot('blocked-zh');
+
+    await evaluate(()=>{
+     const original=window.fetch.bind(window);
+     let first=true;
+     window.fetch=(input,options)=>{
+      if(first&&String(input).includes('previewRelation')){
+       first=false;
+       return new Promise(resolve=>{
+        window.releaseOldPreview=()=>resolve(Response.json({state:'linked',sources:[],confirmation:null}));
+       });
+      }
+      return original(input,options);
+     };
+    });
+    await fill(create,{sourceId:265,type:'accessory_for'});
+    assert.ok(await evaluate(()=>document.querySelector('#relation-editor [data-relation-submit]').disabled));
+    await fill(create,{type:'same_series'});
+    await text('[data-cross-preview]','可補建');
+    assert.ok(await evaluate(()=>!document.querySelector('[data-cross-create]').checked));
+    await evaluate(()=>window.releaseOldPreview());
+    await evaluate(()=>new Promise(resolve=>requestAnimationFrame(resolve)));
+    assert.ok(await evaluate(()=>!document.querySelector('[data-cross-create]').disabled));
+    await fill(create,{type:'accessory_for'});
+    await text('[data-cross-summary]','遊戲關聯 1 筆');
+    assert.ok(await evaluate(()=>document.querySelector('[data-cross-create]').checked&&!document.querySelector('[data-cross-confirmed]').checked));
+    await screenshot('addable-zh');
+
+    // Relink in the fixture after the preview, then verify the stale response preserves input.
+    f.sqlite.exec('UPDATE v2_collection_items SET game_id=229 WHERE id=265');
+    await submit(create);
+    await text('#relation-editor [role=alert]','RELATION_PREVIEW_STALE');
+    assert.ok(await evaluate(()=>{
+     const editor=document.querySelector('#relation-editor');
+     return editor.open&&document.activeElement===editor.querySelector('[role=alert]')&&
+      editor.querySelector('[name=sourceId]').value==='265'&&editor.querySelector('[data-cross-create]').checked&&
+      !editor.querySelector('[data-cross-refresh]').hidden;
+    }));
+    await screenshot('stale-zh');
+    f.sqlite.exec('UPDATE v2_collection_items SET game_id=230 WHERE id=265; DELETE FROM v2_collection_relations WHERE id=3');
+    await click('#relation-editor [data-cross-refresh]');
+    await text('[data-cross-summary]','遊戲關聯 1 筆');
+    await submitCollectionOnly();
+    await text('[data-bgg-status]','關聯已儲存。');
+    assert.deepEqual(relationPosts.at(-1),{action:'save',domain:'collection',id:0,revision:0,
+     sourceId:265,targetId:262,type:'accessory_for',notes:'',confirmed:false});
+    assert.equal(f.sqlite.prepare('SELECT count(*) n FROM v2_game_relations WHERE source_game_id=230').get().n,0);
+
+    await goto(collectionFixture);
+    await click('[data-id="2"] summary');
+    await click('[data-id="2"] [data-relation-open=relation-add-game]');
+    await text('#relation-add-game-title','補建遊戲關聯');
+    await text('[data-game-add-direction]','小小史詩克蘇魯：遊戲墊 → 小小史詩克蘇魯');
+    await screenshot('add-game-zh');
+    f.sqlite.exec("UPDATE v2_collection_items SET game_id=230,display_name='重新連結的玩家墊' WHERE id=264");
+    await submit('[data-bgg-action=add-game]');
+    await text('#relation-add-game [role=alert]','RELATION_PREVIEW_STALE');
+    await text('#relation-add-game [role=alert]','兩層都沒有寫入。');
+    await click('#relation-add-game [data-cross-refresh]');
+    await text('[data-game-add-direction]','重新連結的玩家墊 → 小小史詩克蘇魯');
+    f.sqlite.exec("UPDATE v2_collection_items SET game_id=229,display_name='小小史詩克蘇魯：遊戲墊' WHERE id=264");
+
+    await goto(collectionFixture+'&lang=en');
+    await click('[data-id="2"] summary');
+    await click('[data-id="2"] [data-relation-open=relation-add-game]');
+    await text('[data-game-add-direction]','Game mat → Tiny Epic Cthulhu');
+    assert.ok(await evaluate(()=>!document.querySelector('#relation-add-game [name=confirmed]').checked));
+    await screenshot('add-game-en');
+    await evaluate(()=>{
+     const original=window.fetch.bind(window);
+     const outcomes=[
+      async(input,options)=>{
+       const response=await original(input,options);
+       window.reviewOriginalStatus=response.status;
+       return Response.json({success:false,error:{code:'BGG_SERVICE_UNAVAILABLE'}},{status:503});
+      },
+      ()=>Response.json({success:false,error:{code:'RATE_LIMITED'}},{status:429}),
+      ()=>Object.defineProperty(Response.json({success:false,error:{code:'RELATION_GAME_BLOCKED'}},{status:400}),'redirected',{value:true}),
+      ()=>new Response('invalid response',{status:503}),
+      ()=>{throw new Error('RELATION_GAME_BLOCKED');},
+     ];
+     window.reviewRetryKeys=[];
+     window.fetch=async(input,options)=>{
+      if(String(input)==='/api/admin/bgg'&&options?.method==='POST'){
+       window.reviewRetryKeys.push(new Headers(options.headers).get('Idempotency-Key'));
+       const outcome=outcomes.shift();
+       if(outcome)return outcome(input,options);
+       const response=await original(input,options);
+       const {data}=await response.clone().json();
+       sessionStorage.setItem('review-retry-keys',JSON.stringify(window.reviewRetryKeys));
+       sessionStorage.setItem('review-replay-result',JSON.stringify({original:window.reviewOriginalStatus,status:response.status,replayed:data?.replayed}));
+       return response;
+      }
+      return original(input,options);
+     };
+    });
+    for(let attempt=1;attempt<=5;attempt++){
+     await submit('[data-bgg-action=add-game]');
+     await until(()=>evaluate(attempt=>{
+      const message=document.querySelector('#relation-add-game [role=alert]');
+      return window.reviewRetryKeys.length===attempt&&!message.hidden;
+     },attempt),'unconfirmed result for attempt '+attempt);
+     const message=await evaluate(()=>document.querySelector('#relation-add-game [role=alert]').textContent);
+     assert.match(message,/The result is unconfirmed\./);
+     assert.doesNotMatch(message,/Neither layer was written/);
+    }
+    await submit('[data-bgg-action=add-game]');
+    await text('[data-bgg-status]','Game relation added.');
+    const retryKeys=await evaluate(()=>JSON.parse(sessionStorage.getItem('review-retry-keys')));
+    assert.equal(retryKeys.length,6);
+    assert.deepEqual(await evaluate(()=>JSON.parse(sessionStorage.getItem('review-replay-result'))),{original:201,status:200,replayed:true});
+    assert.match(retryKeys[0],/^[a-f0-9-]{36}$/);
+    assert.equal(new Set(retryKeys).size,1);
+    console.log('PASS review: uncertain HTTP, JSON and network outcomes reuse the same key; Chinese game names survive refresh');
+    assert.equal(f.sqlite.prepare('SELECT admin_confirmed FROM v2_game_relations WHERE source_game_id=229').get().admin_confirmed,0);
+    await openEditor();
+    await fill(create,{sourceId:263,targetId:262,type:'expansion_of'});
+    await text('[data-cross-preview]','Linked');
+    await screenshot('linked-en');
+    await fill(create,{type:'accessory_for'});
+    await text('[data-cross-preview]','Type or direction mismatch');
+    await screenshot('blocked-en');
+    await fill(create,{sourceId:265,targetId:262,type:'accessory_for'});
+    await text('[data-cross-summary]','1 game relation');
+    assert.equal(await evaluate(()=>document.querySelector('[data-cross-summary]').getAttribute('aria-live')),'polite');
+    await screenshot('addable-en');
+    f.sqlite.exec('UPDATE v2_collection_items SET game_id=229 WHERE id=265');
+    await submit(create);
+    await text('#relation-editor [role=alert]','RELATION_PREVIEW_STALE');
+    await screenshot('stale-en');
+    f.sqlite.exec('UPDATE v2_collection_items SET game_id=230 WHERE id=265; DELETE FROM v2_collection_relations WHERE source_item_id=265 AND target_item_id=262');
+    await click('#relation-editor [data-cross-refresh]');
+    await text('[data-cross-summary]','1 game relation');
+    await click('[data-cross-confirmed]');
+    await submit(create);
+    await text('[data-bgg-status]','Collection combination and game relation created.');
+    assert.deepEqual(relationPosts.at(-1),{action:'save-with-game',domain:'collection',id:0,revision:0,
+     sourceId:265,targetId:262,type:'accessory_for',notes:'',confirmed:true,sourceGameId:230,targetGameId:231});
+    assert.equal(f.sqlite.prepare('SELECT admin_confirmed FROM v2_game_relations WHERE source_game_id=230').get().admin_confirmed,1);
+    console.log('PASS D20 D23 D24: exact legacy request, stale response, defaults, focus and bilingual responsive dialogs');
+   }
   }
  }
  await send('Network.setExtraHTTPHeaders',{headers:{}});assert.equal(await evaluate(async()=>{const r=await fetch('/api/admin/bgg',{method:'POST',headers:{'Content-Type':'application/json','X-NotBGG-Request':'1'},body:'{}'});return r.status;}),401);

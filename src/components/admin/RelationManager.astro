@@ -162,6 +162,12 @@ const shortTypes: Record<string, string> = {
             {editable && <details name="relation-row-actions">
               <summary aria-label={t('關聯操作', 'Relation actions') + ' #' + String(row.id)}>⋯</summary>
               <div>
+                {assessment?.state === 'addable' && <button type="button" class="admin-button" data-relation-open="relation-add-game"
+                  data-game-add={JSON.stringify({id:row.id,revision:row.admin_revision,sourceId,targetId,type,
+                    sourceGameId:assessment.sourceGame,targetGameId:assessment.targetGame,
+                    sourceName:assessment.sourceName,targetName:assessment.targetName})}>
+                  {t('補建遊戲關聯','Add game relation')}
+                </button>}
                 <button type="button" class="admin-button" data-relation-open="relation-editor" data-relation-edit={JSON.stringify({
                   id: row.id, revision: row.admin_revision, sourceId, targetId, type, confirmed: Boolean(row.admin_confirmed), notes: row.notes ?? '',
                 })}>{t('編輯關聯', 'Edit relation')}</button>
@@ -191,7 +197,24 @@ const shortTypes: Record<string, string> = {
     </div>
   </form>
 </dialog>
+{domain === 'collection' && <dialog class="admin-kit-dialog" id="relation-add-game" aria-labelledby="relation-add-game-title">
+  <h2 id="relation-add-game-title">{t('補建遊戲關聯','Add game relation')}</h2>
+  <form data-bgg-action="add-game">
+    <p data-game-add-direction aria-live="polite"></p>
+    <label class="relation-add-confirmed"><input type="checkbox" name="confirmed"/>{t('公開顯示（確認）','Confirm for public display')}</label>
+    <p data-relation-error role="alert" tabindex="-1" hidden></p>
+    <button type="button" class="admin-button" data-cross-refresh hidden>{t('重新預覽','Refresh preview')}</button>
+    <div class="relation-dialog-actions">
+      <button type="button" class="admin-button" data-relation-close autofocus>{t('取消','Cancel')}</button>
+      <button class="admin-button primary" data-relation-submit>{t('補建遊戲關聯','Add game relation')}</button>
+    </div>
+  </form>
+</dialog>}
 <style>
+  #relation-add-game { width: min(28rem, calc(100% - 1.5rem)); overflow-wrap: anywhere; }
+  #relation-add-game form { display: grid; gap: .75rem; }
+  .relation-add-confirmed { display: flex; align-items: center; gap: .5rem; }
+  .relation-add-confirmed input { width: auto; flex: none; }
   .collection-state-filter { display: flex; flex-wrap: wrap; gap: .25rem .5rem; flex-basis: 100%; grid-column: 1 / -1; }
   .collection-state-filter a { padding: .35rem .45rem; color: var(--ink); border-radius: var(--radius-sm); }
   .collection-state-filter a[aria-current] { background: #efe5fa; color: #552c78; font-weight: 650; }

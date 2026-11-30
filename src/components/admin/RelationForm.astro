@@ -43,8 +43,16 @@ const types = game ? gameRelationTypes : collectionRelationTypes;
       <strong>{t('方向預覽', 'Direction preview')}</strong>
       <div data-relation-preview></div>
       <div data-relation-hint></div>
-      {!game && <div data-cross-preview></div>}
+      {!game && <div id="cross-relation-preview" data-cross-preview></div>}
     </div>
+    {!game && <div data-cross-options hidden>
+      <label class="relation-confirmed"><input type="checkbox" data-cross-create aria-describedby="cross-relation-preview" disabled/>{t('同時建立遊戲關聯','Also create a game relation')}</label>
+      <div data-cross-confirmation hidden>
+        <label class="relation-confirmed"><input type="checkbox" data-cross-confirmed/>{t('公開顯示（確認）','Confirm for public display')}</label>
+      </div>
+      <div data-cross-summary aria-live="polite"></div>
+      <button type="button" class="admin-button" data-cross-refresh hidden>{t('重新預覽','Refresh preview')}</button>
+    </div>}
     {game ? <>
       <label class="relation-confirmed"><input name="confirmed" type="checkbox"/>{t('確認此手動關聯（公開頁才會顯示）', 'Confirm this manual relation for public display')}</label>
       <label>{t('私人關聯備註', 'Private relation notes')}<textarea name="notes" maxlength="3000"></textarea></label>
@@ -52,7 +60,7 @@ const types = game ? gameRelationTypes : collectionRelationTypes;
     <p data-relation-error role="alert" tabindex="-1" hidden></p>
     <div class="relation-dialog-actions">
       <button type="button" class="admin-button" data-relation-close>{t('取消', 'Cancel')}</button>
-      <button class="admin-button primary">{t('儲存關聯', 'Save relation')}</button>
+      <button class="admin-button primary" data-relation-submit>{t('儲存關聯', 'Save relation')}</button>
     </div>
   </form>
 </dialog>

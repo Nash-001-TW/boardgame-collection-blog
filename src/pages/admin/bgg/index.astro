@@ -5,6 +5,7 @@ import RelationRules from '../../../components/admin/RelationRules.astro';
 import RelationManager from '../../../components/admin/RelationManager.astro';
 import {readBggSync} from '../../../lib/bgg-sync-admin';
 import {readManualGameRelationPage,readRelationAdmin} from '../../../lib/relation-admin';
+import {gameDisplayName} from '../../../lib/relation-labels';
 import {relationPageContext} from '../../../lib/relation-page-context';
 import {collectionRelationPage, readCrossLayerCollections, readCrossLayerRelations} from '../../../lib/cross-layer-relations';
 export const prerender=false;
@@ -27,7 +28,7 @@ try{
   if(domain==='game'&&after&&!('total' in edges))manualPage=await readManualGameRelationPage(env.DB,after,Number(params.get('source')||0));
   const data=await readCrossLayerCollections(env.DB);
   cross=await readCrossLayerRelations(env.DB,edges.identities.map(row=>({
-   id:Number(row.id),bgg_id:Number(row.bgg_id)||null,seq:Number(row.seq)||null,
+   id:Number(row.id),bgg_id:Number(row.bgg_id)||null,seq:Number(row.seq)||null,displayName:gameDisplayName(row,lang).name,
   })),data);
   if(domain==='collection'){
    if(params.has('previewRelation')){

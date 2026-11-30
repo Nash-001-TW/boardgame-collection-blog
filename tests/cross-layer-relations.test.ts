@@ -67,13 +67,13 @@ test('XREL-C cross-layer acceptance with disposable SQLite',async t=>{
   assert.deepEqual(page.counts,{all:3,linked:1,addable:2,blocked:0});
  });
  await t.test('C08 #263 receives the BGG suggestion before a combination exists',async()=>{
-  apply("UPDATE v2_collection_relations SET archived_at=CURRENT_TIMESTAMP WHERE source_item_id=263");
+  apply("DELETE FROM v2_collection_relations WHERE source_item_id=263");
   try {
    assert.deepEqual((await load()).cross.suggestions()?.[263]?.map(({target,type})=>[target,type]),[[262,'expansion_of']]);
-  } finally {apply("UPDATE v2_collection_relations SET archived_at=NULL WHERE source_item_id=263");}
+  } finally {apply("INSERT INTO v2_collection_relations(id,source_item_id,target_item_id,relation_type) VALUES(1,263,262,'expansion_of')");}
  });
  await t.test('C09 multiple targets are offered within the source scope',async()=>{
-  apply(`UPDATE v2_collection_relations SET archived_at=CURRENT_TIMESTAMP WHERE source_item_id=263;
+  apply(`DELETE FROM v2_collection_relations WHERE source_item_id=263;
    INSERT INTO v2_collection_items(id,game_id,display_name,record_scope) VALUES
    (266,231,'Second edition','production'),(267,231,'Test edition','test')`);
   try {
@@ -82,7 +82,54 @@ test('XREL-C cross-layer acceptance with disposable SQLite',async t=>{
    const reverse=await cross.reverse({source_game_id:228,target_game_id:231,relation_type:'expansion_of'});
    assert.deepEqual(reverse?.pairs.map(row=>row.to.id).sort(),[262,266]);
   } finally {
-   apply("DELETE FROM v2_collection_items WHERE id IN(266,267); UPDATE v2_collection_relations SET archived_at=NULL WHERE source_item_id=263");
+   apply("DELETE FROM v2_collection_items WHERE id IN(266,267); INSERT INTO v2_collection_relations(id,source_item_id,target_item_id,relation_type) VALUES(1,263,262,'expansion_of')");
+  }
+ });
+ await t.test('D17 archived collection and game relations block previews and suggestions',async()=>{
+  apply(`UPDATE v2_collection_relations SET archived_at=CURRENT_TIMESTAMP WHERE id=1;
+   INSERT INTO v2_game_relations(source_game_id,target_game_id,relation_type,relation_source,archived_at)
+   VALUES(229,231,'accessory_for','manual',CURRENT_TIMESTAMP)`);
+  try {
+   const {data,cross}=await load();
+   const page=await collectionRelationPage(data,cross,0,'all',0);
+   for(const id of [1,2]) {
+    const assessment=page.checks.get(id);
+    assert.deepEqual([assessment?.state,assessment?.reason,assessment?.targetGame],['blocked','previously_archived',231]);
+   }
+   assert.equal(cross.suggestions()?.[263],undefined);
+   const reverse=await cross.reverse({source_game_id:228,target_game_id:231,relation_type:'expansion_of'});
+   assert.equal(reverse?.pairs[0]?.reason,'previously_archived');
+  } finally {
+   apply(`UPDATE v2_collection_relations SET archived_at=NULL WHERE id=1;
+    DELETE FROM v2_game_relations WHERE relation_type='accessory_for'`);
+  }
+ });
+ await t.test('D17 live BGG evidence remains linked and suggests an unused collection pair despite archived manual evidence',async()=>{
+  apply(`DELETE FROM v2_collection_relations WHERE id=1;
+   UPDATE v2_game_relations SET archived_at=CURRENT_TIMESTAMP WHERE id=1`);
+  try {
+   const {cross}=await load();
+   const result=await cross.assess(263,262,'expansion_of');
+   assert.deepEqual([result.state,result.sources,result.reason],['linked',['bgg'],undefined]);
+   assert.deepEqual(cross.suggestions()?.[263]?.map(({target,type})=>[target,type]),[[262,'expansion_of']]);
+  } finally {
+   apply(`UPDATE v2_game_relations SET archived_at=NULL WHERE id=1;
+    INSERT INTO v2_collection_relations(id,source_item_id,target_item_id,relation_type) VALUES(1,263,262,'expansion_of')`);
+  }
+ });
+ await t.test('D17 active symmetric combination takes precedence over its archived reverse',async()=>{
+  apply(`INSERT INTO v2_collection_relations(id,source_item_id,target_item_id,relation_type,archived_at)
+   VALUES(91,262,263,'same_series',CURRENT_TIMESTAMP),(92,263,262,'same_series',NULL)`);
+  try {
+   const {data,cross}=await load();
+   const page=await collectionRelationPage(data,cross,0,'all',0);
+   assert.equal(page.checks.get(92)?.state,'addable');
+   const reverse=await cross.reverse({source_game_id:228,target_game_id:231,relation_type:'same_series'});
+   assert.deepEqual(reverse?.pairs.map(row=>[row.existing,row.reason]),[[true,undefined]]);
+   apply("INSERT INTO v2_game_relations(id,source_game_id,target_game_id,relation_type) VALUES(91,228,231,'same_series')");
+   assert.equal((await load()).cross.suggestions()?.[263]?.some(row=>row.type==='same_series')??false,false);
+  } finally {
+   apply("DELETE FROM v2_collection_relations WHERE id IN(91,92); DELETE FROM v2_game_relations WHERE id=91");
   }
  });
  await t.test('C10 existing combination is not suggested again',async()=>{
@@ -100,7 +147,7 @@ test('XREL-C cross-layer acceptance with disposable SQLite',async t=>{
  await t.test('C13 reverse link renders a prefilled collection form and does not write',async()=>{
   const auth=await accessFixture();
   try {
-   apply("UPDATE v2_collection_relations SET archived_at=CURRENT_TIMESTAMP WHERE source_item_id=263");
+   apply("DELETE FROM v2_collection_relations WHERE source_item_id=263");
    const preview=await dashboardPreview({...auth.bindings,DB:f.db,PHYSICAL_COMPONENT_SIGNING_KEY:f.secret});
    const path='http://localhost/admin/bgg?view=relations&domain=';
    const headers={'Cf-Access-Jwt-Assertion':await auth.token()};
@@ -120,7 +167,7 @@ test('XREL-C cross-layer acceptance with disposable SQLite',async t=>{
    assert.deepEqual(f.sqlite.prepare('SELECT * FROM v2_collection_relations ORDER BY id').all(),before);
   } finally {
    auth.restore();
-   apply("UPDATE v2_collection_relations SET archived_at=NULL WHERE source_item_id=263");
+   apply("INSERT INTO v2_collection_relations(id,source_item_id,target_item_id,relation_type) VALUES(1,263,262,'expansion_of')");
   }
  });
  await t.test('C14 writeRelation retains the direction rejection and error code',async()=>{
