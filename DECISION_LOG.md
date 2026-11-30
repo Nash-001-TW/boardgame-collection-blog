@@ -242,3 +242,4 @@
 | 2026-11-30 | PUBLIC-READ-PLAN | Claude 完成公開頁讀取量唯讀調查，提出選項 A～E 與 Q246～Q248（docs/public-read-plan-20261130.md），未授權實作 | 使用者 | Claude Code 對話「提交並調查」 | 候選 |
 | 2026-11-30 | PUBLIC-READ-AUTH | Q246 採 A＋B、Q247 先看正式數據再決定列表、Q248 Sitemap 網址集合必須相同而順序可依編號；批准工作命令 `PBR-20261130-01`（docs/public-read-plan-20261130.md §6）交 Codex 本機實作（含公開投影高敏感區的 `readPublicBgg` 與 Sitemap）。不含提交、推送、部署、正式 D1 | 使用者 | Claude Code 對話「採建議，交 Codex」 | 已授權 |
 | 2026-11-30 | PUBLIC-READ-DEPLOY | 授權提交 `PBR-20261130-01` 並推送 `main` 部署；不需 Migration | 使用者 | Claude Code 對話「提交並推送」 | 已授權 |
+| 2026-11-30 | PUBLIC-READ-Q247 | 遊戲列表與收藏列表暫不優化，先觀察正式用量；接近每日額度時再評估選項 C／D | 使用者 | Claude Code 對話「先提交，到這裡」 | 已採納 |
