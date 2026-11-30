@@ -239,3 +239,6 @@
 | 2026-11-30 | R06-RECONFIRM-PLAN | Claude 起草 R06 數量相同時的重新清點規劃與工作命令 `R06-RECONFIRM-20261130-01`（docs/R06-reconfirm-plan-20261130.md），待決 Q243～Q245；未授權實作 | 使用者 | Claude Code 對話「提交並開始」 | 候選 |
 | 2026-11-30 | R06-RECONFIRM-AUTH | Q243～Q245 全採 A；批准工作命令 `R06-RECONFIRM-20261130-01`（docs/R06-reconfirm-plan-20261130.md §4）交 Codex 本機實作。不含 API、Migration、提交、推送、部署 | 使用者 | Claude Code 對話「全採建議，交 Codex」 | 已授權 |
 | 2026-11-30 | R06-RECONFIRM-DEPLOY | 使用者在收到截圖後授權提交並推送 `main` 部署 `R06-RECONFIRM-20261130-01`；不需 Migration | 使用者 | Claude Code 對話「提交並推送」 | 已授權 |
+| 2026-11-30 | PUBLIC-READ-PLAN | Claude 完成公開頁讀取量唯讀調查，提出選項 A～E 與 Q246～Q248（docs/public-read-plan-20261130.md），未授權實作 | 使用者 | Claude Code 對話「提交並調查」 | 候選 |
+| 2026-11-30 | PUBLIC-READ-AUTH | Q246 採 A＋B、Q247 先看正式數據再決定列表、Q248 Sitemap 網址集合必須相同而順序可依編號；批准工作命令 `PBR-20261130-01`（docs/public-read-plan-20261130.md §6）交 Codex 本機實作（含公開投影高敏感區的 `readPublicBgg` 與 Sitemap）。不含提交、推送、部署、正式 D1 | 使用者 | Claude Code 對話「採建議，交 Codex」 | 已授權 |
+| 2026-11-30 | PUBLIC-READ-DEPLOY | 授權提交 `PBR-20261130-01` 並推送 `main` 部署；不需 Migration | 使用者 | Claude Code 對話「提交並推送」 | 已授權 |

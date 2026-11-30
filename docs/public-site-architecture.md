@@ -79,7 +79,7 @@ flowchart TD
 - 支援名稱、年份、BGG 評分與複雜度排序，以及部分舊排序參數相容。
 - 卡片／清單檢視、查詢參數、語言切換及詳細頁返回清單保留合理狀態。
 - 不再將完整收藏及整份目錄 payload 傳給瀏覽器；首頁概況以 SQL 聚合取得，不載入全部收藏列。
-- CTE 使用 `AS MATERIALIZED`，避免靜態 JSON 登錄被反覆展開；已在隔離 D1 相容 SQLite 驗證。
+- 遊戲及收藏清單的共用 CTE 使用 `AS MATERIALIZED`，避免在同一查詢重複展開靜態 JSON 登錄。BGG 詳細頁在程式端辨識靜態登錄，D1 依請求編號查詢快取與有效連結。
 - 公開 BGG 身份索引上限 20,000；關聯服務對相關資料設限，超限顯示不可用，不把截斷資料當作完整結果。
 - 分類器必要的全域安全證據及原有 10,000 列 Fail Closed 規則不因公開清單最佳化而縮小或放寬。
 
@@ -105,6 +105,7 @@ flowchart TD
 - 詳細頁整合收藏、卡套及關聯區塊，不再並列容易過期的建置時關聯區塊。
 - Title、Description、Open Graph、canonical 與錯誤頁 noindex 由公開頁／Layout 處理。
 - 動態 `/sitemap.xml` 索引及分頁 sitemap 只列公開 canonical 頁面；不列 Admin、API 或私人資料。
+- Sitemap 以精簡查詢合併公開 BGG 編號及有效 NotBGG 主身份。每頁 20 款，依來源及編號排序。目錄超過 1,000 頁時沿用既有名稱與目錄鍵的排序決定收錄範圍。
 - `robots.txt` 指向 sitemap 並限制 Admin／API 爬取；此設定不取代伺服器端授權。
 
 ## 8. 主要實作入口

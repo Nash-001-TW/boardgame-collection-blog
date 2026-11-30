@@ -96,12 +96,25 @@ export function publicBggMetadata(value:unknown,id:number):BggGameData{
 }
 export async function readPublicBgg(db:D1Database|undefined,id:number,lang:'en'|'zh-TW'){
  if(!isBggId(id))throw new HttpError(404,'GAME_NOT_FOUND');if(!db)throw new HttpError(503,'PUBLIC_DATA_UNAVAILABLE');
- const row=await db.prepare(`${cte} SELECT b.meta,b.origin,l.seq,l.primary_source FROM bgg b LEFT JOIN links l ON l.candidate_bgg_id=b.id WHERE b.id=?`).bind(publicMetadataRegistry,id).first<{meta:string;origin:string;seq:number|null;primary_source:string|null}>();
+ const registration=staticGames.find(g=>g.bggId===id&&g.bgg);
+ // The partial unique index idx_notbgg_link_active_bgg permits at most one linked row.
+ // all() exposes the success flag, so a failed read cannot look like a missing ID.
+ const rows=await db.prepare(`SELECT b.cache_json meta,
+ CASE WHEN b.last_success_at IS NOT NULL AND b.cache_json IS NOT NULL THEN 'D1' ELSE 'static' END origin,
+ n.seq,l.primary_source
+ FROM (SELECT ? id) requested
+ LEFT JOIN bgg_games b ON b.bgg_id=requested.id
+ LEFT JOIN notbgg_bgg_links l ON l.candidate_bgg_id=requested.id AND l.status='linked'
+ LEFT JOIN notbgg_games n ON n.seq=l.seq AND n.archived_at IS NULL
+ WHERE ?=1 OR (b.cache_json IS NOT NULL AND b.last_success_at IS NOT NULL AND (${newQualification}))`)
+ .bind(id,Number(Boolean(registration))).all<{meta:string;origin:string;seq:number|null;primary_source:string|null}>();
+ if(!rows.success||!Array.isArray(rows.results))throw new HttpError(503,'PUBLIC_DATA_UNAVAILABLE');
+ const row=rows.results[0];
  if(!row)return null;
  if(row.seq&&row.primary_source==='notbgg')return {redirect:(lang==='en'?'/en':'')+'/games/notbgg/'+String(row.seq).padStart(6,'0'),game:null,origin:row.origin};
  // Slim static listing metadata is not a substitute for the original full static detail.
  let metadata:unknown;if(row.origin==='D1'){try{metadata=JSON.parse(row.meta);}catch{throw new HttpError(503,'PUBLIC_DATA_UNAVAILABLE');}}else metadata=staticGames.find(g=>g.bggId===id)?.bgg;
- const bgg=publicBggMetadata(metadata,id),slug=staticGames.find(g=>g.bggId===id&&g.bgg)?.slug??'bgg/'+id;
+ const bgg=publicBggMetadata(metadata,id),slug=registration?.slug??'bgg/'+id;
  return {redirect:null,game:{bggId:id,slug,name:bgg.name,bgg} satisfies GameDetailModel,origin:row.origin};
 }
 export function bggRouteId(slug:string){return staticGames.find(g=>g.slug===slug&&g.bgg)?.bggId??(/^bgg-[1-9]\d*$/.test(slug)?Number(slug.slice(4)):null);}
@@ -119,6 +132,56 @@ export async function readPublicOverview(db:D1Database|undefined){
  if(!row)throw new HttpError(503,'PUBLIC_DATA_UNAVAILABLE');return row;
 }
 const staticBggIds=staticGames.filter(g=>g.bgg).map(g=>g.bggId);
+const sitemapStaticIds=JSON.stringify(Object.fromEntries(staticBggIds.map(id=>[id,1])));
+/** Read one consistent snapshot of cache eligibility and active identities for sitemap URLs. */
+export async function readPublicSitemapPaths(db:D1Database|undefined,maxGames:number){
+ if(!db)throw new HttpError(503,'PUBLIC_DATA_UNAVAILABLE');
+ // Force the same SQLite JSON parsing as the catalog for visible caches only.
+ // An empty or absent name is allowed by the old catalog. The projected value
+ // exists only to make SQLite evaluate the extraction, without returning metadata.
+ const result=await db.prepare(`
+ SELECT b.bgg_id id,NULL seq,NULL primary_source,
+ CASE WHEN NOT EXISTS(
+  SELECT 1 FROM notbgg_bgg_links l JOIN notbgg_games n ON n.seq=l.seq
+  WHERE l.candidate_bgg_id=b.bgg_id AND l.status='linked' AND l.primary_source='notbgg' AND n.archived_at IS NULL
+ ) THEN json_extract(b.cache_json,'$.name','$.alternativeNames','$.thumbnail','$.image','$.year','$.gameType',
+  '$.minPlayers','$.maxPlayers','$.minPlayTime','$.maxPlayTime','$.averageRating','$.averageWeight','$.mechanics') IS NOT NULL END parsed
+ FROM bgg_games b WHERE b.cache_json IS NOT NULL AND b.last_success_at IS NOT NULL
+ AND CASE WHEN json_extract(?,'$."'||b.bgg_id||'"')=1 THEN 1 ELSE (${newQualification}) END
+ UNION ALL
+ SELECT l.candidate_bgg_id,n.seq,l.primary_source,NULL
+ FROM notbgg_games n LEFT JOIN notbgg_bgg_links l ON l.seq=n.seq AND l.status='linked'
+ WHERE n.archived_at IS NULL`).bind(sitemapStaticIds).all<{
+  id:number|null;seq:number|null;primary_source:string|null
+ }>();
+ if(!result.success||!Array.isArray(result.results))throw new HttpError(503,'PUBLIC_DATA_UNAVAILABLE');
+ const ids=new Set(staticBggIds);
+ for(const {seq,id} of result.results)if(seq===null&&id!==null)ids.add(id);
+ const replacedBgg=new Set<number>();
+ const notbggSeqs:number[]=[];
+ for(const {id,seq,primary_source} of result.results){
+  if(seq===null)continue;
+  if(id!==null&&ids.has(id)){
+   if(primary_source==='bgg')continue;
+   if(primary_source==='notbgg')replacedBgg.add(id);
+  }
+  notbggSeqs.push(seq);
+ }
+ const bggIds=[...ids].filter(id=>!replacedBgg.has(id));
+ if(bggIds.length+notbggSeqs.length>maxGames){
+  // Ordering can change within the published set. At the page cap, keep the old
+  // catalog cutoff so the change in ordering cannot publish or drop any URLs.
+  const capped=await db.prepare(`${cte} SELECT bgg_id,seq FROM catalog
+   ORDER BY name COLLATE NOCASE,key,source LIMIT ?`).bind(publicMetadataRegistry,maxGames)
+   .all<{bgg_id:number|null;seq:number|null}>();
+  if(!capped.success||!Array.isArray(capped.results))throw new HttpError(503,'PUBLIC_DATA_UNAVAILABLE');
+  return capped.results.map(({bgg_id,seq})=>bgg_id===null?'/games/notbgg/'+String(seq).padStart(6,'0'):publicBggHref(bgg_id,'zh-TW'));
+ }
+ return [
+  ...bggIds.sort((a,b)=>a-b).map(id=>publicBggHref(id,'zh-TW')),
+  ...notbggSeqs.sort((a,b)=>a-b).map(seq=>'/games/notbgg/'+String(seq).padStart(6,'0')),
+ ];
+}
 /** Only identity keys, never all collection rows or raw metadata. Static registrations are known
  * without D1; only live entries need the qualification shared with the catalog CTE. */
 export async function readPublicBggIndex(db:D1Database){
