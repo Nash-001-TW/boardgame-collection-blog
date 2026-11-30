@@ -591,3 +591,179 @@ C、D 階段要用到的「對應狀態」與跨層寫入**不在本階段**。
 - 只在本機修改並測試；不碰正式 D1、不提交、不推送。
 - 截圖：收藏組合頁（全部、可補建）× 1440／375／320、新增對話框帶建議、遊戲關聯頁「我的收藏」欄。
 - 部署依 DEPLOY-01 另行授權。回退：只有讀取與呈現，回退部署即可。
+
+---
+
+## 17. D 階段工作命令 XREL-D-20261130-01（2026-11-30 已授權）
+
+> 狀態：2026-11-30 使用者「全採建議，交 Codex」，Q216～Q227 **已採納**（含 Q222 對 Q172 的例外），本工作命令**已授權**在本機實作（DECISION_LOG XREL-D-AUTH）。不含提交、推送、部署、Migration 與正式 D1。
+> 範圍：跨層建立與單筆補建（§7、§8、§9.1、§9.3）。不含批次補建（Q183）、收納與推廣卡資格（Q179、Q180）、正式補建 #264／#265、Migration、提交、推送、部署。
+> 執行者：Codex（本機、不連網）；審查、Node／瀏覽器測試重跑、截圖確認與部署後抽查由 Claude 執行。
+
+### 17.1 Claude 唯讀核對（2026-11-30）
+
+| 項目 | 現況 | 影響 |
+| --- | --- | --- |
+| API 位置 | 關聯寫入實際在 `POST /api/admin/bgg`，由 `handleBggAdminRequest` 呼叫 `writeRelation`；§7.1 寫的 `/api/admin/relations` **不存在** | 沿用既有端點（Q216） |
+| 操作紀錄 | `v2_relation_admin_commands` 以 `request_key` 為主鍵、`result_id NOT NULL`、不可修改或刪除；寫入失敗時 `CASE WHEN changes()=1` 為 NULL，整批回滾 | 兩層各一筆紀錄即可做到全部成功或全部不寫入，不需要 Migration |
+| 收藏層守衛 | 只釘住 `record_scope`、`item_type`、封存；**沒有**釘住 `game_id`、遊戲類型與遊戲封存 | 需要 game_id 快照（Q182 已採納） |
+| 遊戲層守衛 | 已釘住兩端類型、BGG ID、BGG 快取、NotBGG 封存，並檢查同 ID 的重複 | 兩端有 NotBGG⇄BGG 別名時，**沒有**釘住別名及別名那一端的 BGG 快取，也不擋別名另一端的等價手動關聯（Q220） |
+| 預覽回應 | `previewRelation=1` 只回傳 `sourceGame`，沒有 `targetGame` | 預覽要多回傳 `targetGame`，送出時才能比對（Q219） |
+| 封存後重建 | 兩張關聯表的 `UNIQUE` **包含已封存列**。本機實測：封存後以相同兩端與類型新增，遊戲層與收藏層都回 409 `RELATION_STATE_CHANGED`。C 階段的 `assess` 只看未封存列，會顯示「可補建」；建議清單也會再次建議已封存的組合 | 不處理的話，會有「可補建」卻永遠失敗的情況（Q221） |
+| 錯誤層級 | 重複、守衛與循環失敗，遊戲層與收藏層回傳相同錯誤碼 | 已採納的 Q172「註明是哪一層」需要另外判斷（Q222） |
+| 讀取量 | C 階段驗收 7 次頁面，端點與循環查詢合計約 88 列；較大的是每頁讀全部 BGG 快取約 800 列 | 批次改善收藏組合頁不是急件（Q226）；D 的每次送出約多一次完整判定（**推估** 3,000 列以內，未量測） |
+
+### 17.2 API 契約（2026-11-30 已採納）
+
+端點沿用 `POST /api/admin/bgg`，同源、`X-NotBGG-Request`、`Idempotency-Key`、Access 管理員與寫入限流全部不變。既有 `save`、`archive`、`sync` 的輸入、回傳與行為不變。
+
+**動作一：`save-with-game`（同時建立兩層）**
+
+```json
+{"action":"save-with-game","domain":"collection","id":0,"revision":0,
+ "sourceId":264,"targetId":262,"type":"accessory_for","notes":"",
+ "sourceGameId":229,"targetGameId":231,"confirmed":false}
+```
+
+**動作二：`add-game`（替既有收藏組合補建遊戲關聯）**
+
+```json
+{"action":"add-game","domain":"collection","id":2,"revision":1,
+ "sourceGameId":229,"targetGameId":231,"confirmed":false}
+```
+
+- 欄位採嚴格白名單，多或少欄位都回 400。`confirmed` 只套用到新建的手動遊戲關聯。
+- `add-game` 的兩端與類型一律由伺服器讀該收藏組合取得，不接受用戶端傳入。
+- 類型只限 §4 的 A、B 級 7 種；`bundle_contains`、`compilation_of` 回 400。
+
+**成功回傳**（既有包裝 `{success,data}`）：
+
+| 情況 | `data` |
+| --- | --- |
+| 兩層都建立 | `{"id":4,"game":{"state":"created","id":9},"replayed":false}` |
+| 遊戲層已有等價關聯 | `{"id":4,"game":{"state":"existing"},"replayed":false}`，只建收藏組合 |
+| 補建成功 | `{"id":2,"game":{"state":"created","id":9},"replayed":false}` |
+
+`add-game` 發現遊戲層已有等價關聯時，不寫入任何資料，回 409 `RELATION_GAME_EXISTS`（不寫操作紀錄）。
+
+**錯誤碼（新增）**
+
+| 錯誤碼 | 狀態 | 意義 |
+| --- | --- | --- |
+| `RELATION_GAME_BLOCKED` | 400 | 遊戲層不可建立（缺少遊戲、方向、循環、同一遊戲、曾封存） |
+| `RELATION_GAME_UNAVAILABLE` | 503 | BGG 快取或讀取不可用，無法判定 |
+| `RELATION_GAME_EXISTS` | 409 | 補建時遊戲層已有等價關聯 |
+| `RELATION_PREVIEW_STALE` | 409 | 收藏的對應遊戲與預覽時不同，要求重新預覽 |
+| `RELATION_GAME_STATE_CHANGED` | 409 | 送出期間遊戲層狀態改變 |
+| `RELATION_COLLECTION_STATE_CHANGED` | 409 | 送出期間收藏層狀態改變 |
+
+既有錯誤碼保留。任何錯誤都代表**兩層都沒有寫入**。
+
+### 17.3 寫入流程與守衛
+
+1. 驗證輸入 → 計算 `requestKey`（沿用既有命名空間）與 `requestHash`。
+2. 查重送：主鍵已存在且雜湊相同 → 回傳原結果，不重新判定；雜湊不同 → 409 `IDEMPOTENCY_CONFLICT`。
+3. 讀取兩端並比對 `sourceGameId`／`targetGameId` → 不同回 `RELATION_PREVIEW_STALE`。
+4. 收藏層檢查（沿用 `endpoints`、`isRelationDirectionAllowed`）→ 遊戲層以共用的 `assess` 重新判定。
+5. `addable` → 一個 `db.batch`，**固定順序**：
+   - `save-with-game`：收藏組合 INSERT → 紀錄 A → 遊戲關聯 INSERT → 紀錄 B。
+   - `add-game`：遊戲關聯 INSERT（條件含「收藏組合仍存在、`admin_revision` 相同、未封存、兩端與類型未變」）→ 紀錄 A（`result_id` 為遊戲關聯 ID）。
+   - 紀錄必須**緊接**在對應的 INSERT 後，因為 `changes()` 與 `last_insert_rowid()` 只反映前一個寫入。
+6. `linked`（僅 `save-with-game`）→ 只寫收藏組合與紀錄 A。
+7. 失敗時先查重送（回應遺失、同時送出），再分類錯誤。
+
+| 守衛 | 釘住的內容 |
+| --- | --- |
+| 收藏層（新動作） | 既有條件，加上 `s.game_id`、`t.game_id` 等於預覽值、遊戲未封存 |
+| 遊戲層（新動作） | 既有條件，加上兩端的別名連結集合與別名 BGG 快取 |
+| 遊戲層重複 | 既有條件，擴充到別名另一端的遊戲 ID；`site_game_relations` 同樣擴充 |
+| 循環 | 沿用 0022 觸發器，不另寫 |
+
+- 子鍵：紀錄 B 用 `digest(['relation-admin-game',actor,key])`，兩筆雜湊相同。重送時有 B 代表遊戲層已建立；沒有 B 代表當時是 `existing`。
+- 建議把 `writeRelation` 內產生 INSERT 的條件抽成共用函式，**`save`／`archive` 產生的 SQL 與綁定值必須逐字相同**（同 Q214 做法，以測試鎖定）。
+- 失敗關閉：判定為 `unavailable`、讀取失敗、未知狀態，一律拒絕。
+
+### 17.4 畫面
+
+| 位置 | 內容 |
+| --- | --- |
+| 新增收藏組合對話框 | 預覽區下方新增「同時建立遊戲關聯」。只有 `addable` 可勾；A 級預設勾、B 級預設不勾；其他狀態停用並說明原因。勾選後才出現「公開顯示（確認）」，預設不勾。底部摘要「本次建立：收藏組合 1 筆、遊戲關聯 0／1 筆」 |
+| 判定進行中 | 預覽尚未回來，或改了來源、目標、類型後，送出按鈕停用，避免用舊判定送出 |
+| 收藏組合清單 | `可補建` 列的「⋯」加「補建遊戲關聯」；開啟小型對話框，顯示兩端遊戲、類型與方向，「公開顯示（確認）」預設不勾 |
+| 成功提示 | 「已建立收藏組合與遊戲關聯」／「已建立收藏組合；遊戲關聯原本就存在」／「已補建遊戲關聯」 |
+| 失敗 | 留在對話框並保留輸入；訊息寫明哪一層、兩層都沒有寫入；`RELATION_PREVIEW_STALE` 提供「重新預覽」 |
+| 編輯收藏組合 | 不顯示同時建立（Q173 不連動） |
+| 英文介面、手機 375／320 | 沿用既有對話框與緊湊卡片，不加大型區塊 |
+
+### 17.5 預計修改的檔案
+
+| 檔案 | 內容 |
+| --- | --- |
+| `src/lib/relation-admin.ts` | 抽出共用 INSERT 條件；`save`／`archive` 行為不變 |
+| `src/lib/cross-layer-relations.ts` | `assess` 多回 `targetGame`、曾封存原因；建議排除曾封存組合 |
+| 新增 `src/lib/cross-layer-write.ts` | 兩個新動作、重送、錯誤分類 |
+| `src/lib/bgg-admin-api.ts` | 依 `action` 分派 |
+| `src/components/admin/RelationForm.astro`、`RelationManager.astro` | §17.4 |
+| `src/lib/bgg-admin-controller.ts`、`src/lib/relation-labels.ts` | 送出、停用、訊息與原因文字 |
+| `src/styles/admin-theme.css` | 必要時 |
+| `tests/` | 新增 `cross-layer-write.test.ts`；擴充 `cross-layer-relations.test.ts`、`bgg-sync-admin-browser.mjs` |
+
+不修改：`migrations/`、`wrangler.json`、`astro.config.mjs`、middleware、Access 驗證、公開頁與公開 DTO、`readRelationAdmin` 回傳、BGG 同步、`site-game-relations.ts`。
+
+### 17.6 決策 Q216～Q227（2026-11-30 已採納）
+
+| 編號 | 項目 | 建議 | 理由或替代方案 |
+| --- | --- | --- | --- |
+| Q216 | API 端點 | 沿用 `POST /api/admin/bgg`，新增兩個 action | §7.1 的 `/api/admin/relations` 不存在；另開端點要重做授權與限流 |
+| Q217 | 補建的 API | 獨立動作 `add-game`，伺服器自行讀取組合 | 用 `save-with-game` 兼做會讓「建立」與「補建」的守衛混在一起 |
+| Q218 | 遊戲層已有等價關聯 | 同時建立：只建收藏組合並說明；補建：409，不寫入 | 前半為 §7.2 已採納；後半新增 |
+| Q219 | 預覽快照 | 預覽多回 `targetGame`（後台頁面內部回應），送出帶兩端遊戲 ID | 實作 Q182 的必要條件；屬後台內部回應新增欄位 |
+| Q220 | NotBGG⇄BGG 別名 | 守衛一併釘住別名與別名快取，重複檢查擴充到別名 | 替代：有別名時第一版直接拒絕，較簡單，但比 §5 已採納的判定嚴格 |
+| Q221 | 曾封存的相同關聯 | 第一版判為「不可建立（曾封存）」並說明；建議清單不再建議；不自動恢復 | 恢復封存要新的操作與紀錄；改 `UNIQUE` 要 Migration。兩者都另案 |
+| Q222 | 註明哪一層（Q172） | 預檢失敗直接分層；競爭失敗後再做一次唯讀診斷，診斷不出來就回既有 `RELATION_STATE_CHANGED` | 保留 Q172；最後一種情況無法保證分層，是**對 Q172 的例外**（已同意） |
+| Q223 | 備註 | 收藏組合沿用空備註；新建的手動遊戲關聯備註為空 | 不增加欄位，之後可在遊戲關聯頁編輯 |
+| Q224 | 送出按鈕 | 判定未完成時停用 | 避免使用過期判定 |
+| Q225 | 「已有」時的公開確認 | 不顯示確認欄位，不改既有確認狀態 | Q170 已採納的延伸 |
+| Q226 | 收藏組合頁逐筆查詢（改善項目 9） | **不納入 D**，保留為技術債 | 實測讀取量很小，只有 3 筆；納入會擴大審查範圍 |
+| Q227 | 正式補建 #264、#265 | D 部署並驗收後，由你在畫面操作；Claude 不代為寫入 | 屬正式資料寫入，另行授權 |
+
+### 17.7 驗收
+
+| 編號 | 情境 | 預期 |
+| --- | --- | --- |
+| D01 | #264→#262 同時建立 | 兩層各一筆、兩筆紀錄；`admin_confirmed=0`、`relation_source=manual` |
+| D02 | 勾選公開確認 | 只有新建遊戲關聯為 1 |
+| D03 | BGG 已有等價（#263→#262） | 只建收藏組合，`existing` |
+| D04 | 手動已有、未確認 | 只建收藏組合，確認狀態不變 |
+| D05 | 補建既有組合 | 只新增遊戲關聯；收藏組合 revision 不變 |
+| D06 | 補建時遊戲層已有 | 409 `RELATION_GAME_EXISTS`，無寫入、無紀錄 |
+| D07 | 預覽後更換收藏對應遊戲 | 409 `RELATION_PREVIEW_STALE`，兩層無寫入 |
+| D08 | 判定後、batch 前換遊戲／改類型／改 BGG 快取／封存 | 整批回滾，兩層與紀錄都無寫入 |
+| D09 | 收藏層成功但遊戲層失敗 | 收藏組合也不存在 |
+| D10 | 同鍵重送、兩個同鍵請求同時送出 | 只寫一次，回傳相同結果 |
+| D11 | 同鍵不同內容 | 409 `IDEMPOTENCY_CONFLICT` |
+| D12 | `existing` 結果重送 | 仍回 `existing`，不因後來狀態改變 |
+| D13 | 兩個不同鍵同時建立 | 一個成功，另一個 409，不重複 |
+| D14 | 遊戲層方向不符、循環、缺少遊戲、同一遊戲 | 無法勾選；直接送 API 回 `RELATION_GAME_BLOCKED` |
+| D15 | BGG 快取不可用或讀取失敗 | 無法勾選；API 503，無寫入 |
+| D16 | 別名兩端、別名另一端已有手動關聯、送出期間別名改變 | 判為已有或拒絕，不產生等價重複 |
+| D17 | 曾封存的相同關聯（兩層各一） | 顯示「不可建立（曾封存）」，不出現「可補建」與建議 |
+| D18 | `bundle_contains`、測試範圍與正式範圍混用 | 拒絕 |
+| D19 | 多餘／缺少欄位、錯誤型別、跨站、未授權、超過限流 | 各回既有 400／403／401／429，無寫入 |
+| D20 | 取消勾選 | 走既有 `save`，請求內容與現在相同 |
+| D21 | 既有 `save`／`archive` | SQL、綁定值、回傳與錯誤全部不變 |
+| D22 | 修改、封存其中一層 | 另一層不變 |
+| D23 | 畫面：預設勾選、停用原因、判定中停用、保留輸入、焦點與螢幕報讀訊息 | 符合 §17.4，中英文皆可 |
+| D24 | 1440／375／320 | 對話框與清單不溢出 |
+| D25 | 未勾公開確認的新關聯 | 公開頁不出現；勾選後才出現 |
+
+回歸：B、C 階段 Node 測試、`relation-labels`、`bgg-sync-admin`、公開站與關聯頁瀏覽器測試；`astro check` 維持 6 個既有錯誤；`npm run build`。D08、D13、D16 以本機 Miniflare D1 驗證，不只用 `node:sqlite`。另量測一次送出的 `rows_read` 並附在回報。
+
+**執行環境**：Codex 沙箱曾在 `tsx` 啟動時失敗，且不能連外網。Codex 能執行的測試照實回報，不能執行的標「未執行」，由 Claude 重跑後才算已驗證。
+
+### 17.8 交付、限制與回退
+
+- 只在本機修改；不碰正式 D1、不提交、不推送、不部署；不做 git worktree、`reset`、`clean`、`stash`。
+- 交付：變更檔案、測試輸出、`rows_read`、截圖（對話框 `addable`／`blocked`／`existing`、補建對話框、失敗訊息；1440／375／320 與英文一組）。截圖存 `docs/XREL-D-screenshots/`，使用者確認後才談提交。
+- 每次讀取量大的正式檢查依 API-READ-AUTH 先取得授權；部署後只做登入與少量唯讀抽查。
+- 回退：沒有 Schema 變更，回退部署即可；已建立的關聯照常有效，可用既有封存處理。**注意 Q221：封存後無法以相同兩端與類型重建。**
