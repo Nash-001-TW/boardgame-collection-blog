@@ -86,7 +86,8 @@ type ApplicabilityChange = ApplicabilityTarget & {
 };
 
 /** The Admin API must authenticate the actor, authorize the target and verify the component's confirmation. */
-export async function changeComponentApplicability(db: D1Database, change: ApplicabilityChange) {
+export async function changeComponentApplicability(db: D1Database, change: ApplicabilityChange, box?: { generation: string;
+    statements: D1PreparedStatement[] }) {
     if (!change || typeof change !== 'object' || Array.isArray(change)) {
         throw new Error('APPLICABILITY_CHANGE_INVALID');
     }
@@ -102,7 +103,7 @@ export async function changeComponentApplicability(db: D1Database, change: Appli
     // The trigger checks the expected previous state and revision. The SQL snapshot supplies
     // the collection generation so unrelated writes do not conflict with this pair's revision.
     const after = Number(next === 'not_applicable');
-    const event = await db.prepare(`
+    const statement = db.prepare(`
         INSERT INTO v2_component_applicability_events
             (collection_id, copy_id, definition_id, revision, before_not_applicable,
              after_not_applicable, actor, origin, before_generation)
@@ -112,9 +113,36 @@ export async function changeComponentApplicability(db: D1Database, change: Appli
         JOIN d1_quantity_collection_generation g ON g.collection_id = p.collection_item_id
         WHERE p.collection_item_id = ? AND p.id = ? AND p.physical_revision = ? AND p.signature = ?
           AND c.inventory_status = 'in_collection' AND c.seal_status <> 'sealed'
+          ${box ? `AND CAST(g.generation AS TEXT) = ?
+              AND ? = COALESCE((SELECT revision FROM v2_component_applicability_current
+                WHERE copy_id = c.id AND definition_id = p.id), 0)
+              AND ? = COALESCE((SELECT not_applicable FROM v2_component_applicability_current
+                WHERE copy_id = c.id AND definition_id = p.id), 0)` : ''}
         RETURNING actor, occurred_at AS occurredAt
-    `).bind(revision + 1, 1 - after, after, actor, copyId, collectionId, definitionId, definitionRevision, signature)
-        .first<{ actor: string; occurredAt: number }>();
+    `).bind(revision + 1, 1 - after, after, actor, copyId, collectionId, definitionId, definitionRevision, signature,
+        ...(box ? [box.generation, revision, 1 - after] : []));
+    type Event = { actor: string; occurredAt: number };
+    let event: Event | null;
+    if (box) {
+        const batch = await db.batch<Event>([statement, ...box.statements]);
+        if (!batch.every(result => result.success)) throw new Error('Applicability batch failed');
+        event = batch[0].results[0] ?? null;
+        if (!event) {
+            const generation = await db.prepare(`
+                SELECT CAST(g.generation AS TEXT) AS generation
+                FROM v2_physical_component_candidates p JOIN v2_owned_copies c ON c.collection_item_id = p.collection_item_id
+                JOIN d1_quantity_collection_generation g ON g.collection_id = p.collection_item_id
+                LEFT JOIN v2_component_applicability_current a ON a.copy_id = c.id AND a.definition_id = p.id
+                WHERE p.collection_item_id = ? AND p.id = ? AND p.physical_revision = ? AND p.signature = ?
+                  AND c.id = ? AND c.inventory_status = 'in_collection' AND c.seal_status <> 'sealed'
+                  AND COALESCE(a.revision, 0) = ? AND COALESCE(a.not_applicable, 0) = ?
+            `).bind(collectionId, definitionId, definitionRevision, signature, copyId, revision, 1 - after)
+                .first<string>('generation');
+            if (generation && generation !== box.generation) throw new Error('BOX_APPLICABILITY_RETRY');
+        }
+    } else {
+        event = await statement.first<Event>();
+    }
     if (!event) throw new Error('APPLICABILITY_STATE_CHANGED');
     return { status: next, revision: revision + 1, ...event };
 }

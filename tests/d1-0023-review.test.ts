@@ -109,6 +109,7 @@ const physical = (sql: DatabaseSync, key: string, body: Record<string, unknown>)
     writePhysicalComponent(sqliteD1(sql), secret, actor, key, body);
 
 async function quantityFixture(sql: DatabaseSync) {
+    sql.exec(readFileSync('migrations/0029_box_completion_events.sql', 'utf8'));
     const created = await physical(sql, 'review-create', createBody);
     assert.ok('id' in created);
     const edit: QuantityEdit = {
@@ -225,9 +226,15 @@ test('each distinct 0023 RAISE message is exercised', async t => {
 
 test('R06 and v2 service results and persisted business fields agree with 0022', async t => {
     async function exercise(sql: DatabaseSync) {
+        // P0C2-AUTH-03: the 0022 arm needs a fixed generation row because the shared count service reads it.
+        if (!sql.prepare("SELECT 1 FROM sqlite_schema WHERE name='d1_quantity_collection_generation'").get()) {
+            sql.exec(`CREATE TABLE d1_quantity_collection_generation(collection_id INTEGER PRIMARY KEY, generation INTEGER NOT NULL);
+                INSERT INTO d1_quantity_collection_generation SELECT id, 1 FROM v2_collection_items`);
+        }
         // Both comparison arms use the same count service, including its view and date column.
         sql.exec(readFileSync('migrations/0024_component_applicability.sql', 'utf8'));
         sql.exec(readFileSync('migrations/0026_count_date.sql', 'utf8'));
+        sql.exec(readFileSync('migrations/0029_box_completion_events.sql', 'utf8'));
         const db = sqliteD1(sql);
         const writer = new CollectionV2Writer(db);
         const context = { actor, scope: 'production' as const };

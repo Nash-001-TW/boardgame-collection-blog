@@ -447,3 +447,248 @@ Claude 在本次修正前以原版 tsx 重跑 234／236，兩項為 Migration 00
 - `D:\TEMP\P0C1-review-physical-quantityphoto-803943e1-4500-4a58-af68-7a22fc9168d0`
 - `D:\TEMP\P0C1-review-admin-collection-detail-c87b5f77-ee4b-4354-a3ce-2f63570ef45c`
 - `D:\TEMP\P0C1-review-sleeve-workflow-ff0d06a4-2f61-44d2-9940-e6316983f2a8`
+
+---
+
+## 9. C2 規劃與工作命令 `P0C2-20261130-01`（2026-11-30，已採納並授權本機實作）
+
+> 狀態：Q233～Q240 **已採納**（全採 A，DECISION_LOG R06-P0C2-Q233～Q240，2026-11-30）；本機實作**已授權**（P0C2-AUTH），不含正式 D1、提交、推送、部署。規劃時只做靜態閱讀。依據：§1 已採納規則、Q86～Q93、[11/18 交接](ChatGPT-handoff-current-20261118.md)「事件邏輯欄位」與「請求冪等」。
+> **需要 Migration 0029**，且會修改高敏感區 `physical-component-management.ts`（§9.6）。Q233 修訂 Q89 的表格形式、Q235 修訂 §7.2 的 `box-v1` 判定，兩項均已批准。
+
+### 9.1 要解決什麼
+
+1. 目前畫面的「系統確認時間」一律是「尚未記錄」。
+2. 重新清點會直接覆蓋舊數量與舊日期，看不到過去的值。
+3. 清點逾時後重試，伺服器只會回「版本衝突」，分不出是已經存好還是真的衝突。
+
+### 9.2 現況核對（2026-11-30）
+
+| 項目 | 現況 | 對 C2 的影響 |
+| --- | --- | --- |
+| 清點寫入 | 靜態搜尋只找到 `count` 一個入口，單一條件式 upsert | 改成同一個 `db.batch()` 寫入清點事件、清點值、目前判定與必要的轉換事件 |
+| 分類證據 | `count`、`applicability` 儲存時已各跑一次（約 4,350 列），但只傳 1 個定義 ID | 改傳該收藏全部定義 ID，**不會多跑一次**；另外增加的是判定輸入的讀取 |
+| 收藏世代 | 0023 已涵蓋副本、定義、清點、封存等寫入，0024 涵蓋適用性 | 沿用為守衛（Q87）。其他收藏的定義與舊匯入證據不在本收藏世代內，列為已知限制（靜態所見只有外部匯入或維護 SQL 會造成差異） |
+| 清點並行 | 不同列可以同時儲存，互不衝突 | 加上收藏世代守衛後會互相衝突 → **Q236** |
+| 新增組件 | `create` 會讓每個範圍內副本的 N 加 1，且不跑全收藏判定 | 已完成的副本必須在同一交易記「失去完成」→ **Q234** |
+| 預期數量更正、組件編輯、卡套指派 | 不改變 N、M、U | 不參與判定 |
+| 收藏封存 | 屬於退出範圍 | 依規則 B 不改最後判定、不寫事件；目前沒有解除封存入口 |
+| 副本庫存狀態 | 靜態搜尋沒有找到修改入口 | 目前不會發生重返；將來新增入口時，必須在同一交易加上重返判定 |
+| 狀態未知的副本 | 已採納規則把「狀態未知」列為退出原因，但 §7.2 的 `box-v1` 照常判定 | **兩處不一致**。C1 畫面只列在藏副本，所以看不到差異；寫事件前要先決定 → **Q235** |
+| 冪等 | `count` 有送 `Idempotency-Key`，後端沒有使用 | C3 原本另做；和 C2 使用同一筆事件 → **Q233** |
+| 既有資料 | #262 副本 #1 已 21／21 完成，有 21 筆清點，沒有事件 | 不回填 → **Q237** |
+
+### 9.3 決策 Q233～Q240（已採納，全採 A）
+
+| 編號 | 問題 | A（建議） | B | 理由與代價 |
+| --- | --- | --- | --- | --- |
+| Q233 | C3 冪等重播 | 併入 C2，把請求鍵與內容摘要直接存在清點事件上 | C3 另做獨立命令表（Q89 原寫法） | A 少一張表、少一次 Migration，結果可以直接指向確切的事件；0023、0028 已有相同寫法。**這會修訂 Q89 的表格形式**，語意（同一交易、不可改刪、失敗不留紀錄、永久保留）不變，只涵蓋 `count` |
+| Q234 | 哪些寫入要判定 | `count`、`applicability`、`create` | 只有 `count`、`applicability` | B 會漏掉「完成 → 新增組件 → 補清點」中間的失去完成，確認時間因此不會更新，與 §1 規則不符。A 的代價：只有收藏裡有已判定完成的副本時，`create` 才多跑一次證據查詢 |
+| Q235 | 狀態未知的副本 | 在寫第一筆事件前修正 `box-v1`：`unknown` 加入 `NOT_IN_SCOPE`，`inventoryUnknown` 標記保留 | 維持照常判定，但 C2 不為它寫判定與事件 | A 讓畫面、事件與已採納規則一致；目前沒有任何事件，也沒有畫面會顯示它，不會改變現有結果。**這會修訂 §7.2 的 `box-v1` 判定** |
+| Q236 | 收藏世代衝突 | 伺服器重新讀取並重判 1 次；使用者送出的組件版本、清點版本與內容都不變。仍衝突則回 409 `BOX_STATE_BUSY`，保留輸入，可用原鍵重試 | 一律 409 | 快速連續儲存不同列時，B 會常常失敗。A 的代價：只有衝突時多一次約 4,350 列。這不是「自動換版本重送」，清點版本或適用性不符仍然直接拒絕 |
+| Q237 | 上線前已完成的副本（#262） | 不回填。下一次成功的清點或適用性切換時首次判定；若那時完成，記「達成完成」，確認時間是那個時刻 | 另外做「記錄判定」按鈕 | A 完全依照 §1「初次」規則，不增加寫入入口。代價：在那之前仍顯示「尚未記錄」，而且歷史只從 C2 上線後開始 |
+| Q238 | 資料庫是否強制「改清點值必須有事件」 | 0029 先不強制，由單一寫入函式與測試保證 | 0029 加觸發器強制 | A 在 Migration 套用到程式部署之間，舊版程式仍可清點；需要回退程式時清點也不會壞。代價：回退期間的清點不會有事件。穩定後可以另開 Migration 補上 |
+| Q239 | 歷史顯示 | R06 整盒進度下方一個收合區塊「清點與完成紀錄」，顯示目前副本最近 20 筆清點與 20 筆轉換，唯讀 | C2 只存不顯示 | A 的讀取量推估約 60～100 列／每個可清點副本，由 E18 實測。版面需看截圖後確認。儲存後不重抓，提示「重新整理後顯示新紀錄」 |
+| Q240 | 何時顯示系統確認時間 | 即時判定是完成，**而且**保存的目前判定也是完成時才顯示；完成但沒有保存判定時顯示「尚未記錄」，未完成時不顯示 | 只看最後一筆達成事件 | B 可能把已失效的確認時間顯示成目前有效 |
+
+### 9.4 資料設計（Migration 0029 `box_completion_events`，只新增、不改既有表）
+
+1. **`v2_count_events`**：每次成功清點一列，不可改刪。
+   - 主鍵 `(copy_id, seq)`，`seq` 從 1 連續遞增（Q88）；`UNIQUE(copy_id, definition_id, count_revision)`；`request_key` 唯一。
+   - 確認數量、使用者日期、系統儲存時間（整數秒，Asia/Taipei 只在顯示時換算）。
+   - 前值：`before_exists`（0／1）、數量、日期、清點狀態、清點版本。`before_exists=0` 時其餘為 NULL，以區分「無紀錄」與「有紀錄但缺值」。
+   - 當時預期數量（可空，空不等於 0）、組件版本、`source`（`manual`／`system`，本版只寫 `manual`）、操作人、`request_hash`。
+   - `transition_seq`：同一交易產生的轉換事件，沒有就是 NULL（延後檢查的外鍵）。
+2. **`v2_box_completion_transitions`**：只有 `achieved`、`lost`，不可改刪。
+   - 主鍵 `(copy_id, seq)`，獨立的連續序號；第 1 筆必須是 `achieved`，相鄰兩筆不可相同。
+   - 系統事件時間、完成日期、N／M／U、理由集合（JSON 陣列）、規則版本、`source`、操作人。
+   - 檢查：`achieved` 必須 N>0、M=N、U=0、理由 `[]`；`lost` 的理由不可為空、完成日期為 NULL。完成日期缺漏時存 NULL，不以其他時間代替。
+3. **`v2_box_completion_current`**：每個副本一列，`complete`／`incomplete`；沒有列就是「尚未判定」。
+   - 最後轉換序號、規則版本、判定所依據的收藏世代、判定時間。不可刪除；`complete` 必須對應最後一筆 `achieved`。
+   - 這是目前值，和事件在同一交易寫入，不從事件重建。
+4. 三張表的副本、組件、收藏必須互相對應，由觸發器檢查；外鍵一律 `ON DELETE RESTRICT`。不新增世代觸發器（清點、適用性與定義寫入已經會遞增）。不回填任何資料。
+
+### 9.5 寫入流程
+
+**`count`**
+
+1. 驗證輸入；`Idempotency-Key` 必填（現行前端已送），格式沿用 8～128 字元。
+2. 先查 `request_key`：內容摘要相同（含操作人、動作、全部欄位）→ 回放原結果，不再檢查版本也不寫入；不同 → 409 `IDEMPOTENCY_CONFLICT`。
+3. 以一個 `db.batch()` 讀收藏世代、判定輸入與目前判定；**之後**才讀分類證據（順序不可對調，否則世代守不住證據）。世代以字串傳遞。
+4. 在記憶體套用這次清點，用 `evaluateBoxCompletion` 判定，依 §1 轉換規則算出要寫的內容。
+5. 一個 `db.batch()`，依序：
+   - (1) 條件式 `INSERT … SELECT` 清點事件：既有的全部清點守衛（簽章、組件版本、副本在藏未封膜、清點版本、適用性、證據上限）加上收藏世代相符；前值由同一句讀出。
+   - (2) 從剛寫入的事件 upsert 清點值。
+   - (3) 寫入轉換事件（需要時）。
+   - (4) 更新目前判定。
+   - (2)～(4) 都以事件存在為條件；第 (1) 句為 0 列時全部不寫。任何一句失敗整批回滾。第 (1) 句之後世代會因清點值寫入而改變，所以 (2)～(4) 不得再比對世代。
+6. 0 列時分辨原因：不適用 → 沿用 `COMPONENT_NOT_APPLICABLE`；證據超過上限 → 沿用 `EVIDENCE_UNAVAILABLE`；組件、清點版本或副本狀態不符 → 沿用 `COMPONENT_STATE_CHANGED`；只有世代不符 → Q236。
+7. 同鍵並行撞到唯一約束時，回到第 2 步讀取結果。
+8. 回應新增 `replayed`、`box`（狀態、確認時間）；只回已保存的資訊。重播時不回 `box`，前端維持「可能不是最新」。
+
+**`applicability`**：改用步驟 3 讀到的世代寫入既有事件，同一批寫轉換與目前判定；既有的適用性版本守衛與錯誤碼不變，世代衝突比照 Q236，不做請求鍵重播。
+
+**`create`**：先查範圍內（在藏、借出）有沒有 `complete` 的目前判定。沒有 → 定義建立的流程與現在相同，但在建立語句加上「仍沒有這種副本」的條件，避免兩個請求交錯而漏記。有 → 以世代守衛完整判定，同一批寫「失去完成」與目前判定；簽章與建立冪等的既有行為不變，重播不得再寫事件。
+
+**不變**：`edit`、`assign`、預期數量更正、照片、封存、卡套。
+
+### 9.6 允許修改
+
+| 檔案 | 範圍 |
+| --- | --- |
+| `migrations/0029_box_completion_events.sql`（新增） | §9.4 |
+| `src/lib/box-completion.ts` | 轉換純函式、目前判定與歷史讀取；Q235 |
+| `src/lib/box-completion-write.ts`（新增） | 判定與批次語句組合 |
+| `src/lib/physical-component-management.ts`（**高敏感區**） | 只限 `count`、`applicability`、`create` 三個分支的 §9.5 |
+| `src/lib/component-applicability.ts` | 只限 `changeComponentApplicability` 可放進同一批並綁定世代 |
+| `src/lib/physical-component-admin-api.ts` | 必要時才改，只限回傳新欄位 |
+| `src/components/admin/PhysicalComponentsPanel.astro`、`src/lib/physical-component-admin-controller.ts`、`src/styles/admin-theme.css` | 確認時間、歷史區塊、`BOX_STATE_BUSY` 可重試、重播成功；其他行為不變 |
+| `tests/box-completion-events.test.ts`、`tests/migration-0029.test.ts`（新增） | §9.7 |
+| `tests/box-completion.test.ts` | 可增；只有 Q235 的 `unknown` 斷言可以修改，並逐條列出 |
+| `tests/physical-quantity-browser.mjs`、`tests/admin-collection-detail-browser.mjs` | 可增；只有「系統確認時間：尚未記錄」相關斷言可以修改，並逐條列出 |
+| fixture 補套 0029 或補請求鍵（斷言意圖不變，逐條列出） | `component-applicability`、`d1-0023-review`、`d1-quantity-api`、`physical-component-management`、`shared-quantity-commit`、`sleeve-admin`、`sleeve-shortage`、`sleeve-workflow`、`collection-gaps`、`release-migration-chain` 各測試、`helpers/sleeve-workflow-fixture.ts`、`helpers/admin-dashboard-preview.ts`、`sleeve-workflow-browser.mjs` |
+| `docs/P0C2-screenshots/`、本文件 §9.11 | 新增截圖；Codex 回報 |
+
+**2026-11-30 修訂（P0C2-AUTH-02）**：`tests/box-completion.test.ts`、`tests/physical-quantity-browser.mjs` 的既有 fixture 可補套 0029 與補請求鍵；其他既有測試遇到同樣原因時，也只准補 0029 或請求鍵。斷言意圖不變，逐條列出；其他原因仍須停下回報。
+
+前兩次（P0A、P0B）因 fixture 沒列入範圍而中途停下，所以這次先列出。`tests/migration-0026.test.ts` 的兩項既有失敗不改。不得修改其他 Migration、分類器、`shared-quantity-*`、`public-*`、`relation-*`、`cross-layer-*`、`component-photo*`、`wrangler.json`、`astro.config.mjs`、middleware、依賴。超出範圍就停下回報。
+
+### 9.7 測試與驗收
+
+| 編號 | 情境 | 預期 |
+| --- | --- | --- |
+| E01 | 尚未判定／未完成／完成，各自轉為完成或未完成 | 事件與目前判定符合 §1；完成→完成的確認時間不變 |
+| E02 | 首次清點、重清點、舊資料缺日期、`unchecked` 舊列 | 前值正確區分無紀錄、缺值、有值 |
+| E03 | 數量 0、預期 NULL、日期往前補登 | 照實記錄；舊事件不變 |
+| E04 | 同鍵同內容、同鍵不同內容、不同操作人同鍵、同鍵並行 | 重播／拒絕／拒絕／最多一次成功 |
+| E05 | 已提交但回覆逾時，原鍵重試 | 重播成功，只有一筆事件 |
+| E06 | 重播時收藏已封存、組件已改版 | 仍回原結果，不寫入 |
+| E07 | 批次中每一句分別注入失敗 | 清點值、事件、判定、世代全部不變 |
+| E08 | 讀證據後、提交前插入清點／適用性／新增組件／封存 | 不以舊判定提交；Q236 重判 1 次；仍衝突為 `BOX_STATE_BUSY` |
+| E09 | 連續快速儲存同收藏不同列 | 兩筆都成功，序號連續，無重複 |
+| E10 | 清點版本、組件版本、適用性不符 | 沿用原錯誤碼，不自動換版本 |
+| E11 | 適用性切換使完成／失去 | 同批寫入；適用性歷史不變 |
+| E12 | 完成後新增組件（多副本、借出、退出、封膜），含 `create` 與「達成完成」交錯 | 範圍內且已判定完成的副本才寫「失去」，不漏記；建立重播不重複寫 |
+| E13 | 新增並清點（#36） | 依序「失去」「達成」，確認時間為新的時刻 |
+| E14 | 證據不可用、D1 讀取失敗 | 失敗關閉，沒有任何寫入 |
+| E15 | 事件與判定改刪、跳號、錯誤轉換順序、跨收藏副本 | 資料庫拒絕 |
+| E16 | 0001～0029 依序套用；在 0028 加既有清點的資料上套用；重複套用 | 既有資料與世代不變、零回填；重複套用失敗且不留變更 |
+| E17 | 0029 已套用、程式仍是舊版 | 舊版清點、適用性、新增都正常 |
+| E18 | 讀取量（正式規模合成資料，約 20 與 60 個組件） | `count` 的證據查詢仍為 1 次；`count` 與頁面增加量各**不超過 300 列或 10%**，超過就停下回報 |
+| E19 | 畫面：確認時間、歷史、空白、讀取失敗、重播、忙碌重試；中英、1440／768／375、鍵盤、44px | 無橫向捲動；歷史讀取失敗只影響該區塊；Q240 顯示規則 |
+| E20 | 既有功能 | 沿用 §8.5 的 Node 與 5 支瀏覽器回歸，`astro check` 維持 6 個既有錯誤 |
+
+- E07、E08、E16、E18 必須在隔離 Miniflare D1 上執行，不能只用 `node:sqlite`；延後檢查的外鍵也要在 D1 批次中實測。
+- Codex 沙箱 `tsx` 失敗時可用替代載入並註明；由 Claude 以原 `tsx` 重跑才算已驗證。`npm run build` 由 Claude 執行。
+- 截圖：1280／768／375 的「完成含確認時間」「歷史展開」「忙碌可重試」，英文 1280 一組，歷史讀取失敗一張。
+
+### 9.8 執行限制
+
+本機實作；不連網、不碰正式 D1、不提交、不推送、不部署；不用 worktree、`reset`、`clean`、`stash`；不讀 `.env`、`.dev.vars`、`backups/`、`*.sql` 備份（`migrations/` 除外）。暫存放 repo 外，刪不掉的列出。
+
+### 9.9 上線順序與回退（每步另行授權）
+
+1. 本機實作與審查 → 使用者看截圖。
+2. 本機提交，**不推送**（推送 `main` 會自動部署，而新程式依賴 0029）。
+3. 正式套用 0029：A1 唯讀預檢 → A2 備份與本機預演 → A3 套用 → A4 對帳，流程比照 0026。0029 只新增表與觸發器，套用後舊程式照常運作（E17）。
+4. 推送部署，唯讀抽查；登入驗收併 #23 剩餘的存檔後原地更新：一次正常清點會同時確認事件、確認時間與畫面更新。
+5. 回退：回退程式即可，0029 的表保留不動；回退期間的清點不會有事件（Q238）。
+
+### 9.10 非目標
+
+批次清點、問題與複查、需要清點欄位（P0-D）、R05／R02 顯示、公開網站、歷史搜尋與分頁、適用性的請求鍵重播、回填、庫存狀態修改入口。
+
+### 9.11 Codex 執行回報
+
+（待填）
+### 2026-11-30（Asia/Taipei）｜P0C2-20261130-01 範圍阻擋
+
+已靜態核對 §9.6 與 E20 的既有 C1 回歸入口。依工作單的超範圍停止條件，產品實作前暫停：
+
+- `tests/box-completion.test.ts` 的 B07／B14／B15 fixture 只套用至 0028（第 106 行），兩處清點呼叫傳入空請求鍵（第 116、224 行）。C2 的必要資料表及必填請求鍵會讓既有 fixture 在執行原斷言前失敗。
+- `tests/physical-quantity-browser.mjs` 的 R12 預覽後直接送出的清點請求未帶 `Idempotency-Key`（第 580–583 行），R06 進度 fixture 也傳入空鍵（第 913 行）。前者須成功清點才能驗證既有預覽失效流程，後者須成功才能建立既有瀏覽器驗收狀態。
+- §9.6 對上述檔案允許新增測試及指定的斷言調整，fixture 補 Migration／請求鍵的白名單未列這兩支。待確認可更新上述既有 fixture，保留原斷言意圖，再續作 §9.4～§9.7。
+
+僅追加本節。既有斷言修改 0 條。E01～E20 逐項皆未執行，尚未執行測試驗證。讀取量尚未量測，未產生截圖及 repo 外暫存。未新增 Migration 或修改產品程式。
+
+### 2026-11-30（Asia/Taipei）｜P0C2-AUTH-02 續作與 E20 停止點
+
+已寫入候選 Migration 0029、count／applicability／create 的判定批次、R06 確認時間與歷史及重試畫面。工作樹包含部分實作與測試，尚未完成整單。
+
+- E01～E06：隔離 D1 測到首次達成、連續完成保留時間、前值、0／NULL 預期、日期往前更正、同鍵同內容／不同內容／不同操作人／並行、提交後遺失回覆與改版後重播。舊缺日期／unchecked 與封存後重播尚未覆蓋。
+- E07：隔離 D1 通過，在四個批次位置逐一注入錯誤，所有事件、目前值與世代維持原值。
+- E08～E10：隔離 D1 測到兩次世代衝突回 BOX_STATE_BUSY、並行同鍵只寫一次、序號連續、過期清點版本拒絕。不同列並行、指定四種插入情境及完整版本／適用性矩陣待補。
+- E11：隔離 D1 測到切換適用性引起失去與恢復完成。既有適用性歷史回歸待跑。
+- E12～E13：隔離 D1 測到新增失去完成、建立重播、補清點重新達成。多副本狀態／交錯與瀏覽器 #36 待補。
+- E14～E15：專項尚未執行。既有 B07 的讀取失敗隔離已通過。
+- E16：原生載入方式下隔離 D1 通過 0028 有舊清點後續套 0029、資料與世代原值、零回填、重複套用拒絕、延後外鍵失敗回滾及同批完成。另一組新測試已從空資料庫套用全鏈。
+- E17：舊版 writer 相容案例待跑。
+- E18：C1 B15 既有量測跑完，分類維持一次。相同合成 fixture 的歷史 C1 頁面 21／61 組件為 3910／4470，目前為 3951／4511，各 +41 列（+1.05%／+0.92%）。小樣本舊基準面板 40 → 目前 51，只記錄。E18 專用 count 對照及頁面同輪基準仍待做。
+- E19：畫面已寫入，瀏覽器驗收及截圖未執行。
+- E20：box-completion.test.ts 3 通過。d1-0023-review.test.ts 指定 R06 等價案例 0 通過、1 失敗，錯誤 ERR_SQLITE_ERROR: no such table: d1_quantity_collection_generation。兩側已按授權補 0029，鍵原已提供。該案只在候選側套 0023，基準側刻意保留 0022；C2 清點必須讀取 0023 世代表。需另行授權改由歷史 writer 跑基準側，再以相同業務欄位核對 C2 側。其餘回歸、瀏覽器及 Astro check 未執行。
+
+實際測試使用 Node v24.21.0。原命令 node --import tsx -e 顯示 uv_os_get_passwd ENOMEM。替代命令前綴為 node --experimental-transform-types --import file:///D:/temp/P0C2-20261130-01-e512600c45a44c278ee7d9998f9a1a1e/resolve-ts.mjs --test，分別執行新測試兩檔（4 通過、0 失敗）、tests/box-completion.test.ts（3 通過、0 失敗）、tests/d1-0023-review.test.ts 並加 --test-name-pattern='R06 and v2 service results'（0 通過、1 失敗）。Claude 原 tsx 重跑待辦。未執行 build。
+
+既有測試修改：tests/box-completion.test.ts 的 unknown 斷言由 complete 改為 not_in_scope，保留 inventoryUnknown 為 true；B07／B14／B15 fixture 增補 0029 並為兩處清點呼叫補鍵。tests/d1-0023-review.test.ts 的 R06 比較 fixture 補套 0029，斷言未改。repo 外保留上述載入器，未建立瀏覽器輸出資料夾。
+
+### 2026-11-30（Asia/Taipei）｜Claude 退回 R1～R10 複驗
+
+| 修正 | 結果 |
+| --- | --- |
+| R1 | 已移除 count_id 與 sqlite_sequence。第二句 upsert RETURNING id，重播由事件的副本及組件查原目前列 ID。 |
+| R2 | 移除建立重播加任意 409 即報清點成功的分支。Edge 模擬建立回覆為重播，並逐一回 BOX_STATE_BUSY、IDEMPOTENCY_CONFLICT，均顯示初次清點未儲存。 |
+| R3 | 還原 verifiedPhysicalProof 的無關 optional chaining、適用性模組檔尾換行。 |
+| R4 | Astro check 407 檔，6 個既有錯誤、0 警告、28 個提示。 |
+| R5 | 補 0029 與清點鍵的清單見下。0022 歷史對照留待批准。另兩個 SQLite 案例的測試轉接器在外層 SAVEPOINT 內執行 BEGIN，超出本次僅可補 Migration／鍵的調整範圍。保留這些案例及其斷言，未中斷其餘驗收。 |
+| R6 | v2_box_completion_current.generation 存批次內清點值、適用性或定義寫入後的世代，代表已儲存判定所對應的資料版本。寫入前世代仍用於准入守衛。0029 以 SQL 註解說明。 |
+| R7 | 隔離 D1 的事件與 Migration 兩檔合計 17 通過。舊版 C1 的 create／applicability／count 在已套 0029 的隔離 D1 已驗證。 |
+| R8 | 兩個規模、兩個入口皆在讀取量門檻內。同一 D1 上的 C1 writer 和面板以固定 commit 39ac88c40e2a0649b0fe6cf43287efe546772e2c 取回。 |
+| R9 | 五支 Edge 回歸皆通過。新截圖 13 張已存 docs/P0C2-screenshots。Node 回歸留下下列失敗。 |
+| R10 | Edge 驗證適用性忙碌時有可見重試鈕，重送內容一致、無額外 GET；已提交但回覆遺失時仍沿用既有資料核對流程。 |
+
+| 驗收 | 結果 |
+| --- | --- |
+| E01 | 已測首次判定、達成／失去、連續完成保留確認時間。 |
+| E02 | 已測無紀錄、有前值、舊 unchecked 有列但缺日期及數量。 |
+| E03 | 實點 0、預期 NULL、日期向前補登通過，歷史禁止改寫。 |
+| E04 | 同鍵同內容、不同內容／操作人、同鍵並行通過。 |
+| E05 | D1 提交後回覆遺失與 Edge 原鍵重播均通過。 |
+| E06 | 封存後與改版後重播通過。 |
+| E07 | 隔離 D1 的 count 四位置、applicability 三位置、create 四位置，逐一注入失敗均回滾。 |
+| E08 | 隔離 D1 的清點、適用性、新增、封存四種交錯均通過。持續世代變動只重判一次，再回 BOX_STATE_BUSY。 |
+| E09 | 同收藏不同組件並行清點，兩筆成功且序號連續。 |
+| E10 | 清點版本、組件版本、白名單適用性和舊適用性版本拒絕驗證通過。 |
+| E11 | 切換引起轉換、適用性歷史順序及舊值保留通過。 |
+| E12 | 在藏、借出、封膜記失去，已售出和未知副本保留最後判定。create 首次讀不到完成副本、提交前達成的交錯及建立重播通過。 |
+| E13 | D1 與 Edge #36 的新增後失去、補清點達成驗證通過。 |
+| E14 | 證據超限、D1 判定輸入讀失敗均無清點事件或寫入。 |
+| E15 | D1 拒絕清點及轉換事件改刪、目前判定刪除或不一致更新、跳號、連續同向及跨收藏寫入。 |
+| E16 | D1 全鏈、舊資料和世代保留、重套拒絕、零回填與延後外鍵批次皆驗證。 |
+| E17 | C1 寫入端讀 Git 固定版本編譯後執行，舊 create／applicability／count 都可在 0029 運作。 |
+| E18 | 21 組件：count 4866 → 4959（+93、1.91%），頁面 3902 → 3964（+62、1.59%）。61 組件：count 5106 → 5319（+213、4.17%），頁面 4462 → 4524（+62、1.39%）。每次 count 及頁面的分類證據各一次，兩種頁面樣本均確認 20 筆清點、20 筆轉換及確認時間。 |
+| E19 | Edge 中文／英文、響應式、鍵盤、44px、確認時間、歷史、空白、歷史讀取失敗隔離、清點重播與適用性忙碌重試均已驗證。 |
+| E20 | Node 23 檔 245 通過、8 失敗（包含一個父測試）。Edge 5 支通過。Astro check 維持 6 個既有錯誤。 |
+
+既有測試調整逐條：
+
+- tests/box-completion.test.ts：本階段增加 E17、E18（前一階段的 0029、兩處鍵及 Q235 斷言變更沿用）。
+- tests/physical-component-management.test.ts：fixture 套 0029；測試送出 count 預設每次提供新鍵，原有建立重播案例用原預設鍵。未改任何既有斷言。
+- tests/d1-0023-review.test.ts：quantityFixture 套 0029。依指示保留前一階段已加入 0029 的 R06 歷史比較案例，這一輪未變更該案例。
+- tests/d1-quantity-api.test.ts：quantity API fixture 補套 0029。
+- tests/helpers/sleeve-workflow-fixture.ts：兩個初始副本清點各用獨立鍵，並帶動 sleeve-workflow 及 component-photo 已有案例。
+- tests/sleeve-workflow-browser.mjs：批次新卡牌的初始清點 fixture 補鍵。
+- tests/physical-quantity-browser.mjs：預覽失效情境的直接 POST 及 R06 初始清點各補鍵。新增 E19、R2、R10 情境與截圖。完成日期斷言保留並額外要求實際確認時間。
+- tests/admin-collection-detail-browser.mjs：原縮圖焦點斷言前加歷史 summary 焦點與下一次 Tab 驗證，保留原斷言。
+
+指令及輸出：Node v24.21.0。使用 node --experimental-transform-types --import file:///<暫存>/resolve-ts.mjs --test <檔案>，沿用先前 tsx ENOMEM 替代載入方式。兩支新專項 17／0，E17／E18 的 box-completion.test.ts 3／0，23 檔回歸 245／8。八項為 0022 歷史對照 1、Migration 0026 已知失敗 2、physical-component-management 的巢狀交易 2、受其資料狀態影響後續 2、父測試 1。未改 0026 或上述 SQLite 測試轉接器。原 tsx 仍待 Claude 重跑。
+
+D1_A3_EDGE_LOCAL_TEST_MODE=1，逐支用 repo 外新空資料夾執行 node tests/<name>-browser.mjs <out>。physical-quantity 完成 E19，admin-collection-detail 74 項、admin-dashboard 7 項、sleeve-shortage 8 項、sleeve-workflow 5 組均通過。sleeve-workflow 加入同一替代載入參數。ASTRO_TELEMETRY_DISABLED=1 的 npx --no-install astro check 回 6 個基準錯誤。git diff --check 通過。未跑 build。
+
+repo 外暫存與完整日誌：D:/temp/P0C2-20261130-01-e512600c45a44c278ee7d9998f9a1a1e，保留 resolve-ts.mjs、node-files.txt、node-final.log、events-final.log、e17-e18-pinned.log、astro-final-2.log、各瀏覽器日誌及輸出。最終 R06 截圖來源目錄以 physical-shots-dir.txt 記錄。
+
+#### 2026-11-30（Asia/Taipei）｜Claude 審查結論：本機通過（未提交）
+
+- 退回 R1～R10 已複核。Claude 另做：0022 對照組補最小世代表（P0C2-AUTH-03）；測試轉接器支援外層交易（P0C2-AUTH-04）；恢復「已建立並清點過」提示，只在 `COMPONENT_STATE_CHANGED` 時顯示，並補瀏覽器案例；歷史區塊補日期與已清點標示及間距。
+- 原 `tsx`：23 個 Node 檔，除 `migration-0026` 2 項既有失敗外，失敗檔修正後重跑全部通過。瀏覽器：五支與照片模式通過；畫面微調後重跑 `physical-quantity`（29 個 PASS）與 `admin-collection-detail`（74 項）。`astro check` 6 個既有錯誤；`npm run build` 結束碼 0。
+- E18 讀取量數字取自 Codex 回報，對應斷言由 Claude 以原 `tsx` 重跑通過；正式讀取量未量測。
+- `v2_box_completion_current.generation` 存寫入後的世代（§9.4 原文為判定所依據的世代；准入守衛仍比對寫入前世代）。
+- 0029 SHA-256：`9508def408e0245c74332ce0d1615d3c227447e3b240676f0787182dca22574a`。正式尚未套用；套用前不得推送。

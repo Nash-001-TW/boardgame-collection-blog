@@ -221,3 +221,10 @@
 | 2026-11-30 | P0C1-B15-REV | 修訂 `P0C1-20261130-02` §8.5 B15：門檻（300 列或 10%）改以正式規模合成資料判定（基準至少 3,500 列，約 20 與 60 個組件各一次），極小資料只記錄；同意 Codex 繼續完成本機實作 | 使用者 | Claude Code 對話「同意，繼續」 | 已採納 |
 | 2026-11-30 | P0C1-DEPLOY | 使用者在收到截圖後依 DEPLOY-01 授權提交並推送 `main`，部署 R06-P0-C1（`P0C1-20261130-02`），並一起推送 `6070e56` 與相關文件；不需要 Migration | 使用者 | Claude Code 對話「提交並推送」 | 已授權 |
 | 2026-11-30 | T23-DEFER | #23 剩餘兩項（P0-A 適用性切換與歷史的正式操作、R06-P0-C1 存檔後原地更新）暫緩，之後實際使用時補；D1 預覽取消與 P0-B 清點日期已通過 | 使用者 | Claude Code 對話「先不做，以後補」 | 已採納 |
+| 2026-11-30 | R06-P0C2-PLAN | Claude 起草 R06-P0-C2 規劃與工作命令 `P0C2-20261130-01`（docs/R06-P0C-box-completion-plan-20261126.md §9），待決 Q233～Q240；Q233 會修訂 Q89 的表格形式、Q235 會修訂 §7.2 `box-v1` 判定，須使用者批准。需要 Migration 0029，未授權實作 | 使用者 | Claude Code 對話「起草 R06-P0-C2」 | 候選 |
+| 2026-11-30 | R06-P0C2-Q233～Q240 | 全部採 A（docs/R06-P0C-box-completion-plan-20261126.md §9.3）。Q233 修訂 Q89：`count` 的冪等紀錄改存在清點事件上，語意不變；Q235 修訂 §7.2：庫存狀態未知列為 `NOT_IN_SCOPE`，`inventoryUnknown` 標記保留 | 使用者 | Claude Code 對話「全採建議，交 Codex」 | 已採納 |
+| 2026-11-30 | P0C2-AUTH | 批准工作命令 `P0C2-20261130-01`（規劃 §9）交給 Codex 本機實作，含新增候選 Migration 0029 檔案、依 §9.6 修改高敏感區 `physical-component-management.ts` 的 `count`／`applicability`／`create` 分支。不含正式 D1、正式套用 0029、提交、推送、部署 | 使用者 | Claude Code 對話「全採建議，交 Codex」 | 已授權 |
+| 2026-11-30 | P0C2-AUTH-02 | 擴大 `P0C2-20261130-01` 測試範圍：`tests/box-completion.test.ts`、`tests/physical-quantity-browser.mjs` 的既有 fixture 可補套 0029 與請求鍵；其他既有測試遇到同樣原因也只准補這兩項，斷言意圖不變並逐條列出（規劃 §9.6）。理由：起草時漏列，Codex 依規定在實作前停下 | 使用者 | Claude Code 對話「同意，繼續」 | 已授權 |
+| 2026-11-30 | P0C2-AUTH-03 | 允許 `tests/d1-0023-review.test.ts` 的 0022 對照組補一張最小的 `d1_quantity_collection_generation` 與固定值，讓兩邊仍用同一份清點服務比較；既有比較斷言不變 | 使用者 | Claude Code 對話「同意」 | 已授權 |
+| 2026-11-30 | P0C2-AUTH-04 | 允許調整 `tests/physical-component-management.test.ts` 的測試轉接器，讓 batch 在外層交易中改用 SAVEPOINT（斷言不變）；同意 R06 歷史區塊補間距與日期、已清點標示 | 使用者 | Claude Code 對話「同意，兩項都做」 | 已授權 |
+| 2026-11-30 | P0C2-COMMIT | 使用者確認 R06-P0-C2 截圖後批准本機提交，不推送；0029 正式套用前不得推送 `main` | 使用者 | Claude Code 對話「可以，本機提交」 | 已授權 |

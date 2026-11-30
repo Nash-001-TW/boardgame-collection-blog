@@ -45,7 +45,7 @@ test('B01–B06 and B08: same cases through the server module and browser bundle
     for (const inventoryStatus of ['sold', 'gifted_away', 'lost']) {
         check(input => { input.copies[0].inventoryStatus = inventoryStatus; }, { status: 'not_in_scope' });
     }
-    check(input => { input.copies[0].inventoryStatus = 'unknown'; }, { status: 'complete', inventoryUnknown: true });
+    check(input => { input.copies[0].inventoryStatus = 'unknown'; }, { status: 'not_in_scope', inventoryUnknown: true });
     check(input => { input.copies[0].inventoryStatus = 'loaned'; }, { status: 'complete' });
     check(input => {
         input.archived = true;
@@ -76,6 +76,7 @@ test('B04 and B07: classification projection rejects unavailable evidence and mi
 
 const panelPath = 'src/components/admin/PhysicalComponentsPanel.astro';
 const baseline = '6070e5620a0e5c160fbe57a328c8c0288dd1a2cf';
+const c1Baseline = '39ac88c40e2a0649b0fe6cf43287efe546772e2c';
 
 // Compile the same route twice, substituting only the baseline panel in memory.
 async function pageRenderer(bindings: Record<string, unknown>, panel: string) {
@@ -103,7 +104,7 @@ test('B07, B14 and B15: isolated Miniflare page and rows_read before/after', asy
     const { db, dispose } = await isolatedNotBggD1();
     const auth = await accessFixture();
     try {
-        await migrateIsolatedD1(db, '0028_collection_game_changes.sql');
+        await migrateIsolatedD1(db, '0029_box_completion_events.sql');
         await db.batch([
             db.prepare("INSERT INTO v2_collection_items(id,display_name,acquisition_status) VALUES(1,'Synthetic <box>','owned')"),
             db.prepare("INSERT INTO v2_owned_copies(id,collection_item_id,copy_label,seal_status) VALUES(1,1,'Open','unsealed'),(2,1,'Sealed','sealed')"),
@@ -113,7 +114,7 @@ test('B07, B14 and B15: isolated Miniflare page and rows_read before/after', asy
         const component = await writePhysicalComponent(db, secret, 'PRIVATE_ACTOR', 'synthetic-box-create', {
             action: 'create', collectionId: 1, name: 'Synthetic </script> card', type: 'card', unit: 'card', expected: 3, confirmed: true,
         });
-        await writePhysicalComponent(db, secret, 'PRIVATE_ACTOR', null, {
+        await writePhysicalComponent(db, secret, 'PRIVATE_ACTOR', 'fixture-box-initial', {
             action: 'count', definitionId: component.id, definitionRevision: 1, copyId: 1,
             revision: 0, actual: 0, countedOn: '2026-01-01',
         });
@@ -216,17 +217,92 @@ test('B07, B14 and B15: isolated Miniflare page and rows_read before/after', asy
             seed(434, `INSERT INTO v2_legacy_id_map(legacy_table,legacy_id,target_table,target_id)
                 SELECT 'collection_items',CAST(n AS TEXT),'v2_collection_items',2+(n-1)%264 FROM seq`),
         ]);
+        const c1 = await pageRenderer(bindings, execFileSync('git', ['show', c1Baseline + ':' + panelPath], { encoding: 'utf8' }));
+        const c1WriterSource = execFileSync('git', ['show', c1Baseline + ':src/lib/physical-component-management.ts'], { encoding: 'utf8' });
+        const c1ApplicabilitySource = execFileSync('git', ['show', c1Baseline + ':src/lib/component-applicability.ts'], { encoding: 'utf8' });
+        const c1WriterBundle = await build({
+            stdin: { contents: c1WriterSource, loader: 'ts', resolveDir: 'src/lib' },
+            plugins: [{ name: 'c1-applicability', setup(bundle) {
+                bundle.onLoad({ filter: /[\\/]component-applicability\.ts$/ }, () => ({
+                    contents: c1ApplicabilitySource, loader: 'ts',
+                }));
+            } }],
+            format: 'cjs', platform: 'node', bundle: true, packages: 'external', write: false,
+        });
+        const c1Module = { exports: {} };
+        new Function('require', 'module', 'exports', c1WriterBundle.outputFiles[0].text)(
+            createRequire(import.meta.url), c1Module, c1Module.exports,
+        );
+        const legacyWrite = (c1Module.exports as { writePhysicalComponent: typeof writePhysicalComponent }).writePhysicalComponent;
+        async function measureC2(definitionId: number, size: number) {
+            const meter = meteredDb as unknown as D1Database;
+            reads = classifications = 0;
+            assert.equal((await c1(request)).status, 200);
+            const pageBefore = reads;
+            assert.equal(classifications, 1);
+            reads = classifications = 0;
+            const page = await after(request);
+            assert.equal(page.status, 200);
+            const pageAfter = reads;
+            assert.equal(classifications, 1);
+            const markup = await page.text();
+            assert.match(markup, /系統確認時間：\d/);
+            const history = markup.match(/<details[^>]*data-box-history[^>]*>[\s\S]*?<\/details>/)?.[0] ?? '';
+            assert.equal((history.match(/<li(?:>|\s)/g) ?? []).length, 40);
+            const body = { action: 'count' as const, definitionId, definitionRevision: 1, copyId: 1,
+                revision: 1, actual: 3, countedOn: '2026-01-01' };
+            reads = classifications = 0;
+            await legacyWrite(meter, secret, 'PRIVATE_ACTOR', null, body);
+            const countBefore = reads;
+            assert.equal(classifications, 1);
+            reads = classifications = 0;
+            await writePhysicalComponent(meter, secret, 'PRIVATE_ACTOR', 'e18-count-' + size, { ...body, revision: 2 });
+            const countAfter = reads;
+            assert.equal(classifications, 1);
+            for (const [name, initial, final] of [
+                ['page', pageBefore, pageAfter], ['count', countBefore, countAfter],
+            ] as const) {
+                const delta = final - initial;
+                const percent = 100 * delta / initial;
+                console.log(`E18 ${size} components ${name}: ${initial} -> ${final} rows_read, +${delta} (${percent.toFixed(2)}%); classification 1 -> 1`);
+                assert.ok(delta <= 300 && percent <= 10, 'E18 exceeded the adopted read budget');
+            }
+        }
+        await db.prepare("DELETE FROM v2_component_definitions WHERE id = 1").run();
         for (let index = 1; index <= 60; index++) {
             const managed = await writePhysicalComponent(db, secret, 'PRIVATE_ACTOR', 'b15-create-' + index, {
                 action: 'create', collectionId: 1, name: 'Managed component ' + index, type: 'token', unit: 'piece',
                 expected: 3, confirmed: true,
             });
-            await writePhysicalComponent(db, secret, 'PRIVATE_ACTOR', null, {
+            await writePhysicalComponent(db, secret, 'PRIVATE_ACTOR', 'fixture-box-count-' + index, {
                 action: 'count', definitionId: managed.id, definitionRevision: 1, copyId: 1,
                 revision: 0, actual: 3, countedOn: '2026-01-01',
             });
-            if (index === 20 || index === 60) await measure(`${index + 1} managed components`, true);
+            if (index === 20 || index === 60) {
+                await measure(`${index + 1} managed components`, true);
+                await measureC2(managed.id, index + 1);
+            }
         }
+
+        // The C1 writer runs unchanged against the upgraded schema.
+        const legacyDefinition = await legacyWrite(db, secret, 'PRIVATE_ACTOR', 'legacy-create-after-0029', {
+            action: 'create', collectionId: 1, name: 'Legacy managed component', type: 'token', unit: 'piece',
+            expected: 1, confirmed: true,
+        });
+        assert.ok('id' in legacyDefinition);
+        await legacyWrite(db, secret, 'PRIVATE_ACTOR', null, { action: 'applicability', definitionId: legacyDefinition.id,
+            definitionRevision: 1, copyId: 1, revision: 0, next: 'not_applicable' });
+        await legacyWrite(db, secret, 'PRIVATE_ACTOR', null, { action: 'applicability', definitionId: legacyDefinition.id,
+            definitionRevision: 1, copyId: 1, revision: 1, next: 'applicable' });
+        await legacyWrite(db, secret, 'PRIVATE_ACTOR', null, { action: 'count', definitionId: legacyDefinition.id,
+            definitionRevision: 1, copyId: 1, revision: 0, actual: 1, countedOn: '2026-01-01' });
+        assert.equal(await db.prepare('SELECT actual_quantity FROM v2_copy_components WHERE component_definition_id = ?')
+            .bind(legacyDefinition.id).first('actual_quantity'), 1);
+        assert.equal(await db.prepare('SELECT count(*) AS n FROM v2_component_applicability_events WHERE definition_id = ?')
+            .bind(legacyDefinition.id).first('n'), 2);
+        assert.equal(await db.prepare('SELECT count(*) AS n FROM v2_count_events WHERE definition_id = ?')
+            .bind(legacyDefinition.id).first('n'), 0);
+        console.log('E17 C1 create, applicability and count work after 0029');
 
         await db.batch([
             db.prepare("INSERT INTO v2_collection_items(id,display_name,acquisition_status) VALUES(299,'Unmanaged only','owned')"),

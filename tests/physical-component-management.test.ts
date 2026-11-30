@@ -40,13 +40,15 @@ function d1ForSqlite(sqlite: DatabaseSync) {
     const db = {
         prepare,
         async batch(statements: ReturnType<typeof prepare>[]) {
-            sqlite.exec('BEGIN');
+            // P0C2-AUTH-04: writes now use batch, and some cases wrap them in an outer SAVEPOINT.
+            const nested = sqlite.isTransaction;
+            sqlite.exec(nested ? 'SAVEPOINT d1_batch' : 'BEGIN');
             try {
                 const results = statements.map(statement => ({ success: true, results: statement.read() }));
-                sqlite.exec('COMMIT');
+                sqlite.exec(nested ? 'RELEASE d1_batch' : 'COMMIT');
                 return results;
             } catch (error) {
-                sqlite.exec('ROLLBACK');
+                sqlite.exec(nested ? 'ROLLBACK TO d1_batch; RELEASE d1_batch' : 'ROLLBACK');
                 throw error;
             }
         },
@@ -84,6 +86,7 @@ test('physical component workflow through Admin API, real SQLite and Astro rende
         sqlite.exec(read('0023_shared_quantity_commit.sql'));
         sqlite.exec(read('0024_component_applicability.sql'));
         sqlite.exec(read('0026_count_date.sql'));
+        sqlite.exec(read('0029_box_completion_events.sql'));
         assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM v2_physical_component_sources').get()?.n, 0);
         assert.equal(sqlite.prepare('SELECT component_definition_id FROM v2_sleeve_requirements WHERE source_key=?')
             .get('historical')?.component_definition_id, legacyBefore.definition);
@@ -106,7 +109,7 @@ test('physical component workflow through Admin API, real SQLite and Astro rende
         const jwt = await auth.token();
         const url = 'http://localhost/api/admin/collection/components';
         const create = { action: 'create', collectionId, name: 'Cards', type: 'card', unit: 'card', expected: 20, confirmed: true };
-        const send = (body: object, key = 'test-command-001', token: string | null = jwt, origin = 'http://localhost') =>
+        const send = (body: object, key = 'action' in body && body.action === 'count' ? crypto.randomUUID() : 'test-command-001', token: string | null = jwt, origin = 'http://localhost') =>
             handlePhysicalComponentRequest(new Request(url, { method: 'POST', headers: {
                 Origin: origin, 'Content-Type': 'application/json', 'X-NotBGG-Request': '1',
                 ...(key && { 'Idempotency-Key': key }), ...(token ? { 'Cf-Access-Jwt-Assertion': token } : {}),

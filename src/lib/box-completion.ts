@@ -14,7 +14,7 @@ export type BoxCompletionInput = {
     definitionIds: number[];
     u: number;
     copies: {
-        id: number; inventoryStatus: string;
+        id: number; inventoryStatus: string; confirmedAt?: number | null;
         counts: { definitionId: number; actual: number | null; countedOn: string | null; counted: boolean }[];
         excluded: number[];
     }[];
@@ -40,7 +40,7 @@ export function evaluateBoxCompletion(input: BoxCompletionInput) {
         const u = input.u;
         const reasons: (keyof typeof statuses)[] = [];
         if (input.archived) reasons.push('COLLECTION_ARCHIVED');
-        if (['sold', 'gifted_away', 'lost'].includes(copy.inventoryStatus)) reasons.push('NOT_IN_SCOPE');
+        if (['sold', 'gifted_away', 'lost', 'unknown'].includes(copy.inventoryStatus)) reasons.push('NOT_IN_SCOPE');
         if (n === 0) reasons.push('NO_APPLICABLE_COMPONENTS');
         if (u > 0) reasons.push('UNVERIFIED_DEFINITIONS');
         if (m < n) reasons.push('UNCOUNTED_COMPONENTS');
@@ -57,17 +57,27 @@ export function evaluateBoxCompletion(input: BoxCompletionInput) {
     });
 }
 
-export async function readBoxCompletionInput(db: D1Database, collectionId: number) {
-    const batch = await db.batch([
-        db.prepare('SELECT id, inventory_status FROM v2_owned_copies WHERE collection_item_id = ?').bind(collectionId),
+export function boxInputStatements(db: D1Database, collectionId: number, copyId?: number) {
+    return [
+        db.prepare(`SELECT id, inventory_status FROM v2_owned_copies WHERE collection_item_id = ?
+            ${copyId === undefined ? '' : 'AND id = ?'}`).bind(collectionId, ...(copyId === undefined ? [] : [copyId])),
         db.prepare('SELECT id FROM v2_component_definitions WHERE collection_item_id = ?').bind(collectionId),
         db.prepare(`SELECT k.owned_copy_id, k.component_definition_id, k.inspection_status, k.actual_quantity, k.counted_on
             FROM v2_owned_copies c JOIN v2_copy_components k ON k.owned_copy_id = c.id
             JOIN v2_component_definitions d ON d.id = k.component_definition_id
-            WHERE c.collection_item_id = ? AND d.collection_item_id = c.collection_item_id`).bind(collectionId),
+            WHERE c.collection_item_id = ? AND d.collection_item_id = c.collection_item_id
+            ${copyId === undefined ? '' : 'AND c.id = ?'}`).bind(collectionId, ...(copyId === undefined ? [] : [copyId])),
         db.prepare(`SELECT copy_id, definition_id FROM v2_component_applicability_current
-            WHERE collection_id = ? AND not_applicable = 1`).bind(collectionId),
-    ]);
+            WHERE collection_id = ? AND not_applicable = 1
+            ${copyId === undefined ? '' : 'AND copy_id = ?'}`).bind(collectionId, ...(copyId === undefined ? [] : [copyId])),
+    ];
+}
+
+export async function readBoxCompletionInput(db: D1Database, collectionId: number) {
+    return parseBoxInput(await db.batch(boxInputStatements(db, collectionId)));
+}
+
+export function parseBoxInput(batch: D1Result[]) {
     if (!batch.every(result => result.success)) throw new Error('Box completion read failed');
     return {
         copies: batch[0].results as Copy[], definitions: batch[1].results as { id: number }[],
@@ -109,4 +119,41 @@ export function projectBoxCompletionInput(
                 .map(pair => pair.definition_id),
         })),
     };
+}
+
+export async function readBoxConfirmations(db: D1Database, copyIds: number[]) {
+    const batch = await db.batch<{ copyId: number; confirmedAt: number }>(copyIds.map(id => db.prepare(`
+        SELECT b.copy_id AS copyId, t.occurred_at AS confirmedAt
+        FROM v2_box_completion_current b JOIN v2_box_completion_transitions t
+        ON t.copy_id = b.copy_id AND t.seq = b.transition_seq
+        WHERE b.copy_id = ? AND b.status = 'complete' AND t.kind = 'achieved'
+    `).bind(id)));
+    if (!batch.every(result => result.success)) throw new Error('Box confirmation read failed');
+    return new Map(batch.flatMap(result => result.results).map(row => [row.copyId, row.confirmedAt]));
+}
+
+export async function readBoxHistory(db: D1Database, copyIds: number[]) {
+    const batch = await db.batch(copyIds.flatMap(id => [
+        db.prepare(`SELECT e.actual, e.counted_on, e.occurred_at, e.before_exists, e.before_actual,
+            e.before_counted_on, e.before_status, e.expected, d.component_name
+            FROM v2_count_events e JOIN v2_component_definitions d ON d.id = e.definition_id
+            WHERE e.copy_id = ? ORDER BY e.seq DESC LIMIT 20`).bind(id),
+        db.prepare(`SELECT kind, occurred_at, completed_on, n, m, u
+            FROM v2_box_completion_transitions WHERE copy_id = ? ORDER BY seq DESC LIMIT 20`).bind(id),
+    ]));
+    if (!batch.every(result => result.success)) throw new Error('Box history read failed');
+    return copyIds.map((copyId, index) => ({
+        copyId,
+        counts: batch[2 * index].results as { actual: number; counted_on: string; occurred_at: number;
+            before_exists: number; before_actual: number | null; before_counted_on: string | null;
+            before_status: string | null; expected: number | null; component_name: string }[],
+        transitions: batch[2 * index + 1].results as { kind: 'achieved' | 'lost'; occurred_at: number;
+            completed_on: string | null; n: number; m: number; u: number }[],
+    }));
+}
+
+export function formatBoxTime(timestamp: number, en: boolean) {
+    return new Intl.DateTimeFormat(en ? 'en' : 'zh-TW', {
+        timeZone: 'Asia/Taipei', dateStyle: 'medium', timeStyle: 'medium',
+    }).format(timestamp * 1000);
 }

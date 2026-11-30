@@ -110,7 +110,7 @@ try{
    {action:'create',collectionId:1,name:'Batch cards '+index,type:'card',unit:'card',expected,confirmed:true});
   newCards.push(result.id);
  }
- await writePhysicalComponent(f.db,f.secret,'fixture',null,
+ await writePhysicalComponent(f.db,f.secret,'fixture','fixture-browser-batch-count',
   {action:'count',definitionId:newCards[0],definitionRevision:1,copyId:1,revision:0,actual:6,countedOn:'2026-11-01'});
  f.sqlite.exec(`INSERT INTO v2_sleeve_requirements(collection_item_id,component_definition_id,size_id,quantity_sheets)
    VALUES (1,${newCards[0]},4,5),(1,${f.cardId},4,35),(1,${f.cardId},2,0);`);

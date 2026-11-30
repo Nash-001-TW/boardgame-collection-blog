@@ -1,4 +1,4 @@
-import { evaluateBoxCompletion, type BoxCompletionInput } from './box-completion';
+import { evaluateBoxCompletion, formatBoxTime, type BoxCompletionInput } from './box-completion';
 import { initComponentPhotoDialog } from './component-photo-controller';
 import { quantityPreviewView } from './d1-quantity-preview-view';
 import type { previewSharedQuantity } from './shared-quantity-preview';
@@ -36,12 +36,14 @@ if (manager) {
     }
 
     type RequestState = { body: string; key: string; affected?: number };
-    type Payload = { success?: boolean; data?: { outcome?: string; countedOn?: string; id?: number; replayed?: boolean }; error?: { code?: string } };
+    type SavedBox = { status: string; confirmedAt: number | null };
+    type Payload = { success?: boolean; data?: { outcome?: string; countedOn?: string; id?: number; replayed?: boolean; box?: SavedBox }; error?: { code?: string } };
     type QuantityBody = { definitionId: number; name: string; previousExpected: number | null; expected: number | null; reason: string };
     const requests = new WeakMap<HTMLFormElement, RequestState>();
     const busy = new WeakSet<HTMLFormElement>();
     const errors: Record<string, string> = {
         COMPONENT_STATE_CHANGED: t('資料已變更或歸屬不符，請重新載入後再試。', 'The record changed or belongs to another collection. Reload and try again.'),
+        BOX_STATE_BUSY: t('整盒狀態正在更新，可用原資料重試。', 'Whole-box state is busy. Retry with the same values.'),
         COMPONENT_INELIGIBLE: t('組件來源或用途不符合資格。', 'The component source or type is ineligible.'),
         PHYSICAL_TYPE_IN_USE: t('已有清點或卡套關聯，無法變更類型或單位。', 'Counts or sleeve assignments already exist. Type and unit are locked.'),
         INVALID_COMPONENT_INPUT: t('請檢查名稱、數量及類型與單位。卡牌必須使用張。', 'Check the name, quantities, type, and unit. Cards require the card unit.'),
@@ -466,6 +468,9 @@ if (manager) {
         const unknown = boxProgress.querySelector<HTMLElement>('[data-box-unknown]')!;
         const copy = selectedBoxCopy();
         const box = !boxStale && boxInput && copy && evaluateBoxCompletion({ ...boxInput, copies: [copy] })[0];
+        for (const item of boxProgress.querySelectorAll<HTMLElement>('[data-box-history-copy]')) {
+            item.hidden = Number(item.dataset.boxHistoryCopy) !== (picker instanceof HTMLSelectElement ? Number(picker.value) : undefined);
+        }
         dates.hidden = !box || box.status !== 'complete';
         unverified.hidden = !box || !box.u;
         unknown.hidden = !box || !box.inventoryUnknown;
@@ -480,19 +485,25 @@ if (manager) {
         label.textContent = labels.content.querySelector(`[data-box-label="${box.status}"]`)!.textContent;
         summary.replaceChildren(t(`${box.m}／${box.n} 種已清點 · `, `${box.m}/${box.n} types counted · `), label);
         if (box.status === 'complete') {
+            const confirmation = copy?.confirmedAt == null ? t('尚未記錄', 'Not yet recorded') : formatBoxTime(copy.confirmedAt, en);
             const explanation = document.createElement('small');
             explanation.textContent = t('完成只代表全部組件都已清點', 'Complete means all components have been counted');
             summary.appendChild(document.createTextNode(' '));
             summary.appendChild(explanation);
             dates.textContent = t(
-                `完成日期：${box.completedOn ?? '未記錄'} · 系統確認時間：尚未記錄`,
-                `Completion date: ${box.completedOn ?? 'Not recorded'} · System confirmation time: Not yet recorded`,
+                `完成日期：${box.completedOn ?? '未記錄'} · 系統確認時間：${confirmation}`,
+                `Completion date: ${box.completedOn ?? 'Not recorded'} · System confirmation time: ${confirmation}`,
             );
         }
         if (box.u) unverified.textContent = t(
             `另有 ${box.u} 個組件定義待確認，確認前不會判定完成`,
             `${box.u} component definition(s) require verification before completion`,
         );
+    }
+
+    function markHistoryStale() {
+        const notice = boxProgress?.querySelector<HTMLElement>('[data-box-history-stale]');
+        if (notice) notice.hidden = false;
     }
 
     function markBoxStale() {
@@ -616,16 +627,23 @@ if (manager) {
                     const code = payload?.error?.code;
                     if (ok && payload?.success === true && typeof payload.data?.countedOn === 'string') {
                         const { actual, revision } = JSON.parse(pending.body);
+                        markHistoryStale();
+                        if (payload.data.replayed) markBoxStale();
                         values.set(selectedCopy, { actual, revision: revision + 1, countedOn: payload.data.countedOn });
                         const boxCopy = selectedBoxCopy();
                         const id = Number(definitionId);
                         if (boxCopy && boxInput?.definitionIds.includes(id)) {
+                            boxCopy.confirmedAt = payload.data.box?.status === 'complete' ? payload.data.box.confirmedAt : null;
                             boxCopy.counts = boxCopy.counts.filter(count => count.definitionId !== id);
                             boxCopy.counts.push({ definitionId: id, actual, countedOn: payload.data.countedOn, counted: true });
                             renderBoxProgress();
                         }
                         render();
-                        message.textContent = t('已確認', 'Confirmed');
+                        message.textContent = payload.data.replayed
+                            ? t('原請求已儲存，請重新整理確認目前值。', 'The original request was saved. Reload to confirm current values.')
+                            : t('已確認', 'Confirmed');
+                    } else if (code === 'BOX_STATE_BUSY') {
+                        message.textContent = errors.BOX_STATE_BUSY;
                     } else if (code === 'INVALID_COUNT_DATE') {
                         pending = undefined;
                         message.textContent = dateError;
@@ -668,6 +686,7 @@ if (manager) {
             const definitionId = form?.querySelector<HTMLInputElement>('[name="definitionId"]')?.value;
             const copyLabel = () => copyPicker.selectedOptions[0].textContent?.trim() ?? selectedCopy;
             const historyPanel = manager!.querySelector<HTMLDetailsElement>(`[data-applicability-history="${definitionId}"]`);
+            let applicabilityBusy = false;
             async function saveApplicability(checkFirst = false) {
                 if (!toggleRequest || !applicabilityMessage || inFlight) return;
                 inFlight = true;
@@ -692,7 +711,7 @@ if (manager) {
                     applicabilityMessage!.textContent = errors[code] ?? fallback;
                 }
                 try {
-                    if (checkFirst) {
+                    if (checkFirst && !applicabilityBusy) {
                         // Resolve a lost response using the current server-rendered pair revision before retrying.
                         const response = await fetch(location.href, { cache: 'no-store', signal: AbortSignal.timeout(quantityTimeoutMs) });
                         if (!response.ok) throw new Error('Applicability refresh failed');
@@ -707,8 +726,9 @@ if (manager) {
                         }
                         if (freshPair?.revision !== requested.revision) return reject('COMPONENT_STATE_CHANGED');
                     }
+                    applicabilityBusy = false;
                     const { ok, payload } = await send(toggleRequest, AbortSignal.timeout(quantityTimeoutMs));
-                    const data = payload?.data as { status?: string; revision?: number; actor?: string; occurredAt?: number } | undefined;
+                    const data = payload?.data as { status?: string; revision?: number; actor?: string; occurredAt?: number; box?: SavedBox } | undefined;
                     if (ok && payload?.success === true && data?.revision === nextPair.revision && data.status === requested.next
                         && typeof data.actor === 'string' && typeof data.occurredAt === 'number') {
                         if (historyPanel) {
@@ -727,14 +747,20 @@ if (manager) {
                             list?.insertBefore(item, list.firstChild);
                             historyPanel.querySelector<HTMLElement>('[data-applicability-empty]')!.hidden = true;
                         }
+                        markHistoryStale();
                         const boxCopy = selectedBoxCopy();
                         const id = Number(definitionId);
                         if (boxCopy && boxInput?.definitionIds.includes(id)) {
+                            boxCopy.confirmedAt = data.box?.status === 'complete' ? data.box.confirmedAt : null;
                             boxCopy.excluded = boxCopy.excluded.filter(value => value !== id);
                             if (data.status === 'not_applicable') boxCopy.excluded.push(id);
                             renderBoxProgress();
                         }
                         complete();
+                    } else if (payload?.error?.code === 'BOX_STATE_BUSY') {
+                        applicabilityBusy = true;
+                        markBoxStale();
+                        applicabilityMessage.textContent = errors.BOX_STATE_BUSY;
                     } else if (payload?.error?.code && payload.error.code !== 'SERVICE_UNAVAILABLE') {
                         reject(payload.error.code);
                     } else {
@@ -883,14 +909,14 @@ if (manager) {
             tone = 'error';
             const endBoxSave = beginBoxSave();
             try {
-                const { ok, httpStatus, payload } = await send({
+                const { ok, payload } = await send({
                     key: crypto.randomUUID(),
                     body: JSON.stringify({ action: 'count', definitionId: result.id, definitionRevision: 1, revision: 0, ...count }),
                 }, AbortSignal.timeout(quantityTimeoutMs));
                 if (ok && payload?.success === true) {
                     message = t('組件已建立並清點。', 'Component created and counted.');
                     tone = 'success';
-                } else if (result.replayed && httpStatus === 409) {
+                } else if (result.replayed && payload?.error?.code === 'COMPONENT_STATE_CHANGED') {
                     message = t('這筆組件已建立並清點過。', 'This component was already created and counted.');
                     tone = 'success';
                 } else {

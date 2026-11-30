@@ -7,6 +7,8 @@ import { currentQuantityEpoch, parseQuantityBaseline, previewSharedQuantity, ver
 
 import { componentTypes, componentUnits, maxComponentQuantity, isCountDate } from './physical-component-values';
 import { changeComponentApplicability } from './component-applicability';
+import { evaluateBoxCompletion } from './box-completion';
+import { boxDecisionStatements, completeCopies, evaluatedBox, executeBoxBatch, predictBox, readBoxWrite } from './box-completion-write';
 
 const evidenceSize = `(
     (SELECT COUNT(*) FROM v2_component_definitions) +
@@ -100,8 +102,14 @@ async function create(db: D1Database, secret: unknown, actor: string, keyValue: 
         throw new HttpError(503, 'EVIDENCE_UNAVAILABLE');
     }
 
-    try {
-        const inserted = await db.batch<{ id: number }>([
+    for (let attempt = 0; attempt < 2; attempt++) {
+        const hasComplete = await db.prepare(`SELECT 1 FROM (${completeCopies}) LIMIT 1`).bind(collectionId).first();
+        const snapshot = hasComplete ? await readBoxWrite(db, collectionId, secret) : null;
+        const admission = snapshot
+            ? 'EXISTS (SELECT 1 FROM d1_quantity_collection_generation WHERE collection_id = c.id AND CAST(generation AS TEXT) = ?)'
+            : `NOT EXISTS (${completeCopies})`;
+        const now = Math.floor(Date.now() / 1000);
+        const statements = [
             db.prepare(`
                 INSERT INTO v2_component_definitions
                     (collection_item_id, component_name, component_type, expected_quantity, quantity_unit,
@@ -109,29 +117,166 @@ async function create(db: D1Database, secret: unknown, actor: string, keyValue: 
                 SELECT c.id, ?, ?, ?, ?, ?, 1 FROM v2_collection_items c
                 LEFT JOIN v2_collection_management m ON m.collection_item_id = c.id
                 WHERE c.id = ? AND c.record_scope = ? AND m.archived_at IS NULL AND ${evidenceSize} < ?
+                  AND ${admission}
+                  AND NOT EXISTS (SELECT 1 FROM v2_physical_component_sources WHERE creation_token = ?)
                 RETURNING id
-            `).bind(data.name, data.type, data.expected, data.unit, token, collectionId, collection.scope, maxEvidenceRows),
+            `).bind(data.name, data.type, data.expected, data.unit, token, collectionId, collection.scope, maxEvidenceRows,
+                snapshot?.generation ?? collectionId, token),
             db.prepare(`
                 INSERT INTO v2_physical_component_sources
                     (definition_id, collection_item_id, record_scope, creation_token, actor, request_digest, signature)
-                VALUES ((SELECT id FROM v2_component_definitions WHERE physical_creation_token = ?), ?, ?, ?, ?, ?, ?)
-            `).bind(token, collectionId, collection.scope, token, actor, digest, signature),
-        ]);
-        return { id: inserted[0].results[0].id, replayed: false };
-    } catch (error) {
-        const existing = await replay();
-        if (existing) return existing;
+                SELECT id, ?, ?, ?, ?, ?, ? FROM v2_component_definitions
+                WHERE physical_creation_token = ? AND changes() = 1
+            `).bind(collectionId, collection.scope, token, actor, digest, signature, token),
+        ];
+        if (snapshot) {
+            // The new signed definition is an applicable, as-yet uncounted
+            // component. Use the token from this batch to gate every decision.
+            snapshot.input.definitionIds.push(-1);
+            const guard = `changes() = 1 AND EXISTS (SELECT 1 FROM v2_physical_component_sources WHERE creation_token = ?)`;
+            for (const box of evaluateBoxCompletion(snapshot.input)) {
+                const prior = snapshot.current.get(box.copyId);
+                if (prior?.status !== 'complete') continue;
+                statements.push(...boxDecisionStatements(db, collectionId, box, prior, actor, now, guard, [token]));
+            }
+        }
+        let inserted;
+        try {
+            inserted = await executeBoxBatch(db, statements);
+        } catch (error) {
+            const concurrent = await replay();
+            if (concurrent) return concurrent;
+            throw error;
+        }
+        const saved = inserted[0].results[0] as { id: number } | undefined;
+        if (saved) return { id: saved.id, replayed: false };
+        const concurrent = await replay();
+        if (concurrent) return concurrent;
         if ((await db.prepare(`SELECT ${evidenceSize} AS total`).first<number>('total') ?? maxEvidenceRows) >= maxEvidenceRows) {
             throw new HttpError(503, 'EVIDENCE_UNAVAILABLE');
         }
-        if (String(error).includes('NOT NULL constraint failed: v2_physical_component_sources.definition_id')) {
-            throw new HttpError(409, 'COMPONENT_STATE_CHANGED');
-        }
-        throw error;
+        const active = await db.prepare(`
+            SELECT 1 FROM v2_collection_items c LEFT JOIN v2_collection_management m ON m.collection_item_id = c.id
+            WHERE c.id = ? AND c.record_scope = ? AND m.archived_at IS NULL
+        `).bind(collectionId, collection.scope).first();
+        if (!active) throw new HttpError(409, 'COMPONENT_STATE_CHANGED');
     }
+    throw new HttpError(409, 'BOX_STATE_BUSY');
 }
+async function count(db: D1Database, secret: unknown, actor: string, key: string | null,
+    body: Record<string, unknown>, definitionId: number, definitionRevision: number) {
+    const copyId = integer(body.copyId, 1);
+    const revision = integer(body.revision, 0, Number.MAX_SAFE_INTEGER - 1);
+    const actual = integer(body.actual, 0, maxComponentQuantity);
+    const countedOn = body.countedOn;
+    if (!isCountDate(countedOn)) throw new HttpError(400, 'INVALID_COUNT_DATE');
+    if (!key || !/^[A-Za-z0-9_-]{8,128}$/.test(key)) throw new HttpError(400, 'COUNT_REQUEST_KEY_REQUIRED');
+    const fingerprint = new TextEncoder().encode(JSON.stringify([
+        actor, 'count', definitionId, definitionRevision, copyId, revision, actual, countedOn,
+    ]));
+    const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', fingerprint)),
+        value => value.toString(16).padStart(2, '0')).join('');
+    const replay = async () => {
+        const event = await db.prepare(`SELECT k.id, e.counted_on AS countedOn, e.request_hash AS hash
+            FROM v2_count_events e LEFT JOIN v2_copy_components k
+            ON k.owned_copy_id = e.copy_id AND k.component_definition_id = e.definition_id
+            WHERE e.request_key = ?`).bind(key).first<{ id: number | null; countedOn: string; hash: string }>();
+        if (!event) return null;
+        if (event.hash !== hash) throw new HttpError(409, 'IDEMPOTENCY_CONFLICT');
+        if (event.id === null) throw new Error('Committed count row unavailable');
+        return { id: event.id, countedOn: event.countedOn, replayed: true as const };
+    };
+    const existing = await replay();
+    if (existing) return existing;
+    const collectionId = await db.prepare('SELECT collection_item_id FROM v2_component_definitions WHERE id = ?')
+        .bind(definitionId).first<number>('collection_item_id');
+    if (!collectionId) throw new HttpError(409, 'COMPONENT_INELIGIBLE');
 
-type StandardComponentWrite = (Awaited<ReturnType<typeof create>> | Awaited<ReturnType<typeof writeOne>>)
+    for (let attempt = 0; attempt < 2; attempt++) {
+        const snapshot = await readBoxWrite(db, collectionId, secret, copyId);
+        const classification = snapshot.classes.find(item => item.definitionId === definitionId);
+        const signature = classification?.evidence.physicalSignature;
+        if (!signature || !classification?.canUseForInventory) throw new HttpError(409, 'COMPONENT_INELIGIBLE');
+        const copy = snapshot.input.copies[0];
+        if (!copy) throw new HttpError(409, 'COMPONENT_STATE_CHANGED');
+        copy.counts = copy.counts.filter(count => count.definitionId !== definitionId);
+        copy.counts.push({ definitionId, actual, countedOn, counted: true });
+        const box = evaluatedBox(snapshot.input);
+        const prior = snapshot.current.get(copyId);
+        const decision = predictBox(box, prior);
+        const now = Math.floor(Date.now() / 1000);
+        const target = `FROM v2_physical_component_candidates p
+            JOIN v2_owned_copies c ON c.id = ? AND c.collection_item_id = p.collection_item_id
+            LEFT JOIN v2_copy_components k ON k.owned_copy_id = c.id AND k.component_definition_id = p.id
+            JOIN d1_quantity_collection_generation g ON g.collection_id = p.collection_item_id
+            WHERE p.id = ? AND p.physical_revision = ? AND p.signature = ?
+              AND c.inventory_status = 'in_collection' AND c.seal_status <> 'sealed'
+              AND COALESCE(k.count_revision, 0) = ?
+              AND NOT EXISTS (SELECT 1 FROM v2_component_applicability_current a
+                WHERE a.collection_id = p.collection_item_id AND a.copy_id = c.id
+                  AND a.definition_id = p.id AND a.not_applicable = 1)`;
+        const args = [copyId, definitionId, definitionRevision, signature, revision];
+        // Sequence and before-values come from the admitted write snapshot.
+        const event = db.prepare(`INSERT INTO v2_count_events
+            (copy_id, definition_id, collection_id, seq, count_revision, actual, counted_on, occurred_at,
+             before_exists, before_actual, before_counted_on, before_status, before_revision, expected,
+             definition_revision, source, actor, request_key, request_hash, transition_seq)
+            SELECT c.id, p.id, p.collection_item_id,
+                1 + COALESCE((SELECT MAX(seq) FROM v2_count_events WHERE copy_id = c.id), 0),
+                ? + 1, ?, ?, ?, k.id IS NOT NULL, k.actual_quantity, k.counted_on,
+                k.inspection_status, k.count_revision, (SELECT expected_quantity FROM v2_component_definitions WHERE id = p.id),
+                p.physical_revision, 'manual', ?, ?, ?, ?
+            ${target} AND CAST(g.generation AS TEXT) = ? AND ${evidenceSize} <= ?
+              AND NOT EXISTS (SELECT 1 FROM v2_count_events WHERE request_key = ?)
+            RETURNING seq`).bind(
+            revision, actual, countedOn, now, actor, key, hash, decision.kind ? decision.seq : null,
+            ...args, snapshot.generation, maxEvidenceRows, key);
+        // The old key is excluded by statement 1. changes() pins these writes to
+        // this batch, even when a concurrent request already claimed the key.
+        const upsert = db.prepare(`INSERT INTO v2_copy_components
+            (owned_copy_id, component_definition_id, actual_quantity, inspection_status,
+             last_checked_at, count_revision, counted_on)
+            SELECT copy_id, definition_id, actual, 'checked', datetime(occurred_at, 'unixepoch'),
+                count_revision, counted_on FROM v2_count_events WHERE request_key = ? AND changes() = 1
+            ON CONFLICT(owned_copy_id, component_definition_id) DO UPDATE SET
+                actual_quantity = excluded.actual_quantity, inspection_status = excluded.inspection_status,
+                last_checked_at = excluded.last_checked_at, count_revision = excluded.count_revision,
+                counted_on = excluded.counted_on
+            RETURNING id`).bind(key);
+        const guard = 'changes() = 1 AND EXISTS (SELECT 1 FROM v2_count_events WHERE request_key = ?)';
+        let batch;
+        try {
+            batch = await executeBoxBatch(db, [event, upsert,
+                ...boxDecisionStatements(db, collectionId, box, prior, actor, now, guard, [key])]);
+        } catch (error) {
+            if (String(error).includes('COUNT_DATE_INVALID')) throw new HttpError(400, 'INVALID_COUNT_DATE');
+            if (String(error).includes('UNIQUE constraint failed: v2_count_events.request_key')) {
+                const concurrent = await replay();
+                if (concurrent) return concurrent;
+            }
+            throw error;
+        }
+        const saved = batch[1].results[0] as { id: number } | undefined;
+        if (batch[0].results.length && !saved) throw new Error('Committed count row unavailable');
+        if (saved) return { ...saved, countedOn, replayed: false as const, box: {
+            status: box.status, confirmedAt: decision.kind === 'achieved' ? now : decision.confirmedAt,
+        } };
+        const concurrent = await replay();
+        if (concurrent) return concurrent;
+        if ((await db.prepare(`SELECT ${evidenceSize} AS total`).first<number>('total') ?? maxEvidenceRows + 1) > maxEvidenceRows) {
+            throw new HttpError(503, 'EVIDENCE_UNAVAILABLE');
+        }
+        if (await db.prepare(`SELECT 1 FROM v2_component_applicability_current
+            WHERE copy_id = ? AND definition_id = ? AND not_applicable = 1`).bind(copyId, definitionId).first()) {
+            throw new HttpError(409, 'COMPONENT_NOT_APPLICABLE');
+        }
+        const concurrentState = await db.prepare(`SELECT CAST(g.generation AS TEXT) AS generation ${target}`)
+            .bind(...args).first<string>('generation');
+        if (!concurrentState || concurrentState === snapshot.generation) throw new HttpError(409, 'COMPONENT_STATE_CHANGED');
+    }
+    throw new HttpError(409, 'BOX_STATE_BUSY');
+}
+type StandardComponentWrite = (Awaited<ReturnType<typeof create>> | Awaited<ReturnType<typeof writeOne>> | Awaited<ReturnType<typeof count>>)
     & { outcome?: never };
 type QuantityComponentWrite = Awaited<ReturnType<typeof previewSharedQuantity>>
     | Awaited<ReturnType<typeof commitSharedQuantity>>;
@@ -187,20 +332,40 @@ export async function writePhysicalComponent(
         const revision = integer(body.revision, 0, Number.MAX_SAFE_INTEGER - 1);
         const next = body.next;
         if (next !== 'applicable' && next !== 'not_applicable') throw new HttpError(400, 'INVALID_COMPONENT_INPUT');
-        const { signature } = await verifiedPhysicalProof(db, definitionId, secret, false);
         const collectionId = await db.prepare('SELECT collection_item_id FROM v2_component_definitions WHERE id = ?')
             .bind(definitionId).first<number>('collection_item_id');
-        if (!collectionId) throw new HttpError(409, 'COMPONENT_STATE_CHANGED');
-        try {
-            return await changeComponentApplicability(db, { collectionId, copyId, definitionId, definitionRevision,
-                signature, revision, next, actor });
-        } catch (error) {
-            if (/APPLICABILITY_(STATE_CHANGED|GENERATION_CHANGED|TARGET_INVALID)/.test(String(error))) {
-                throw new HttpError(409, 'COMPONENT_STATE_CHANGED');
+        if (!collectionId) throw new HttpError(409, 'COMPONENT_INELIGIBLE');
+        for (let attempt = 0; attempt < 2; attempt++) {
+            const snapshot = await readBoxWrite(db, collectionId, secret, copyId);
+            const classification = snapshot.classes.find(item => item.definitionId === definitionId);
+            const signature = classification?.evidence.physicalSignature;
+            if (!classification?.canUseForInventory || !signature) throw new HttpError(409, 'COMPONENT_INELIGIBLE');
+            const copy = snapshot.input.copies[0];
+            if (!copy) throw new HttpError(409, 'COMPONENT_STATE_CHANGED');
+            copy.excluded = copy.excluded.filter(id => id !== definitionId);
+            if (next === 'not_applicable') copy.excluded.push(definitionId);
+            const box = evaluatedBox(snapshot.input);
+            const prior = snapshot.current.get(copyId);
+            const now = Math.floor(Date.now() / 1000);
+            const guard = `changes() = 1 AND EXISTS (SELECT 1 FROM v2_component_applicability_events
+                WHERE copy_id = ? AND definition_id = ? AND revision = ?)`;
+            try {
+                const saved = await changeComponentApplicability(db, { collectionId, copyId, definitionId, definitionRevision,
+                    signature, revision, next, actor }, { generation: snapshot.generation,
+                    statements: boxDecisionStatements(db, collectionId, box, prior, actor, now, guard, [copyId, definitionId, revision + 1]),
+                });
+                const decision = predictBox(box, prior);
+                return { ...saved, box: { status: box.status, confirmedAt: decision.kind === 'achieved' ? now : decision.confirmedAt } };
+            } catch (error) {
+                if (error instanceof Error && error.message === 'BOX_APPLICABILITY_RETRY') continue;
+                if (/APPLICABILITY_(STATE_CHANGED|GENERATION_CHANGED|TARGET_INVALID)/.test(String(error))) {
+                    throw new HttpError(409, 'COMPONENT_STATE_CHANGED');
+                }
+                if (String(error).includes('APPLICABILITY_CHANGE_INVALID')) throw new HttpError(400, 'INVALID_COMPONENT_INPUT');
+                throw error;
             }
-            if (String(error).includes('APPLICABILITY_CHANGE_INVALID')) throw new HttpError(400, 'INVALID_COMPONENT_INPUT');
-            throw error;
         }
+        throw new HttpError(409, 'BOX_STATE_BUSY');
     }
     if (action !== 'edit' && action !== 'count' && action !== 'assign') throw new HttpError(400, 'INVALID_COMPONENT_ACTION');
     const common = ['action', 'definitionId', 'definitionRevision'];
@@ -208,6 +373,7 @@ export async function writePhysicalComponent(
         : action === 'count' ? ['copyId', 'revision', 'actual', 'countedOn'] : ['requirementId', 'revision'])]);
     const definitionId = integer(body.definitionId, 1);
     const definitionRevision = integer(body.definitionRevision, 1);
+    if (action === 'count') return count(db, secret, actor, key, body, definitionId, definitionRevision);
     const edit = action === 'edit' ? editAttributes(body) : null;
     const hasExpected = edit !== null && Object.hasOwn(body, 'expected');
     const hasPrior = edit !== null && Object.hasOwn(body, 'previousExpected');
@@ -247,41 +413,6 @@ export async function writePhysicalComponent(
     }
 
     const revision = integer(body.revision, 0);
-    if (action === 'count') {
-        const copyId = integer(body.copyId, 1);
-        const actual = integer(body.actual, 0, maxComponentQuantity);
-        const countedOn = body.countedOn;
-        if (!isCountDate(countedOn)) throw new HttpError(400, 'INVALID_COUNT_DATE');
-        const statement = db.prepare(`
-            INSERT INTO v2_copy_components
-                (owned_copy_id, component_definition_id, actual_quantity, inspection_status, last_checked_at, count_revision, counted_on)
-            SELECT c.id, p.id, ?, 'checked', CURRENT_TIMESTAMP, 1, ? FROM (${candidate}) p
-            JOIN v2_owned_copies c ON c.id = ? AND c.collection_item_id = p.collection_item_id
-            WHERE c.inventory_status = 'in_collection' AND c.seal_status <> 'sealed'
-              AND COALESCE((SELECT count_revision FROM v2_copy_components
-                WHERE owned_copy_id = c.id AND component_definition_id = p.id), 0) = ?
-              AND NOT EXISTS (SELECT 1 FROM v2_component_applicability_current a
-                WHERE a.collection_id = p.collection_item_id AND a.copy_id = c.id
-                  AND a.definition_id = p.id AND a.not_applicable = 1)
-            ON CONFLICT(owned_copy_id, component_definition_id) DO UPDATE SET
-                actual_quantity = excluded.actual_quantity, inspection_status = excluded.inspection_status,
-                last_checked_at = excluded.last_checked_at, count_revision = v2_copy_components.count_revision + 1,
-                counted_on = excluded.counted_on
-            RETURNING id
-        `).bind(actual, countedOn, ...proof, copyId, revision);
-        try {
-            return { ...await writeOne(db, statement), countedOn };
-        } catch (error) {
-            if (String(error).includes('COUNT_DATE_INVALID')) throw new HttpError(400, 'INVALID_COUNT_DATE');
-            if (error instanceof HttpError && error.code === 'COMPONENT_STATE_CHANGED'
-                && await db.prepare(`SELECT 1 FROM v2_component_applicability_current
-                    WHERE copy_id = ? AND definition_id = ? AND not_applicable = 1`).bind(copyId, definitionId).first()) {
-                throw new HttpError(409, 'COMPONENT_NOT_APPLICABLE');
-            }
-            throw error;
-        }
-    }
-
     const requirementId = integer(body.requirementId, 1);
     return writeOne(db, db.prepare(`
         UPDATE v2_sleeve_requirements

@@ -1,5 +1,5 @@
 ---
-import { evaluateBoxCompletion, projectBoxCompletionInput, readBoxCompletionInput, type BoxCompletionInput } from '../../lib/box-completion';
+import { evaluateBoxCompletion, projectBoxCompletionInput, readBoxCompletionInput, readBoxConfirmations, readBoxHistory, formatBoxTime, type BoxCompletionInput } from '../../lib/box-completion';
 import { env } from 'cloudflare:workers';
 import PhysicalComponentFields from '../PhysicalComponentFields.astro';
 import D1QuantityPreviewDialog from './D1QuantityPreviewDialog.astro';
@@ -43,6 +43,7 @@ let requirements: Requirement[] = [];
 let counts: Count[] = [];
 let classifications = new Map<number, Awaited<ReturnType<typeof classifyStoredComponents>>[number]>();
 let boxInput: BoxCompletionInput | undefined;
+let boxHistory: Awaited<ReturnType<typeof readBoxHistory>> | undefined;
 let error = '';
 let history: QuantityHistory = { status: 'unavailable' };
 let applicabilityHistory: Awaited<ReturnType<typeof readApplicabilityHistory>> = [];
@@ -78,14 +79,29 @@ try {
         copies = copyList.results;
         requirements = sleeveList.results;
         counts = countList.results;
+        let boxRows: Awaited<ReturnType<typeof readBoxCompletionInput>> | undefined;
+        if (copies.length) {
+            try {
+                boxRows = await readBoxCompletionInput(db, collectionId);
+            } catch (error) {
+                console.warn('Box completion snapshot unavailable', error instanceof Error ? error.name : typeof error);
+            }
+            try {
+                boxHistory = await readBoxHistory(db, copies.map(copy => copy.id));
+            } catch (error) {
+                console.warn('Box history unavailable', error instanceof Error ? error.name : typeof error);
+            }
+        }
         const classificationDefinitions = copies.length ? list.results : definitions;
         classifications = new Map((await classifyStoredComponents(db, classificationDefinitions.map(row => row.id), { secret }))
             .map(result => [result.definitionId, result]));
-        if (copies.length) {
+        if (boxRows) {
             try {
-                boxInput = projectBoxCompletionInput(await readBoxCompletionInput(db, collectionId), classifications,
+                boxInput = projectBoxCompletionInput(boxRows, classifications,
                     collection.archived_at !== null, new Set(copies.map(copy => copy.id)));
                 if (boxInput.copies.length !== copies.length) throw new Error('Box completion copies changed');
+                const confirmations = await readBoxConfirmations(db, copies.map(copy => copy.id));
+                for (const copy of boxInput.copies) copy.confirmedAt = confirmations.get(copy.id) ?? null;
             } catch {
                 boxInput = undefined;
                 console.warn('Box completion unavailable');
@@ -140,6 +156,7 @@ const photoButton = (component: Definition, verified: boolean) => {
 const requestedCopy = Astro.url.searchParams.get('copy');
 const selectedCopy = copies.find(copy => String(copy.id) === requestedCopy) ?? copies[0];
 const box = boxInput && evaluateBoxCompletion(boxInput).find(result => result.copyId === selectedCopy?.id);
+const confirmedAt = boxInput?.copies.find(copy => copy.id === selectedCopy?.id)?.confirmedAt;
 const boxLabels = {
     complete: t('完成', 'Complete'),
     incomplete: t('未完成', 'Incomplete'),
@@ -204,7 +221,8 @@ const eventDate = new Intl.DateTimeFormat(en ? 'en' : 'zh-TW', {
                     </> : boxUnavailable}</p>
                     <p data-box-dates hidden={box?.status !== 'complete'}>
                         {t('完成日期：', 'Completion date: ')}{box?.completedOn ?? t('未記錄', 'Not recorded')}
-                        {' · '}{t('系統確認時間：尚未記錄', 'System confirmation time: Not yet recorded')}
+                        {' · '}{t('系統確認時間：', 'System confirmation time: ')}{confirmedAt == null
+                            ? t('尚未記錄', 'Not yet recorded') : formatBoxTime(confirmedAt, en)}
                     </p>
                     <p data-box-unverified hidden={!box?.u}>{t(
                         `另有 ${box?.u ?? 0} 個組件定義待確認，確認前不會判定完成`,
@@ -216,6 +234,28 @@ const eventDate = new Intl.DateTimeFormat(en ? 'en' : 'zh-TW', {
                 <template data-box-labels>
                     {Object.entries(boxLabels).map(([key, label]) => <span data-box-label={key}>{label}</span>)}
                 </template>
+                <details data-box-history>
+                    <summary>{t('清點與完成紀錄', 'Count and completion history')}</summary>
+                    {!boxHistory ? <p>{t('清點與完成紀錄暫時無法取得。', 'Count and completion history is temporarily unavailable.')}</p>
+                        : boxHistory.map(entry => <div data-box-history-copy={entry.copyId} hidden={entry.copyId !== selectedCopy.id}>
+                            <h4>{t('最近 20 筆清點', 'Latest 20 counts')}</h4>
+                            {entry.counts.length ? <ul>{entry.counts.map(item => <li>
+                                <time datetime={new Date(item.occurred_at * 1000).toISOString()}>{formatBoxTime(item.occurred_at, en)}</time>
+                                {' · '}{item.component_name}{' · '}{t('清點日期 ', 'Count date ')}{item.counted_on}{' · '}
+                                {t('實點 ', 'Actual ')}{item.actual}{' · '}{t('預期 ', 'Expected ')}{item.expected ?? '—'}{' · '}
+                                {t('前值 ', 'Previous ')}{item.before_exists ? (item.before_actual ?? '—') : t('無紀錄', 'No record')}
+                                {item.before_exists ? t('（清點日期 ', ' (count date ') + (item.before_counted_on ?? t('未記錄', 'not recorded')) + t('）', ')') : ''}
+                            </li>)}</ul> : <p>{t('尚無清點紀錄。', 'No count history yet.')}</p>}
+                            <h4>{t('最近 20 筆完成轉換', 'Latest 20 completion transitions')}</h4>
+                            {entry.transitions.length ? <ul>{entry.transitions.map(item => <li>
+                                <time datetime={new Date(item.occurred_at * 1000).toISOString()}>{formatBoxTime(item.occurred_at, en)}</time>
+                                {' · '}{item.kind === 'achieved' ? t('達成完成', 'Completed') : t('失去完成', 'Completion lost')}
+                                {' · '}{t(`已清點 ${item.m}／${item.n}`, `${item.m}/${item.n} types counted`)}
+                                {item.kind === 'achieved' && ' · ' + t('完成日期 ', 'Completion date ') + (item.completed_on ?? t('未記錄', 'not recorded'))}
+                            </li>)}</ul> : <p>{t('尚無完成轉換紀錄。', 'No completion transitions yet.')}</p>}
+                        </div>)}
+                    <p data-box-history-stale role="status" hidden>{t('重新整理後顯示新紀錄。', 'Reload to see new history.')}</p>
+                </details>
             </section>}
             <section data-count-list aria-labelledby="count-list-heading">
                 <h3 id="count-list-heading">{t('清點清單', 'Count list')}</h3>
@@ -412,6 +452,9 @@ const eventDate = new Intl.DateTimeFormat(en ? 'en' : 'zh-TW', {
         outline-offset: 3px;
     }
     .physical-manager [data-box-progress] [role="status"]:not(:empty) { white-space: normal; margin-block: 8px 0; }
+    [data-box-history] { overflow-wrap: anywhere; }
+    [data-box-history] summary { min-height: 44px; align-content: center; cursor: pointer; }
+    .physical-manager [data-box-history] summary { margin-block-end: 12px; }
     [data-box-progress] [role="status"] p { margin-block: 4px; }
     .count-controls [hidden] { display: none; }
     [data-count-status] { flex-basis: 100%; margin: 0; }
