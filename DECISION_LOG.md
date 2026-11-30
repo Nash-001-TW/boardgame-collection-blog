@@ -215,3 +215,4 @@
 | 2026-11-30 | XREL-D-DRAFT | Claude 起草 #46 D 階段工作命令 XREL-D-20261130-01 與 Q216～Q227（docs/cross-layer-relation-plan-20261127.md §17）：同時建立、單筆補建、守衛、錯誤分層；Q222 含對已採納 Q172 的候選例外。未授權實作 | 使用者 | Claude Code 對話「提交 HANDOFF 紀錄，然後起草 #46 D」 | 候選 |
 | 2026-11-30 | XREL-D-AUTH | Q216～Q227 全部採建議（含 Q222 對 Q172 的例外、Q226 不納入項目 9）；批准工作命令 XREL-D-20261130-01（規劃 §17）交給 Codex 在本機實作，包含 `POST /api/admin/bgg` 新增 `save-with-game`、`add-game` 兩個動作與錯誤碼。不含 Migration、`wrangler.json`、middleware、公開頁、正式 D1、提交、推送、部署 | 使用者 | Claude Code 對話「全採建議，交 Codex」 | 已授權 |
 | 2026-11-30 | XREL-D-COMMIT | 使用者在收到截圖與修改說明後授權本機提交 #46 D（XREL-D-20261130-01）；不含推送、部署與正式補建 #264／#265 | 使用者 | Claude Code 對話「提交變更」 | 已授權 |
+| 2026-11-30 | XREL-D-DEPLOY | 使用者依 DEPLOY-01 授權推送 `main`，部署 #46 D（`7621a26`），並一起推送 `b97fe43`、`cb3f77a` 與本筆文件；不需要 Migration，不含正式補建 #264／#265 | 使用者 | Claude Code 對話「推送部署」 | 已授權 |
