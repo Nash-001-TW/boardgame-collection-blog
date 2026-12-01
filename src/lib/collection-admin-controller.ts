@@ -1,7 +1,7 @@
 import { initializeCollectionRelink } from './collection-relink-controller';
 import { deserializeGameRef,gameCatalogKey,type GameRef } from './game-identity';
 import type { NumberedCollectionList } from './collection-v2-management';
-import { adminGameTypeLabel, adminStatusLabel, adminSealLabel, adminTradeLabel } from './admin-labels';
+import { adminGameTypeLabel, adminStatusLabel } from './admin-labels';
 import { collectionItemTypeLabel } from './collection-item-types';
 
 function initializeCollectionList(root: HTMLElement) {
@@ -389,12 +389,6 @@ export function initializeCollectionAdmin(root:HTMLElement){
    if (section) section.hidden=true;
   }
   if (conditionFields) conditionFields.hidden=conditionFields.disabled=true;
-  const copies = ((detail.copies??[]) as Record<string,unknown>[]).map(copy=>({
-   ...copy,
-   ...(typeof copy.seal_status==='string'?{seal_status:adminSealLabel(copy.seal_status,en)}:{}),
-   ...(typeof copy.trade_condition==='string'?{trade_condition:adminTradeLabel(copy.trade_condition,en)}:{}),
-  }));
-  find<HTMLElement>('[data-copy-summary]')!.textContent=JSON.stringify({copies,purchases:detail.purchases,sleeves:detail.sleeves},null,2);
   const purchaseLink=find<HTMLAnchorElement>('[data-register-purchase]');
   if(purchaseLink){
    purchaseLink.href='/admin/purchases?new=1&collection='+encodeURIComponent(id)+(en?'&lang=en':'');

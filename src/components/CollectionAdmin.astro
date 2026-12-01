@@ -100,7 +100,7 @@ const detailError = detailStatus===400?t('資料範圍無效。','Invalid record
 <p>{t('卡套尺寸與需求沿用既有 V2 卡套資料；此處備註不取代結構化需求。既有副本與採購保留原狀。','Existing V2 sleeve sizes and requirements remain authoritative. Notes do not replace structured requirements. Existing copies and purchases remain unchanged.')}</p>
 <button data-save class={edit?'admin-kit-button':undefined} data-variant={edit?'primary':undefined}>{t('儲存收藏','Save collection record')}</button><button data-archive class={edit?'admin-kit-button':undefined} data-variant={edit?'danger':undefined} type="button" hidden>{t('封存收藏','Archive collection record')}</button>
 {create && <p id="collection-save-lock" data-save-lock hidden>{t('此遊戲已有收藏。請先確認是否另建收藏。','This game already has a collection record. Confirm creating another record before saving.')} <a href="#collection-existing">{t('回到既有收藏','Back to existing collection records')}</a></p>}
-</form><p hidden data-register-purchase-entry><a class="admin-button" data-register-purchase>{t('登錄採購','Record purchase')}</a></p><details><summary>{t('副本、採購與卡套資料（管理員）','Copies, purchases and sleeves (admin)')}</summary><pre data-copy-summary></pre></details>
+</form><p hidden data-register-purchase-entry><a class="admin-button" data-register-purchase>{t('登錄採購','Record purchase')}</a></p>
 </>}
 </>}
 </>}

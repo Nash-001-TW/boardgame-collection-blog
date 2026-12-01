@@ -350,7 +350,9 @@ try {
         try {
             await evaluate(() => {
                 window.relinkDocumentMarker = true;
-                document.querySelector('[data-copy-summary]').closest('details').open = true;
+                // Not the state it was rendered in, so a page reload would be noticed.
+                const copyList = document.querySelector('[data-progress-copies]');
+                window.relinkCopyListOpen = copyList.open = !copyList.open;
                 const form = document.querySelector('[data-relink-confirm]');
                 form.elements.rename.click();
                 form.elements.confirmType.click();
@@ -382,7 +384,7 @@ try {
             document.querySelector('[data-detail-type]').textContent,
             document.querySelector('[data-detail-source]').getAttribute('href'),
             document.querySelector('[data-relink-history-open]').textContent,
-            document.querySelector('[data-copy-summary]').closest('details').open,
+            document.querySelector('[data-progress-copies]').open === window.relinkCopyListOpen,
             document.querySelector('[data-relink-success][role=status]').textContent.includes('Synthetic BGG → 測試擴充'),
             document.querySelector('[data-relink-search] input').value,
             document.querySelector('[data-relink-results]').children.length,
