@@ -1,6 +1,6 @@
 # 操作流程改善｜第二批規劃：登錄新購入與到貨（2026-12-01，決策已採納）
 
-狀態：Q280～Q292 **已採納**（全採 A，Q292 依使用者補充）；尚未授權實作。只做靜態閱讀與官方文件查詢，未執行測試、未讀正式資料。第一批（WF1-A、WF1-B）已部署並唯讀驗收。本文件重新整理 [#31 套組精靈](bundle-wizard-plan-20261126.md) 的 Q97～Q103（皆為候選，未採納）。**預期不需要 Migration**（Q290 選 B 除外）。
+狀態：Q280～Q292 **已採納**（全採 A，Q292 依使用者補充）；WF2-A 已授權本機實作（§10）。只做靜態閱讀與官方文件查詢，未執行測試、未讀正式資料。第一批（WF1-A、WF1-B）已部署並唯讀驗收。本文件重新整理 [#31 套組精靈](bundle-wizard-plan-20261126.md) 的 Q97～Q103（皆為候選，未採納）。**預期不需要 Migration**（Q290 選 B 除外）。
 
 ## 1. 目標
 
@@ -85,3 +85,72 @@
 ## 9. 參考
 
 [Cloudflare D1 Limits](https://developers.cloudflare.com/d1/platform/limits/)（2026-12-01 查詢：免費方案每次執行 50 查詢；`db.batch()` 整批算一個查詢、單句限制適用於批內每一句）。此為搜尋摘要，實作前以官方頁面與本機 Miniflare 再核對。
+
+## 10. 工作命令 `WF2A-20261201-01`（2026-12-01 已授權本機實作；版面採 A）
+
+範圍：「登錄新購入」單項。執行者：Codex（本機、不連網）；Claude 審查並以原 `tsx` 重跑。不需要 Migration。版面比較頁：[UI/WF2A-layout-options.html](UI/WF2A-layout-options.html)（採 A 單欄＋底部總覽列）。
+
+### 10.1 介面契約與呼叫端
+
+| 契約 | 變更 | 呼叫端 |
+| --- | --- | --- |
+| `POST /api/admin/purchases/entry`（新增） | 一次寫入收藏、副本、採購；回 `{orderId, collectionId, copyId, replayed}` | 新頁 |
+| `CollectionV2Writer.create`、`writeCollectionCopy`、`writePurchase` | 對外簽章、錯誤碼、請求摘要、陳述式順序不變；內部陳述式抽成可共用函式 | 既有三支 API（行為逐項相同） |
+| `/admin/purchases/entry`（新頁）、側欄採購群組新增「登錄新購入」 | 新增 | `admin-shell-controller.ts`、導覽測試 |
+| 採購頁、收藏採購分頁的金額文字 | 「最小貨幣單位（例如 TWD 分）」改為「整數金額；台幣以元」 | 顯示文字與其測試 |
+
+### 10.2 規格
+
+1. **品項動作**：`new`（新收藏，已到手時可建副本）、`copy`（既有收藏新增一份，僅已到手）、`only`（只列入採購）。既有收藏限正式範圍、未封存，並帶 revision（`copy`）。
+2. **到貨**：已到手：`new` 狀態為已收藏；未到貨：`new` 狀態為預購、不建副本，`copy` 不可選。伺服器同樣拒絕不合的組合，不只靠畫面。
+3. **副本**：要建時封膜與品況必填（可選未知），沿用 WF1-A 驗證與觸發器。
+4. **採購**：幣別固定 `TWD`；實付金額為整數元，原樣存入，**不得乘除 100**；單一明細數量 1、單價＝實付、無運費稅費折扣；分攤方式 `direct`，分攤＝實付。採購狀態可選，預設「已付款」。日期、商店、訂單編號、備註選填。0 元允許，空白不可。
+5. **重複採購**：`copy`、`only` 沿用既有提醒與 `confirmDuplicate`，在同一 batch 內檢查；`new` 不會有重複採購，但沿用「已有收藏」確認（WF1-A A3）。
+6. **原子與冪等**：儲存前讀取往返固定（不得超過 4 次，含冪等查詢）；全部寫入一個 `db.batch()`；收藏編號以本批 token 子查詢供明細與分攤使用；任一守衛不成立則整批不寫。冪等使用 `v2_purchase_admin_commands`，命名空間 `purchase-entry`，同鍵不同內容為 `IDEMPOTENCY_CONFLICT`，回覆遺失後同鍵重送回原結果（含收藏與副本編號）。收藏的 `request_key` 由同鍵衍生，不得與既有 `create` 的鍵空間相撞。
+7. **錯誤**：封存、範圍不符、revision 過期、遊戲不存在、重複未確認、金額無效分別有既有或明確的錯誤碼；結果不明時頁面保留輸入並以原鍵重試，不自動重送。
+8. **遊戲選擇**：抽用新增收藏頁的搜尋、單筆 BGG 同步、NotBGG 建立與既有收藏查詢（同一份前端模組，新增收藏頁行為不變）。同步與 NotBGG 為儲存前的獨立動作，畫面說明取消後遊戲資料仍保留。
+9. **儲存後**：顯示結果與連結（收藏頁、採購、再登錄一筆）；不自動跳頁。
+10. 授權、同源、限流、請求大小沿用 `handlePurchaseAdminRequest` 的檢查。
+11. 離頁保護、鍵盤、`role=status`、44px、中英、375／768／1280；文字由 SSR 輸出。
+
+### 10.3 允許修改
+
+| 檔案 | 範圍 |
+| --- | --- |
+| 新增 `src/lib/purchase-entry.ts`、`src/lib/purchase-entry-controller.ts`、`src/pages/admin/purchases/entry.astro`、`src/pages/api/admin/purchases/entry.ts` | 第 1～11 點 |
+| `src/lib/purchase-admin.ts`、`src/lib/purchase-admin-api.ts`、`src/lib/collection-v2-management.ts`、`src/lib/collection-copies.ts` | 只抽陳述式與共用請求檢查；對外行為不變 |
+| `src/lib/collection-admin-controller.ts`、新增 `src/lib/game-picker-controller.ts`、`src/components/CollectionAdmin.astro`、新增 `src/components/admin/GamePicker.astro` | 第 8 點抽用，新增收藏頁畫面與行為不變 |
+| `src/lib/admin-shell-controller.ts` | 側欄一項 |
+| `src/pages/admin/purchases/index.astro`、`src/components/admin/PurchaseLine.astro`、`src/components/admin/CollectionPurchasesPanel.astro`、`src/components/admin/CollectionProgress.astro` | 金額文字；採購頁加入口；進度卡「登錄採購」改連新頁並帶收藏（`only`） |
+| `src/styles/admin-theme.css` | 必要時 |
+| 新增 `tests/purchase-entry-create.test.ts`、`tests/purchase-entry-browser.mjs`、`docs/WF2A-screenshots/`、本文件 §10.6 | 測試、截圖、回報 |
+| 既有測試 | 只准因本命令改變的斷言與資料準備，逐條列出 |
+
+不得修改：清點、分類、卡套、`bgg-sync-admin.ts`、`notbgg-*` 寫入、`relation-admin.ts`、`cross-layer-*`、`public-*`、Migration、授權／middleware、`wrangler.json`、依賴。`v2_acquisitions` 不得寫入。超出範圍停下回報。
+
+### 10.4 驗收
+
+| 編號 | 情境 |
+| --- | --- |
+| X01 | 三種動作 × 已到手／未到貨的合法組合寫入正確；不合法組合伺服器拒絕且不留資料 |
+| X02 | 對每一句注入失敗：收藏、副本、事件、管理列、採購、明細、分攤、收據全部不留 |
+| X03 | 同鍵重送、並行雙送、回覆遺失、同鍵不同內容、不同管理員同鍵 |
+| X04 | 競態：封存、revision 變更、重複採購在讀取後才出現、遊戲或 NotBGG 封存 |
+| X05 | 金額 0、1、1500、上限、負數、小數、空白；讀回值與輸入相同；成本、系列花費、採購頁合計正確 |
+| X06 | 重複採購提醒與確認；確認後同鍵行為 |
+| X07 | 抽共用前後：既有新增收藏、副本、採購的 SQL 陳述式與參數逐句相同（以記錄比對），既有測試不改斷言即通過；部署前收據重播 |
+| X08 | 讀取往返 ≤4；Miniflare 量測寫入列數與讀取列數；批次陳述式數 |
+| X09 | 新增收藏頁：搜尋、BGG 重試換鍵規則、NotBGG、既有收藏鎖定、副本提醒、折疊驗證全部回歸 |
+| X10 | 預購：進度卡顯示等待到貨；登錄採購後採購階段完成 |
+| X11 | 未登入、非管理員、跨來源、限流、過大請求 |
+| X12 | 中英、1280／768／375、鍵盤、44px、無水平溢出、離頁保護 |
+
+基準：Node `--test-concurrency=4` 0 失敗（已知不穩定：`public-read-budget`、`d1-0023-review`、Miniflare `bad port`，不得改其斷言），`astro check` 0 錯誤。瀏覽器：新腳本、`collection-create`、`collection-progress`、`admin-collection-detail`、`purchase-admin`、`admin-shell`。截圖：三種動作、預購、已有收藏、重複採購、失敗、成功，1280／375 與英文 1280；寬度以版面寬度為準，每個寬度重新載入再截。
+
+### 10.5 限制
+
+不連網、不碰正式 D1、不提交、不推送、不部署；不用 worktree、`reset`、`checkout --`、`clean`、`stash`；不讀 `.env`、`.dev.vars`、`backups/`、`*.sql` 備份（`migrations/` 除外）；不跑 `npm run build`。使用者看截圖後才談提交。
+
+### 10.6 Codex 執行回報
+
+（待填）

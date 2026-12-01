@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-TW">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>登錄新購入版面比較</title>
+<style>
+  :root { --app:#fdf4e7; --surface:#fffbf5; --sunken:#f7dfc2; --soft:#eadacd; --strong:#d9c3a5; --ink:#2b1914; --body:#4a3b33; --muted:#725e50; --purple:#674080; --purple-soft:#ede4f2; --ok:#276e44; --ok-soft:#e8f3e3; --warn:#945407; --warn-soft:#fef2dd; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--app); color:var(--body); font:400 15px/1.6 "Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif; overflow-wrap:anywhere; }
+  .tools { position:sticky; top:0; z-index:5; display:flex; flex-wrap:wrap; gap:8px 20px; align-items:center; padding:10px 16px; background:#fff; border-bottom:2px solid var(--strong); }
+  .tools fieldset { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; border:0; margin:0; padding:0; min-width:0; }
+  .tools legend { float:left; font-weight:700; margin-right:8px; padding:0; }
+  .tools label { display:inline-flex; gap:4px; align-items:center; min-height:36px; }
+  main { max-width:1120px; margin:0 auto; padding:24px 16px 120px; }
+  h1 { margin:0 0 4px; color:var(--ink); font-size:28px; line-height:1.3; }
+  h2 { margin:0 0 8px; color:var(--ink); font-size:18px; }
+  .card { margin:0 0 16px; padding:16px; border:1px solid var(--soft); border-radius:12px; background:var(--surface); }
+  .fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:12px; }
+  .fields label, .stack { display:grid; gap:4px; min-width:0; }
+  input:not([type=radio]):not([type=checkbox]), select, textarea { width:100%; min-width:0; min-height:44px; padding:8px 12px; border:1px solid var(--strong); border-radius:8px; background:#fff; color:var(--ink); font:inherit; }
+  button, .btn { min-height:44px; padding:8px 16px; border:1px solid var(--strong); border-radius:10px; background:#fff; color:var(--ink); font:inherit; cursor:pointer; }
+  .primary { background:var(--purple); border-color:var(--purple); color:#fff; font-weight:700; }
+  .choices { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:8px; }
+  .choices label { display:flex; gap:8px; align-items:flex-start; min-height:44px; padding:10px 12px; border:1px solid var(--strong); border-radius:10px; background:#fff; }
+  .choices label:has(:checked) { border-color:var(--purple); background:var(--purple-soft); }
+  .choices small, .note { color:var(--muted); font-size:13px; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:end; }
+  .row > label { flex:1 1 220px; }
+  .picked { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; justify-content:space-between; padding:12px; border-radius:10px; background:var(--purple-soft); }
+  .warn { padding:10px 12px; border-radius:8px; background:var(--warn-soft); color:var(--warn); }
+  .ok { padding:10px 12px; border-radius:8px; background:var(--ok-soft); color:var(--ok); }
+  .sum { margin:0; padding:0; list-style:none; display:grid; gap:6px; }
+  .sum li { display:flex; justify-content:space-between; gap:12px; }
+  .sum li span:last-child { text-align:right; color:var(--ink); font-weight:600; }
+  [hidden] { display:none !important; }
+  /* A */
+  body[data-layout=A] .side { position:fixed; inset:auto 0 0 0; margin:0; border-radius:12px 12px 0 0; border-top:2px solid var(--strong); box-shadow:0 -6px 20px rgb(58 40 25 / .12); z-index:4; }
+  body[data-layout=A] .side > div { max-width:1088px; margin:0 auto; display:flex; flex-wrap:wrap; gap:8px 24px; align-items:center; justify-content:space-between; }
+  body[data-layout=A] .side h2, body[data-layout=A] .side .detail { display:none; }
+  /* B */
+  body[data-layout=B] .cols { display:grid; grid-template-columns:minmax(0,1fr) 320px; gap:16px; align-items:start; }
+  body[data-layout=B] .side { position:sticky; top:72px; }
+  body[data-layout=B] .side .brief { display:none; }
+  body[data-layout=B] .side button { width:100%; margin-top:12px; }
+  body[data-width=m] main { max-width:375px; border-inline:1px dashed var(--strong); }
+  body[data-width=m] .cols { display:block !important; }
+  body[data-width=m] .fields, body[data-width=m] .choices { grid-template-columns:minmax(0,1fr); }
+  body[data-width=m][data-layout=A] .side { max-width:375px; margin-inline:auto; }
+  body[data-width=m][data-layout=B] .side { position:static; }
+  @media (max-width:760px) { body[data-layout=B] .cols { display:block; } body[data-layout=B] .side { position:static; } }
+</style>
+</head>
+<body data-layout="A" data-width="d">
+<div class="tools" aria-label="比較工具">
+  <fieldset><legend>版面</legend><label><input type="radio" name="layout" value="A" checked /> A 單欄＋底部總覽列</label><label><input type="radio" name="layout" value="B" /> B 兩欄＋右側總覽</label></fieldset>
+  <fieldset><legend>寬度</legend><label><input type="radio" name="width" value="d" checked /> 桌面</label><label><input type="radio" name="width" value="m" /> 手機 375</label></fieldset>
+  <span class="note">合成資料，只供比較版面，不會儲存</span>
+</div>
+<main>
+  <h1>登錄新購入</h1>
+  <p class="note">一次儲存收藏、副本與採購。儲存前可隨時修改，儲存後會列出下一步。</p>
+  <div class="cols">
+    <div>
+      <section class="card"><h2>1　選擇遊戲</h2>
+        <div class="row"><label class="stack">名稱、BGG:ID 或 NotBGG:ID<input value="Frosthaven" /></label><button type="button">搜尋</button></div>
+        <p class="picked"><span><strong>Frosthaven</strong> · 本體 · BGG:295770</span><button type="button">更換</button></p>
+        <details><summary>找不到？同步 BGG 或建立 NotBGG</summary><p class="note">沿用新增收藏頁的功能。同步完成的遊戲資料在取消登錄後仍會保留。</p></details>
+      </section>
+      <section class="card"><h2>2　這次買的是</h2>
+        <div class="choices">
+          <label><input type="radio" name="kind" value="new" checked /><span>新的收藏<br /><small>第一次登錄這款，或不同版本</small></span></label>
+          <label><input type="radio" name="kind" value="copy" /><span>既有收藏，再多一份<br /><small>#12 · Frosthaven · 持有 1 份</small></span></label>
+          <label><input type="radio" name="kind" value="only" /><span>只補採購紀錄<br /><small>不新增收藏與副本</small></span></label>
+        </div>
+        <p class="warn" data-existing>此遊戲已有收藏 #12（持有 1 份，繁體中文／第一版）。同版本請選「再多一份」。</p>
+      </section>
+      <section class="card"><h2>3　訂單</h2>
+        <div class="choices">
+          <label><input type="radio" name="arrive" value="yes" checked /><span>已到手<br /><small>建立實體副本</small></span></label>
+          <label><input type="radio" name="arrive" value="no" /><span>未到貨／預購<br /><small>不建副本，到貨時再登錄</small></span></label>
+        </div>
+        <div class="fields" style="margin-top:12px">
+          <label>採購日期<input type="date" value="2026-12-01" /></label>
+          <label>商店<input value="桌遊侍" /></label>
+          <label>採購狀態<select><option>已付款 · 計入成本</option><option>未付款／待處理 · 不計入成本</option><option>完成 · 計入成本</option></select></label>
+          <label>台幣實付金額（元，整數）<input type="number" data-paid value="6800" min="0" step="1" /></label>
+        </div>
+        <p class="note">不論以人民幣、美金或歐元購買，一律填台幣實付金額。原幣與匯率可寫在備註。</p>
+      </section>
+      <section class="card" data-collection><h2>4　收藏資料</h2>
+        <div class="fields"><label>收藏名稱 *<input value="Frosthaven" /></label><label>收藏狀態<select data-status><option>已收藏</option><option>預購中</option></select></label></div>
+      </section>
+      <section class="card" data-copy><h2>5　實體副本</h2>
+        <div class="fields"><label>語言<input value="繁體中文版" /></label><label>版本<input value="第一版" /></label>
+          <label>封膜狀態 *<select><option>請選擇</option><option>未拆封</option><option>已拆封</option><option>未知</option></select></label>
+          <label>取得時品況 *<select><option>請選擇</option><option>全新</option><option>二手近全新</option><option>未知</option></select></label></div>
+      </section>
+      <p class="ok" data-pre hidden>未到貨：只建立收藏與採購。到貨後在收藏頁按「到貨」，再填封膜與品況。</p>
+      <details class="card"><summary>其他（選填）：訂單編號、備註、個人評論</summary><p class="note">預設折疊。</p></details>
+    </div>
+    <aside class="card side" aria-label="儲存前確認"><div>
+      <div><h2>儲存前確認</h2>
+        <p class="brief" style="margin:0"><strong data-brief></strong></p>
+        <ul class="sum detail"><li><span>遊戲</span><span>Frosthaven</span></li><li><span>收藏</span><span data-s-col></span></li><li><span>副本</span><span data-s-copy></span></li><li><span>採購</span><span data-s-buy></span></li><li><span>尚缺</span><span data-s-miss></span></li></ul></div>
+      <button type="button" class="primary">一次儲存</button>
+    </div></aside>
+  </div>
+</main>
+<script>
+  const q = s => document.querySelector(s);
+  function update() {
+    const kind = q('[name=kind]:checked').value, arrived = q('[name=arrive]:checked').value === 'yes';
+    const copyRadio = q('[name=kind][value=copy]');
+    copyRadio.disabled = !arrived;
+    if (!arrived && kind === 'copy') { q('[name=kind][value=only]').checked = true; return update(); }
+    const makesCopy = arrived && kind !== 'only';
+    q('[data-collection]').hidden = kind !== 'new';
+    q('[data-copy]').hidden = !makesCopy;
+    q('[data-pre]').hidden = arrived;
+    q('[data-existing]').hidden = kind !== 'new';
+    q('[data-status]').selectedIndex = arrived ? 0 : 1;
+    const paid = Number(q('[data-paid]').value || 0).toLocaleString('zh-TW');
+    const col = kind === 'new' ? (arrived ? '新增 1 筆（已收藏）' : '新增 1 筆（預購中）') : '沿用 #12';
+    const copy = makesCopy ? '新增 1 份' : '不新增', miss = makesCopy ? '封膜、品況' : '無';
+    q('[data-s-col]').textContent = col; q('[data-s-copy]').textContent = copy;
+    q('[data-s-buy]').textContent = 'TWD ' + paid; q('[data-s-miss]').textContent = miss;
+    q('[data-brief]').textContent = '收藏：' + col + '　副本：' + copy + '　採購：TWD ' + paid + '　尚缺：' + miss;
+  }
+  for (const key of ['layout', 'width']) document.querySelectorAll('[name=' + key + ']').forEach(r => r.onchange = () => { document.body.dataset[key] = r.value; });
+  document.querySelectorAll('main input, main select').forEach(e => e.addEventListener('input', update));
+  update();
+</script>
+</body>
+</html>
