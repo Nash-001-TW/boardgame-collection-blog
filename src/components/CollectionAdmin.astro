@@ -1,7 +1,8 @@
 ---
+import { adminScopeLabel, adminStatusLabel, adminGameTypeLabel, adminSealLabel, adminTradeLabel } from '../lib/admin-labels';
 import CollectionList from './admin/CollectionList.astro';
 import AdminLayout from '../layouts/AdminLayout.astro';
-import { collectionStatuses, type CollectionHeader } from '../lib/collection-v2-management';
+import { collectionStatuses, createCopySeals, createCopyTrades, type CollectionHeader } from '../lib/collection-v2-management';
 import CollectionDetailHeader from './admin/CollectionDetailHeader.astro';
 import CollectionDetailTabs from './admin/CollectionDetailTabs.astro';
 interface Props { mode:'list'|'new'|'edit'|'relations'; id?:string; lang?:'zh-TW'|'en'; header?:CollectionHeader|null; detailStatus?:number }
@@ -16,7 +17,7 @@ const showEditor = !edit || detailStatus===200;
 const detailError = detailStatus===400?t('資料範圍無效。','Invalid record scope.')
   : detailStatus===404?t('找不到收藏。','Collection not found.'):undefined;
 ---
-<AdminLayout lang={lang} title={title} languageParams={edit?{scope:initialScope}:undefined}>
+<AdminLayout lang={lang} title={title} languageParams={edit||mode==='new'?{scope:initialScope}:undefined}>
 <main id="editor-content" class:list={['admin-page',edit&&'admin-kit admin-detail']} data-collection-admin={showEditor?'':undefined} data-mode={mode} data-id={id} data-lang={lang}>
 {mode==='list' ? <CollectionList lang={lang} /> : <>
 {/* With the editor still shown, the form section already carries the "edit" heading, so the
@@ -37,7 +38,7 @@ const detailError = detailStatus===400?t('資料範圍無效。','Invalid record
 </>}
 {mode==='new' && <p data-physical-components-entry hidden><a data-physical-components-link href={id ? '/admin/collection/'+encodeURIComponent(id)+'/components?scope='+initialScope+'&lang='+lang : undefined}>{t('管理實體組件','Manage physical components')}</a></p>}
 {mode==='new' && <p data-copies-entry hidden><a data-copies-link href={id ? '/admin/collection/'+encodeURIComponent(id)+'/copies?scope='+initialScope+'&lang='+lang : undefined}>{t('管理副本、語言與版本','Manage copies, languages and editions')}</a></p>}
-<label>{t('資料範圍','Record scope')}<select data-scope><option value="production">production</option><option value="test">test</option></select></label>
+<label>{t('資料範圍','Record scope')}<select data-scope><option value="production" selected={initialScope==='production'}>{adminScopeLabel('production',en)}</option><option value="test" selected={initialScope==='test'}>{adminScopeLabel('test',en)}</option></select></label>
 <p data-admin-status role="status" aria-live="polite" tabindex="-1"></p><button type="button" data-admin-reload hidden>{t('重新載入最新資料','Reload latest data')}</button>
 {mode==='relations'?<>
 <p>{id} · {t('站內手動配件關聯；不改變收藏或 BGG 官方關聯。','Manual site accessory edges; independent of ownership and official BGG relations.')}</p>
@@ -47,11 +48,39 @@ const detailError = detailStatus===400?t('資料範圍無效。','Invalid record
 <section data-game-picker><h2>{t('選擇既有遊戲','Choose an existing game')}</h2><form data-picker-form><label>{t('名稱、BGG:ID 或 NotBGG:ID','Name, BGG:ID or NotBGG:ID')}<input name="q" type="search" maxlength="200"/></label><button>{t('搜尋','Search')}</button></form><div data-game-results></div>
 <p data-game-search-empty hidden>{t('找不到可用遊戲。','No available game.')} <a href={'/admin/bgg?lang='+lang}>{t('先到 BGG 同步輸入 BGG ID','Enter the BGG ID on the BGG sync page first')}</a></p>
 </section>
+{mode==='new' && <>
+<section data-existing hidden>
+  <p role="status" data-existing-status></p>
+  <ul data-existing-items></ul>
+  <button type="button" data-existing-override hidden>{t('仍要新增另一筆收藏','Create another collection record anyway')}</button>
+  <template data-existing-copy><a class="admin-kit-button" data-variant="primary">{t('新增副本','Add copy')}</a></template>
+</section>
+<details data-add-game>
+  <summary>{t('同步 BGG 或建立 NotBGG','Sync BGG or create a NotBGG game')}</summary>
+  <form data-bgg-create>
+    <h3>{t('以 BGG ID 同步','Sync by BGG ID')}</h3>
+    <label>BGG ID<input name="bggId" inputmode="numeric" pattern="[0-9]+" maxlength="10" required /></label>
+    <button>{t('同步並選取','Sync and select')}</button>
+  </form>
+  <form data-notbgg-create>
+    <h3>{t('建立 NotBGG 遊戲（BGG 沒有的遊戲）','Create a NotBGG game (not on BGG)')}</h3>
+    <label>{t('遊戲名稱','Game name')}<input name="name" maxlength="300" required /></label>
+    <label>{t('遊戲類型','Game type')}<select name="type">{['boardgame','boardgameexpansion','boardgameaccessory'].map(value=><option value={value}>{adminGameTypeLabel(value,en)}</option>)}</select></label>
+    <p data-notbgg-accessory hidden>{t('配件必須填寫分類。','Accessories require a category.')} <a href={'/admin/notbgg/new?lang='+lang}>{t('前往 NotBGG 建立配件','Create an accessory in NotBGG')}</a></p>
+    <p data-notbgg-duplicate role="status" hidden></p>
+    <button>{t('建立並選取','Create and select')}</button>
+  </form>
+  <a data-notbgg-edit hidden>{t('補完資料','Complete game details')}</a>
+</details>
+</>}
 <p data-system></p><form data-collection-form class={edit?'admin-kit-panel admin-detail-panel':undefined}>
 <div class="fields">{fields.map(([key,zh,english,type])=><label>{t(zh,english)}{key==='displayName'?' *':''}<input name={key} type={type} required={key==='displayName'} maxlength={type==='text'?300:undefined} min={type==='number'?0:undefined} max={key==='personalRating'?10:undefined} step={key==='personalRating'?'0.1':type==='number'?'1':undefined}/></label>)}
-<label>{t('擁有／收藏狀態','Acquisition status')}<select name="acquisitionStatus">{collectionStatuses.map(s=><option value={s} selected={s==='owned'}>{s}</option>)}</select></label>
+<label>{t('擁有／收藏狀態','Acquisition status')}<select name="acquisitionStatus">{collectionStatuses.map(s=><option value={s} selected={s==='owned'}>{adminStatusLabel(s,en)}</option>)}</select></label>
 <label><input name="wishlist" type="checkbox"/>{t('願望清單','Wishlist')}</label>
 <label><input name="createCopy" type="checkbox" checked/><span data-copy-create-label>{t('建立一份實體副本','Create a physical copy')}</span></label></div>
+{mode==='new' && <div role="status" data-copy-held-notice-live><p data-copy-held-notice hidden><strong>{t('此副本將立即計為在藏','This copy will count as in the collection immediately')}</strong><br/>{t('建立後將納入在藏副本數與卡套缺口統計，並依既有規則開放清點。若尚未收到遊戲，建議到貨後再建立實體副本。','It is included in the copy count and sleeve shortage, and can be counted under the existing rules. If the game has not arrived, create the copy after delivery.')}</p></div>}
+{mode==='new' && <fieldset data-create-condition class="fields"><label>{t('封膜狀態','Seal status')}<select name="seal" required><option value="">{t('請選擇','Choose…')}</option>{createCopySeals.map(value=><option value={value}>{adminSealLabel(value,en)}</option>)}</select></label>
+<label>{t('取得時品況','Condition at acquisition')}<select name="trade" required><option value="">{t('請選擇','Choose…')}</option>{createCopyTrades.map(value=><option value={value}>{adminTradeLabel(value,en)}</option>)}</select></label></fieldset>}
 {notes.map(([key,zh,english])=><label>{t(zh,english)}<textarea name={key} maxlength={key==='comment'?10000:3000}/></label>)}
 <p>{t('卡套尺寸與需求沿用既有 V2 卡套資料；此處備註不取代結構化需求。既有副本與採購保留原狀。','Existing V2 sleeve sizes and requirements remain authoritative. Notes do not replace structured requirements. Existing copies and purchases remain unchanged.')}</p>
 <button data-save class={edit?'admin-kit-button':undefined} data-variant={edit?'primary':undefined}>{t('儲存收藏','Save collection record')}</button><button data-archive class={edit?'admin-kit-button':undefined} data-variant={edit?'danger':undefined} type="button" hidden>{t('封存收藏','Archive collection record')}</button>
@@ -61,6 +90,11 @@ const detailError = detailStatus===400?t('資料範圍無效。','Invalid record
 </>}
 </main><script>import {initializeCollectionAdmin} from '../lib/collection-admin-controller';document.querySelectorAll<HTMLElement>('[data-collection-admin]').forEach(initializeCollectionAdmin);</script></AdminLayout>
 <style>
+  [data-mode="new"] :is(button, summary, select, textarea, input:not([type="checkbox"])) { min-block-size: 44px; max-inline-size: 100%; }
+  [data-mode="new"] label:has(input[type="checkbox"]) { display: flex; align-items: center; gap: .5rem; min-block-size: 44px; }
+  [data-mode="new"] fieldset { min-inline-size: 0; }
+  [data-mode="new"] [data-copy-held-notice-live]:has([hidden]) { margin: 0; padding: 0; background: none; }
+  [data-mode="new"] [hidden] { display: none; }
   [data-game-results] { display: flex; flex-wrap: wrap; gap: .5rem; }
   [data-game-results] :global(button) { max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
   [data-game-results] :global([data-game-synced]) { margin-inline-start: .5em; font-weight: 600; }

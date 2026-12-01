@@ -562,6 +562,8 @@ try {
         const form = document.querySelector('[data-copy-action=create]');
         form.closest('details').open = true;
         form.elements.label.value = 'New synthetic copy';
+        form.elements.seal.value = 'unknown';
+        form.elements.trade.value = 'unknown';
         form.requestSubmit();
     });
     await until(() => evaluate(() => document.querySelector('[data-copy-status]')?.textContent.includes('副本已儲存')), 'new copy saved');

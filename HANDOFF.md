@@ -523,3 +523,7 @@ node --import tsx --test tests/public-site-data.test.ts tests/public-site-sqlite
 - **2026-12-01（Asia/Taipei）｜TEST-20261201-01 審查（本機，未提交）**：Claude 以原 tsx 跑完 80 個 Node 檔：735 通過、2 失敗（同一斷言與其父測試），測試後工作樹無新變更；`astro check` 0 錯誤 0 警告；產品程式只有兩個 controller 各加 `export {};`。剩 `bgg-static-alias` 的雙重編碼網址：`/games/santorini%252Ehtml` 現行 307 轉到 `/games/santorini` 後 200、讀 D1 1 次（正式環境以 2 次請求確認），原斷言要求零讀取；Claude 判定非缺陷，待使用者決定 Q271。`collection-picker-browser` 已確認退役並標示歷史。此紀錄尚未提交。
 - **2026-12-01（Asia/Taipei）｜TEST-20261201-01 審查通過（本機，未提交）**：依 Q271 由 Claude 改寫雙重編碼斷言（中英、轉址恰 1 次、每個回應 D1 讀取 ≤1、循環偵測），該檔 10／10。repo 外副本反向驗證：讀取次數加倍 → `D1 reads: 2` 失敗；轉址目標破壞 → `redirect cycle` 失敗；還原後 10／10。合計 80 檔 0 失敗（其餘 79 檔為前一輪原 tsx 結果），`astro check` 0 錯誤 0 警告，build 通過，瀏覽器 3 支通過。此後審查基準為 0 失敗、0 錯誤。
 - **2026-12-01（Asia/Taipei）**：第一批 Q263～Q270 與三點前提已採納（全採 A）；WF1-A 工作命令 `WF1A-20261201-01` 已寫入規劃 §9（2026-12-01 使用者授權本機實作；不含提交、推送、部署）。
+- **2026-12-01（Asia/Taipei）｜WF1A-20261201-01 審查（本機，未提交、未部署）**：Codex 完成、Claude 修正後重跑，結果、測試穩定性與待決的 BGG 失敗重試規則見 docs/workflow-batch1-plan-20261201.md §9.6～9.7；截圖待使用者確認。
+- **2026-12-01（Asia/Taipei）｜WF1A 最終修正（本機，未提交、未部署）**：BGG 重試已修訂；預購／副本契約核對、改動前後測試對照（兩個不穩定測試改動前即存在）、最終 740／740（並行 4）與 WF1-B 候選見 docs/workflow-batch1-plan-20261201.md §9.8。
+- **2026-12-01（Asia/Taipei）｜WF1A 副本提醒（本機，未提交、未部署）**：已加入並重跑，結果與技術債候選見 docs/workflow-batch1-plan-20261201.md §9.9；截圖待使用者確認。
+- **2026-12-01（Asia/Taipei）｜WF1A-20261201-01**：使用者確認截圖並授權本機提交（「可以，本機提交」）；未推送、未部署。

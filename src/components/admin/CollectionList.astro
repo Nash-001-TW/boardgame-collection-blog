@@ -1,4 +1,5 @@
 ---
+import { adminStatusLabel, adminScopeLabel } from '../../lib/admin-labels';
 import PageHeader from './PageHeader.astro';
 import AdminIcon from './AdminIcon.astro';
 import AlertBanner from './AlertBanner.astro';
@@ -7,22 +8,22 @@ const {lang} = Astro.props as {lang: 'zh-TW' | 'en'};
 const t = (zh: string, en: string) => lang === 'en' ? en : zh;
 const tabs = [
   ['all', t('全部收藏', 'All records'), 'collection'],
-  ['owned', t('已收藏', 'Owned'), 'check-circle'],
-  ['wishlist', t('願望清單', 'Wishlist'), 'heart'],
-  ['preordered', t('預購中', 'Preordered'), 'cart'],
+  ['owned', adminStatusLabel('owned',lang==='en'), 'check-circle'],
+  ['wishlist', adminStatusLabel('wishlist',lang==='en'), 'heart'],
+  ['preordered', adminStatusLabel('preordered',lang==='en'), 'cart'],
 ] as const;
 const statuses = [
-  ['owned', t('已收藏', 'Owned')], ['preordered', t('預購中', 'Preordered')],
-  ['wishlist', t('願望清單', 'Wishlist')], ['not_owned', t('未收藏', 'Not owned')],
-  ['sold', t('已售出', 'Sold')], ['gifted_away', t('已贈出', 'Gifted away')],
-  ['unknown', t('未知', 'Unknown')],
+  ['owned', adminStatusLabel('owned',lang==='en')], ['preordered', adminStatusLabel('preordered',lang==='en')],
+  ['wishlist', adminStatusLabel('wishlist',lang==='en')], ['not_owned', adminStatusLabel('not_owned',lang==='en')],
+  ['sold', adminStatusLabel('sold',lang==='en')], ['gifted_away', adminStatusLabel('gifted_away',lang==='en')],
+  ['unknown', adminStatusLabel('unknown',lang==='en')],
 ];
 const advanced = [
   ['source', t('資料來源', 'Source'), [['', t('全部', 'All')], ['bgg', 'BGG'], ['notbgg', 'NotBGG'], ['missing', t('缺少來源', 'Missing source')]]],
   ['archive', t('收藏封存狀態', 'Archive status'), [['', t('全部（含封存）', 'All, including archived')], ['active', t('未封存', 'Active')], ['archived', t('已封存', 'Archived')]]],
   ['wishlist', t('願望清單旗標', 'Wishlist flag'), [['', t('全部', 'All')], ['1', t('已勾選', 'On wishlist')], ['0', t('未勾選', 'Not on wishlist')]]],
   ['status', t('取得狀態', 'Acquisition status'), [['', t('全部', 'All')], ...statuses]],
-  ['scope', t('資料範圍', 'Record scope'), [['production', t('正式', 'Production')], ['test', t('測試', 'Test')]]],
+  ['scope', t('資料範圍', 'Record scope'), [['production', adminScopeLabel('production',lang==='en')], ['test', adminScopeLabel('test',lang==='en')]]],
 ] as const;
 const columns = [
   t('封面','Cover'), t('遊戲名稱','Game name'), t('收藏狀態','Collection status'),

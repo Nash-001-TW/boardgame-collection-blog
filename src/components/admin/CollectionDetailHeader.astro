@@ -1,7 +1,7 @@
 ---
 import AdminIcon from './AdminIcon.astro';
 import type { CollectionHeader } from '../../lib/collection-v2-management';
-import { collectionItemTypeLabel } from '../../lib/collection-item-types';
+import { adminGameTypeLabel, adminStatusLabel } from '../../lib/admin-labels';
 
 interface Props {
   header?: CollectionHeader | null;
@@ -12,11 +12,6 @@ interface Props {
 }
 const {header, scope, lang, fallback, error} = Astro.props;
 const t = (zh: string, en: string) => lang === 'en' ? en : zh;
-const labels: Record<string, string> = {
-  owned: t('已收藏','Owned'), preordered: t('預購中','Preordered'), wishlist: t('願望清單','Wishlist'),
-  not_owned: t('未收藏','Not owned'), sold: t('已售出','Sold'), gifted_away: t('已贈出','Gifted away'),
-  unknown: t('未知','Unknown'), archived: t('已封存','Archived'),
-};
 const tones: Record<string,string> = {owned:'success', wishlist:'wish', preordered:'preorder'};
 const symbols: Record<string,string> = {owned:'✓', wishlist:'♡', preordered:'◷'};
 const flags = new Set<string>();
@@ -57,12 +52,12 @@ const sourceHref = source ? prefix + (source[1] === 'BGG' ? '/games/bgg-' : '/ga
               hidden={!header.relink_count}>{t('紀錄 ','History ') + new Intl.NumberFormat(lang).format(header.relink_count ?? 0)}</button>
           </>}
           <span data-detail-source-missing hidden={!!sourceHref}>{t('缺少來源身份','Missing source identity')}</span>
-          <span data-detail-type>{collectionItemTypeLabel(header.item_type, lang === 'en')}</span>
+          <span data-detail-type>{adminGameTypeLabel(header.item_type, lang === 'en')}</span>
           <span>{t('持有副本','Owned copies')} · {new Intl.NumberFormat(lang).format(header.copies)}</span>
         </div>
         <div class="admin-kit-row">
           {[...flags].map(flag => <span class="admin-kit-badge" data-tone={tones[flag] ?? 'neutral'}>
-            <span aria-hidden="true">{symbols[flag] ?? '•'}</span>{labels[flag] ?? flag}
+            <span aria-hidden="true">{symbols[flag] ?? '•'}</span>{adminStatusLabel(flag,lang==='en')}
           </span>)}
         </div>
       </div>

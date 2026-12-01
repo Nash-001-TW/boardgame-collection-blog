@@ -34,6 +34,11 @@ export async function handleCollectionAdminRequest(request:Request,bindings:NotB
    }
    if(id&&!match[2]&&url.searchParams.get('action')==='relink-history')return ok(await repo.relinkHistory(id,s));
    if(id){const d=await repo.detail(id,s);if(!d)throw new HttpError(404,'NOT_FOUND');return ok(d);}
+   if(!match[1]&&url.searchParams.get('action')==='existing'){
+    const ref=url.searchParams.get('ref');
+    if(!ref)throw new HttpError(400,'INVALID_REFERENCE');
+    return ok(await repo.existing(deserializeGameRef(ref),s));
+   }
    const after=Number(url.searchParams.get('after')??0),limit=Number(url.searchParams.get('limit')??20);
    const view=url.searchParams.get('view');
    if(url.searchParams.has('page'))return ok(await repo.listNumbered(s,{
@@ -52,8 +57,8 @@ export async function handleCollectionAdminRequest(request:Request,bindings:NotB
   }
   const body=await readJson(request);
   if(!match[1]&&request.method==='POST'){
-   keys(body,['ref','data','createCopy']);const key=request.headers.get('Idempotency-Key');if(!key||!/^[A-Za-z0-9_-]{8,128}$/.test(key))throw new HttpError(400,'INVALID_IDEMPOTENCY_KEY');
-   const result=await repo.create(parseGameRef(body.ref),body.data,{actor,idempotencyKey:key,scope:s,createCopy:body.createCopy as boolean});return ok(result,result.replayed?200:201);
+   keys(body,['ref','data','createCopy','seal','trade']);const key=request.headers.get('Idempotency-Key');if(!key||!/^[A-Za-z0-9_-]{8,128}$/.test(key))throw new HttpError(400,'INVALID_IDEMPOTENCY_KEY');
+   const result=await repo.create(parseGameRef(body.ref),body.data,{actor,idempotencyKey:key,scope:s,createCopy:body.createCopy as boolean,seal:body.seal,trade:body.trade});return ok(result,result.replayed?200:201);
   }
   if(id&&!match[2]&&request.method==='PATCH'&&body.action==='relink'){
    keys(body,['action','ref','revision','renameToGame','confirmTypeChange']);

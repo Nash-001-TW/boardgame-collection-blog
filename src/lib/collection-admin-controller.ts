@@ -1,6 +1,7 @@
 import { initializeCollectionRelink } from './collection-relink-controller';
 import { deserializeGameRef,gameCatalogKey,type GameRef } from './game-identity';
 import type { NumberedCollectionList } from './collection-v2-management';
+import { adminGameTypeLabel, adminStatusLabel, adminSealLabel, adminTradeLabel } from './admin-labels';
 import { collectionItemTypeLabel } from './collection-item-types';
 
 function initializeCollectionList(root: HTMLElement) {
@@ -140,7 +141,7 @@ function initializeCollectionList(root: HTMLElement) {
      icon.setAttribute('aria-hidden', 'true');
      icon.textContent = flag === 'owned' ? '✓' : flag === 'wishlist' ? '♡' : flag === 'preordered' ? '◷' : '•';
      badge.appendChild(icon);
-     badge.append(Array.from(statuses.options).find(option => option.value === flag)?.textContent ?? flag);
+     badge.append(Array.from(statuses.options).find(option => option.value === flag)?.textContent ?? adminStatusLabel(flag,en));
      badges.appendChild(badge);
     }
     addCell(row, 2).appendChild(badges);
@@ -296,9 +297,45 @@ export function initializeCollectionAdmin(root:HTMLElement){
  root.querySelectorAll<HTMLAnchorElement>('nav a[href^="/admin/collection"]').forEach(a=>{const url=new URL(a.href);url.searchParams.set('scope',scope);a.href=url.href;});
  if(mode==='relations')scopeSelect.closest('label')!.hidden=true;
  const field=(key:string)=>form?.elements.namedItem(key) as HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement|null;
+ const copyCheckbox=field('createCopy') as HTMLInputElement|null;
+ const conditionFields=find<HTMLFieldSetElement>('[data-create-condition]');
+ let copyManuallyChanged=false, saveNeedsConfirmation=false;
+ const existingPanel=find<HTMLElement>('[data-existing]');
+ const existingStatus=find('[data-existing-status]') as HTMLParagraphElement|null;
+ const existingItems=find<HTMLUListElement>('[data-existing-items]');
+ const override=find<HTMLButtonElement>('[data-existing-override]');
+ function updateSave() {
+  root.querySelectorAll<HTMLButtonElement>('[data-save]').forEach(button=>{
+   button.disabled=busy||collectionArchived||(mode==='new'&&saveNeedsConfirmation);
+  });
+ }
+ function updateCopyFields() {
+  if (!conditionFields || !copyCheckbox) return;
+  conditionFields.hidden=conditionFields.disabled=!copyCheckbox.checked;
+  for (const name of ['language','edition']) field(name)!.disabled=!copyCheckbox.checked;
+  // New copies default to in_collection. Judge by status only: the wishlist flag may accompany an owned record.
+  find<HTMLElement>('[data-copy-held-notice]')!.hidden=!copyCheckbox.checked
+   ||!['preordered','wishlist','not_owned'].includes(field('acquisitionStatus')!.value);
+ }
+ if (conditionFields && copyCheckbox) {
+  copyCheckbox.addEventListener('change',()=>{copyManuallyChanged=true;updateCopyFields();});
+  field('acquisitionStatus')!.addEventListener('change',()=>{
+   const value=field('acquisitionStatus')!.value;
+   if (!copyManuallyChanged && value!=='unknown') copyCheckbox.checked=value==='owned';
+   updateCopyFields();
+  });
+  updateCopyFields();
+ }
+ override?.addEventListener('click',()=>{
+  saveNeedsConfirmation=false;
+  override.hidden=true;
+  updateSave();
+  field('displayName')?.focus();
+ });
  const message=(text:string)=>{status.textContent=text;status.dataset.tone='info';};
  const path=(suffix='')=>`/api/admin/collection${suffix}?scope=${scope}`;
- async function api(url:string,method='GET',body?:unknown){const commandKey=method==='POST'&&url===path()?key:null;const response=await fetch(url,{method,headers:{'Content-Type':'application/json','X-NotBGG-Request':'1',...(commandKey?{'Idempotency-Key':commandKey}:{})},body:body===undefined?undefined:JSON.stringify(body)});let json;try{json=await response.json() as {data:unknown;error?:{code:string}};}catch{throw new Error(t('服務暫時無法使用','Service unavailable'));}if(!response.ok){if(response.status===409)reload.hidden=false;throw new Error(`${response.status} · ${json.error?.code??'SERVICE_UNAVAILABLE'}`);}return json.data as any;}
+ async function api(url:string,method='GET',body?:unknown,commandKey:string|null=method==='POST'&&url===path()?key:null,timeoutMs?:number){
+  const response=await fetch(url,{method,...(timeoutMs?{signal:AbortSignal.timeout(timeoutMs)}:{}),headers:{'Content-Type':'application/json','X-NotBGG-Request':'1',...(commandKey?{'Idempotency-Key':commandKey}:{})},body:body===undefined?undefined:JSON.stringify(body)});let json;try{json=await response.json() as {data:unknown;error?:{code:string}};}catch{throw new Error(t('服務暫時無法使用','Service unavailable'));}if(!response.ok){if(response.status===409&&url.startsWith('/api/admin/collection'))reload.hidden=false;throw new Error(`${response.status} · ${json.error?.code??'SERVICE_UNAVAILABLE'}`);}return json.data as any;}
  function node(tag:string,text:string){const el=document.createElement(tag);el.textContent=text;return el;}
  const editHref=(n:number)=>`/admin/collection/${n}?scope=${scope}&lang=${en?'en':'zh-TW'}`;
  async function load(){
@@ -327,7 +364,18 @@ export function initializeCollectionAdmin(root:HTMLElement){
    ? t('編輯原有副本的語言與版本（其他副本請至副本管理）','Edit the original copy language and edition (manage other copies separately)')
    : detail.copies.length ? t('另外建立一份副本（既有副本請至副本管理）','Create another copy (manage existing copies separately)')
    : t('建立一份實體副本','Create a physical copy');
-  find<HTMLElement>('[data-game-picker]')!.hidden=true;find<HTMLElement>('[data-copy-summary]')!.textContent=JSON.stringify({copies:detail.copies,purchases:detail.purchases,sleeves:detail.sleeves},null,2);
+  find<HTMLElement>('[data-game-picker]')!.hidden=true;
+  for (const selector of ['[data-add-game]','[data-existing]']) {
+   const section=find<HTMLElement>(selector);
+   if (section) section.hidden=true;
+  }
+  if (conditionFields) conditionFields.hidden=conditionFields.disabled=true;
+  const copies = ((detail.copies??[]) as Record<string,unknown>[]).map(copy=>({
+   ...copy,
+   ...(typeof copy.seal_status==='string'?{seal_status:adminSealLabel(copy.seal_status,en)}:{}),
+   ...(typeof copy.trade_condition==='string'?{trade_condition:adminTradeLabel(copy.trade_condition,en)}:{}),
+  }));
+  find<HTMLElement>('[data-copy-summary]')!.textContent=JSON.stringify({copies,purchases:detail.purchases,sleeves:detail.sleeves},null,2);
   const purchaseLink=find<HTMLAnchorElement>('[data-register-purchase]');
   if(purchaseLink){
    purchaseLink.href='/admin/purchases?new=1&collection='+encodeURIComponent(id)+(en?'&lang=en':'');
@@ -337,14 +385,19 @@ export function initializeCollectionAdmin(root:HTMLElement){
   dirty=false;
   relink?.setArchived(collectionArchived);
  }
- async function run(action:()=>Promise<void>){if(busy||relink?.busy)return;busy=true;root.querySelectorAll<HTMLButtonElement>('[data-save]').forEach(b=>b.disabled=true);message(t('處理中…','Working…'));try{await action();}catch(e){message(e instanceof Error?e.message:t('操作失敗','Operation failed'));status.dataset.tone='error';status.focus();}finally{busy=false;root.querySelectorAll<HTMLButtonElement>('[data-save]').forEach(b=>b.disabled=collectionArchived);}}
+ async function run(action:()=>Promise<void>){if(busy||relink?.busy)return;busy=true;root.querySelectorAll<HTMLButtonElement>('[data-save]').forEach(b=>b.disabled=true);message(t('處理中…','Working…'));try{await action();}catch(e){message(e instanceof Error?e.message:t('操作失敗','Operation failed'));status.dataset.tone='error';status.focus();}finally{busy=false;updateSave();}}
  form?.addEventListener('input',()=>dirty=true);
  form?.addEventListener('submit',event=>{event.preventDefault();void run(async()=>{
   const data:Record<string,unknown>={};for(const name of ['displayName','acquisitionStatus'])data[name]=field(name)!.value;
   for(const name of ['personalRating','playCount'])data[name]=field(name)!.value===''?null:Number(field(name)!.value);
-  for(const name of ['comment','storageNotes','sleeveNotes','accessoryNotes','language','edition'])data[name]=field(name)!.value||null;
+  for(const name of ['comment','storageNotes','sleeveNotes','accessoryNotes','language','edition'])data[name]=field(name)!.disabled&&mode==='new'?null:field(name)!.value||null;
   data.wishlist=(field('wishlist') as HTMLInputElement).checked;
-  if(mode==='new'){if(!selected)throw new Error(t('請選擇既有遊戲','Choose an existing game'));const body={ref:selected,data,createCopy:(field('createCopy') as HTMLInputElement).checked};const serialized=JSON.stringify(body);if(lastBody&&lastBody!==serialized)key=crypto.randomUUID();lastBody=serialized;const result=await api(path(),'POST',body);id=String(result.collectionId);mode='edit';history.replaceState(history.state,'',editHref(result.collectionId));}
+  if(mode==='new'){if(saveNeedsConfirmation)return;if(!selected)throw new Error(t('請選擇既有遊戲','Choose an existing game'));const createCopy=copyCheckbox!.checked;
+   const body={ref:selected,data,createCopy,...(createCopy?{seal:field('seal')!.value,trade:field('trade')!.value}:{})};const serialized=JSON.stringify(body);if(lastBody&&lastBody!==serialized)key=crypto.randomUUID();lastBody=serialized;const result=await api(path(),'POST',body);id=String(result.collectionId);mode='edit';dirty=false;
+   history.replaceState(history.state,'',editHref(result.collectionId));
+   refreshDetailHeader(t('已儲存收藏 #','Saved collection #')+id,true);
+   return;
+  }
   else await api(path('/'+id),'PATCH',{expectedRevision:revision,data,createCopy:(field('createCopy') as HTMLInputElement).checked});dirty=false;if(refreshDetailHeader(t('已儲存收藏 #','Saved collection #')+id))return;await load();message(t('已儲存收藏 #','Saved collection #')+id);
  });});
  find<HTMLButtonElement>('[data-archive]')?.addEventListener('click',()=>void run(async()=>{if(!confirm(t('封存收藏？不刪除遊戲、實體副本、購買資料或歷史。','Archive collection? Game, physical copies, purchases and history are retained.')))return;await api(path('/'+id+'/archive'),'POST',{expectedRevision:revision});if(refreshDetailHeader(t('已封存','Archived')))return;await load();message(t('已封存','Archived'));}));
@@ -357,7 +410,7 @@ export function initializeCollectionAdmin(root:HTMLElement){
   list.replaceChildren();
   const rows: {ref: GameRef; name: string; type: string; synced?: true}[] = await api(path('/search')+'&q='+encodeURIComponent(q));
   for (const row of rows) {
-   const button = node('button', `${row.name} · ${row.type} · ${gameCatalogKey(row.ref)}`) as HTMLButtonElement;
+   const button = node('button', `${row.name} · ${adminGameTypeLabel(row.type,en)} · ${gameCatalogKey(row.ref)}`) as HTMLButtonElement;
    button.type = 'button';
    if (row.synced) {
     const badge = node('span', t('已同步', 'Synced'));
@@ -365,16 +418,147 @@ export function initializeCollectionAdmin(root:HTMLElement){
     button.appendChild(document.createTextNode(' '));
     button.appendChild(badge);
    }
-   button.onclick = () => {
-    selected = row.ref;
-    field('displayName')!.value = row.name;
-    message(t('已選擇 ', 'Selected ')+gameCatalogKey(row.ref));
-   };
+   button.onclick = () => void run(()=>selectGame(row));
    list.appendChild(button);
   }
   empty.hidden = rows.length !== 0;
   message('');
  }
+ type GameRow = {ref: GameRef; name: string; type: string; synced?: true};
+ async function catalogSearch(query:string):Promise<GameRow[]> {
+  return api(path('/search')+'&q='+encodeURIComponent(query));
+ }
+ let lastSelectedName='';
+ async function selectGame(row:{ref:GameRef;name:string}) {
+  selected=row.ref;
+  dirty=true;
+  const nameField=field('displayName')!;
+  if (!nameField.value.trim() || nameField.value===lastSelectedName) nameField.value=row.name;
+  lastSelectedName=row.name;
+  message(t('已選擇 ', 'Selected ')+gameCatalogKey(row.ref));
+  if (!existingPanel || !existingStatus || !existingItems || !override) return;
+  existingPanel.hidden=false;
+  existingItems.replaceChildren();
+  override.hidden=true;
+  saveNeedsConfirmation=true;
+  existingStatus.textContent=t('正在確認既有收藏…','Checking existing collection records…');
+  try {
+   const result: {items: {id:number;display_name:string;acquisition_status:string;copies:number}[];hasMore:boolean} =
+    await api(path()+'&action=existing&ref='+encodeURIComponent(gameCatalogKey(row.ref)),'GET',undefined,null,15000);
+   saveNeedsConfirmation=result.items.length>0;
+   existingPanel.hidden=!saveNeedsConfirmation;
+   existingStatus.textContent=result.hasMore
+    ?t('已有收藏，顯示前 20 筆。','Showing up to 20 existing collection records.')
+    :t('此遊戲已有收藏。','This game already has collection records.');
+   const template=find<HTMLTemplateElement>('[data-existing-copy]')!;
+   for (const item of result.items) {
+    const li=node('li',`#${item.id} · ${item.display_name} · ${adminStatusLabel(item.acquisition_status,en)} · ${t('副本','Copies')} ${item.copies} `);
+    const link=template.content.firstElementChild!.cloneNode(true) as HTMLAnchorElement;
+    link.href=`/admin/collection/${item.id}/copies?`+new URLSearchParams({scope,lang:en?'en':'zh-TW',add:'1'})+'#add-copy';
+    li.appendChild(link);
+    existingItems.appendChild(li);
+   }
+   override.hidden=!saveNeedsConfirmation;
+  } catch {
+   saveNeedsConfirmation=false;
+   existingStatus.textContent=t('無法確認是否已有收藏','Could not check for existing collection records');
+  }
+ }
+ const bggCommands=new Map<number,string>();
+ const notBggCommands=new Map<string,string>();
+ const bggForm=find<HTMLFormElement>('[data-bgg-create]');
+ const notBggForm=find<HTMLFormElement>('[data-notbgg-create]');
+ const duplicate=find<HTMLParagraphElement>('[data-notbgg-duplicate]');
+ const accessoryHelp=find<HTMLParagraphElement>('[data-notbgg-accessory]');
+ const notBggType=notBggForm?.elements.namedItem('type') as HTMLSelectElement|null|undefined;
+ const showAccessoryHelp=()=>{if(accessoryHelp)accessoryHelp.hidden=notBggType?.value!=='boardgameaccessory';};
+ notBggType?.addEventListener('change',showAccessoryHelp);
+ showAccessoryHelp();
+ let acknowledgedName='';
+ find<HTMLFormElement>('[data-picker-form]')?.addEventListener('input',()=>{if(mode==='new')dirty=true;});
+ bggForm?.addEventListener('input',()=>{dirty=true;});
+ notBggForm?.addEventListener('input',()=>{
+  dirty=true;
+  if (duplicate) duplicate.hidden=true;
+  acknowledgedName='';
+ });
+ bggForm?.addEventListener('submit',event=>{
+  event.preventDefault();
+  void run(async()=>{
+   const raw=String(new FormData(bggForm).get('bggId')??'').trim();
+   const id=Number(raw);
+   if (!/^\d+$/.test(raw)||!Number.isSafeInteger(id)||id<1||id>2147483647)
+    throw new Error(t('請輸入一個有效的 BGG ID。','Enter one valid BGG ID.'));
+   const query='BGG:'+id;
+   const cached=(await catalogSearch(query)).find(row=>row.synced&&gameCatalogKey(row.ref)===query);
+   if (cached) { await selectGame(cached); return; }
+   const commandKey=bggCommands.get(id)??crypto.randomUUID();
+   bggCommands.set(id,commandKey);
+   message(t('正在同步 BGG…','Syncing BGG…'));
+   const button=bggForm.querySelector('button')!;
+   button.disabled=true;
+   try {
+    const result: {results:{bggId:number;status:string;code:string|null}[]} =
+     await api('/api/admin/bgg','POST',{action:'sync',ids:[id]},commandKey,20000);
+    const synced=result.results.find(row=>row.bggId===id);
+    // Only a recorded per-ID failure ends this command; busy, timeout and lost responses keep the
+    // key so a retry confirms the original request instead of starting another one.
+    if (synced?.status==='failed') {
+     bggCommands.delete(id);
+     throw new Error(t('BGG 同步失敗','BGG sync failed')+' · '+(synced.code??'BGG_FETCH_FAILED')+t('。再按一次會重新抓取。','. Select again to fetch it again.'));
+    }
+    if (synced?.status!=='success') throw new Error(t('無法確認 BGG 同步結果','Could not confirm the BGG sync result'));
+    const row=(await catalogSearch(query)).find(candidate=>gameCatalogKey(candidate.ref)===query);
+    if (!row) throw new Error(t('無法讀取同步後的遊戲。','Could not load the synced game.'));
+    bggCommands.delete(id);
+    await selectGame(row);
+   } catch (error) {
+    if (error instanceof Error && error.name==='TimeoutError')
+     throw new Error(t('BGG 同步逾時，可使用相同 ID 重試。','BGG sync timed out. Retry with the same ID.'));
+    if (error instanceof Error && error.message.endsWith('BGG_SYNC_BUSY'))
+     throw new Error(t('BGG 同步忙碌中，請稍後重試。','BGG sync is busy. Retry shortly.'));
+    throw error;
+   } finally { button.disabled=false; }
+  });
+ });
+ notBggForm?.addEventListener('submit',event=>{
+  event.preventDefault();
+  void run(async()=>{
+   const fields=new FormData(notBggForm);
+   const name=String(fields.get('name')??'').trim(), type=String(fields.get('type')??'');
+   if (!name) throw new Error(t('請輸入遊戲名稱。','Enter the game name.'));
+   if (type==='boardgameaccessory') throw new Error(t('配件必須填寫分類，請前往 NotBGG 建立配件。','Accessories require a category. Use the NotBGG editor to create one.'));
+   const body={name,type}, serialized=JSON.stringify(body), normalized=name.toLowerCase();
+   if (duplicate && acknowledgedName!==normalized && !notBggCommands.has(serialized)) {
+    const page:{items:{notBggId:string;name:string}[];nextCursor:string|null} =
+     await api('/api/admin/notbgg?'+new URLSearchParams({q:name,limit:'20'}));
+    const matches=page.items.filter(row=>row.name.toLowerCase()===normalized);
+    if (matches.length || page.nextCursor) {
+     duplicate.hidden=false;
+     duplicate.textContent=matches.length
+      ?t('已有同名 NotBGG。若確定要另建，請再按一次建立。','A NotBGG game with this name exists. Select Create again to continue.')
+       +' '+matches.map(row=>row.notBggId).join(', ')
+      :t('名稱搜尋超過 20 筆，無法確認是否同名。若要繼續，請再按一次建立。','The name search returned over 20 results. Select Create again to continue.');
+     acknowledgedName=normalized;
+     message('');
+     return;
+    }
+   }
+   const commandKey=notBggCommands.get(serialized)??crypto.randomUUID();
+   notBggCommands.set(serialized,commandKey);
+   const button=notBggForm.querySelector('button')!;
+   button.disabled=true;
+   try {
+    const result:{admin:{notBggId:string;name:string}}=await api('/api/admin/notbgg','POST',body,commandKey);
+    const ref=deserializeGameRef(result.admin.notBggId);
+    const link=find<HTMLAnchorElement>('[data-notbgg-edit]')!;
+    link.href='/admin/notbgg/'+encodeURIComponent(result.admin.notBggId.slice(7))+'?lang='+(en?'en':'zh-TW');
+    link.hidden=false;
+    if (duplicate) duplicate.hidden=true;
+    await selectGame({ref,name:result.admin.name});
+   } finally {button.disabled=false;}
+  });
+ });
  find<HTMLFormElement>('[data-relation-form]')?.addEventListener('submit',event=>{event.preventDefault();void run(async()=>{const f=event.target as HTMLFormElement;await api(`/api/admin/notbgg/${encodeURIComponent(id)}/relations`,'POST',{target:deserializeGameRef((f.elements.namedItem('target') as HTMLInputElement).value.trim()),relationType:(f.elements.namedItem('relationType') as unknown as HTMLSelectElement).value,notes:(f.elements.namedItem('notes') as HTMLTextAreaElement).value||null});await load();message(t('關聯已新增','Relation added'));});});
  reload.onclick=()=>{if(!dirty||confirm(t('放棄未儲存變更並重新載入？','Discard unsaved changes and reload?')))void run(load);};
  const detailHeader = find<HTMLElement>('[data-relink-id]');
@@ -394,9 +578,9 @@ export function initializeCollectionAdmin(root:HTMLElement){
  void run(async()=>{await load();if(mode==='new'){const game=new URL(location.href).searchParams.get('game');if(game){find<HTMLInputElement>('[data-picker-form] [name=q]')!.value=game;await search();}}message(takeFlash());});
  // The detail header is server rendered; after a successful save or archive the page reloads so the
  // header (status, archive mark, copies) is read fresh, and the result message survives the reload.
- // Only pages that render the header reload; storage failures only lose the message, never the save.
- function refreshDetailHeader(text:string){
-  if(mode!=='edit'||!document.querySelector('[data-detail-header]'))return false;
+ // The new-record page also reloads at its new detail URL to render the saved record.
+ function refreshDetailHeader(text:string, created=false){
+  if(mode!=='edit'||(!created&&!document.querySelector('[data-detail-header]')))return false;
   try{sessionStorage.setItem(flashKey(),text);}catch{/* message is optional */}
   dirty=false;location.reload();return true;
  }

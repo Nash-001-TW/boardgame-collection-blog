@@ -209,6 +209,14 @@ export async function readCollectionHeader(db: D1Database, id: number, scope: Co
  return result?.row;
 }
 
+export const createCopySeals = ['unknown', 'sealed', 'unsealed'] as const;
+export const createCopyTrades = ['unknown', 'new', 'secondhand_like_new', 'secondhand_used', 'secondhand_incomplete', 'secondhand_damaged'] as const;
+
+export function isCreateCopyCondition(seal: unknown, trade: unknown): boolean {
+ return (seal === undefined || createCopySeals.some(value => value === seal))
+  && (trade === undefined || createCopyTrades.some(value => value === trade));
+}
+
 export class CollectionV2Writer {
  constructor(private db:D1Database){}
  async list(scope:CollectionScope,after=0,limit=20){scopeCheck(scope);if(!Number.isSafeInteger(after)||after<0||!Number.isInteger(limit)||limit<1||limit>100)throw new CollectionWriteError('VALIDATION');return (await this.db.prepare(`SELECT c.id,c.display_name,c.item_type,c.acquisition_status,c.record_scope,m.archived_at,COALESCE(m.revision,0) revision,n.seq notbgg_seq,n.archived_at source_archived FROM v2_collection_items c LEFT JOIN v2_collection_management m ON m.collection_item_id=c.id LEFT JOIN notbgg_games n ON n.game_id=c.game_id WHERE c.record_scope=? AND c.id>? ORDER BY c.id LIMIT ?`).bind(scope,after,limit).all()).results;}
@@ -561,10 +569,41 @@ export class CollectionV2Writer {
   return result(next, false);
  }
 
- async create(refInput:GameRef,input:unknown,context:{actor:string;idempotencyKey:string;scope:CollectionScope;createCopy:boolean}){
+ async existing(ref: GameRef, scope: CollectionScope) {
+  const identity = ref.source === 'bgg' ? ref.bggId : Number(ref.notBggId.slice(7));
+  const games = ref.source === 'bgg'
+   ? `SELECT id FROM v2_games WHERE bgg_id=?
+      UNION SELECT n.game_id FROM notbgg_bgg_links l JOIN notbgg_games n ON n.seq=l.seq
+      WHERE l.status='linked' AND l.candidate_bgg_id=?`
+   : `SELECT game_id AS id FROM notbgg_games WHERE seq=?
+      UNION SELECT bgg_game_id FROM notbgg_bgg_links WHERE status='linked' AND seq=?`;
+  const result = await this.db.prepare(`WITH matches AS (
+   SELECT c.id, c.display_name, c.acquisition_status
+   FROM (${games}) AS g
+   CROSS JOIN v2_collection_items c INDEXED BY idx_v2_collection_game
+   LEFT JOIN v2_collection_management m ON m.collection_item_id=c.id
+   WHERE c.game_id=g.id AND c.record_scope=? AND m.archived_at IS NULL
+   LIMIT 21
+  )
+  SELECT matches.*,
+   (SELECT count(*) FROM v2_owned_copies WHERE collection_item_id=matches.id) AS copies
+  FROM matches ORDER BY id`).bind(identity, identity, scope).all<{
+   id: number; display_name: string; acquisition_status: string; copies: number;
+  }>();
+  if (!result.success) throw new CollectionWriteError('STORAGE');
+  return {items: result.results.slice(0, 20), hasMore: result.results.length > 20};
+ }
+
+ async create(refInput:GameRef,input:unknown,context:{actor:string;idempotencyKey:string;scope:CollectionScope;createCopy:boolean;seal?:unknown;trade?:unknown}){
   const ref=parseGameRef(refInput),scope=scopeCheck(context.scope);
   if(!context.actor||!/^[\w:-]{8,256}$/.test(context.idempotencyKey)||typeof context.createCopy!=='boolean')throw new CollectionWriteError('VALIDATION');
-  const fingerprintFor=(data:CollectionInput)=>hash([gameCatalogKey(ref),data,scope,context.createCopy]);
+  const {seal, trade} = context;
+  if (!context.createCopy && (seal !== undefined || trade !== undefined)) throw new CollectionWriteError('COPY_REQUIRED');
+  if (!isCreateCopyCondition(seal, trade)) throw new CollectionWriteError('VALIDATION');
+  // Keep the original hash input for receipts made before these optional fields existed.
+  const condition = {...(seal === undefined ? {} : {seal}), ...(trade === undefined ? {} : {trade})};
+  const fingerprintFor=(data:CollectionInput)=>hash([gameCatalogKey(ref),data,scope,context.createCopy,
+   ...(Object.keys(condition).length ? [condition] : [])]);
   const key=context.actor+':'+scope+':'+context.idempotencyKey;
   const existing=await this.db.prepare('SELECT collection_item_id,request_hash FROM v2_collection_management WHERE request_key=?').bind(key).first<{collection_item_id:number;request_hash:string}>();
   // Retain the previous normalized payload for receipts created before the purchase entry moved.
@@ -591,6 +630,11 @@ export class CollectionV2Writer {
   statements.push(this.db.prepare(`INSERT INTO v2_collection_management(collection_item_id,revision,request_key,request_hash) VALUES (${item},1,?,?)`).bind(token,key,fingerprint));
   if(context.createCopy){statements.push(this.db.prepare(`INSERT INTO v2_owned_copies(collection_item_id,language_code,edition) VALUES (${item},?,?)`).bind(token,data.language,data.edition));
    statements.push(this.db.prepare(`UPDATE v2_collection_management SET managed_copy_id=last_insert_rowid() WHERE collection_item_id=${item}`).bind(token));
+   // Use UPDATE so the existing seal-status trigger also validates newly created copies.
+   if (seal !== undefined || trade !== undefined) statements.push(this.db.prepare(`UPDATE v2_owned_copies
+    SET seal_status=?,trade_condition=? WHERE id=(
+     SELECT managed_copy_id FROM v2_collection_management WHERE request_key=?)`)
+    .bind(seal??'unknown',trade??'unknown',key));
   }
   try{await this.db.batch(statements);}catch{
    const replay=await this.db.prepare('SELECT collection_item_id,request_hash FROM v2_collection_management WHERE request_key=?').bind(key).first<{collection_item_id:number;request_hash:string}>();

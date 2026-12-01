@@ -1,4 +1,4 @@
-import { CollectionV2Writer, type CollectionScope } from './collection-v2-management';
+import { CollectionV2Writer, isCreateCopyCondition, type CollectionScope } from './collection-v2-management';
 import { HttpError } from './notbgg-admin-api';
 
 function id(value: unknown, min=1): number {
@@ -38,15 +38,18 @@ export async function writeCollectionCopy(
     input:Record<string,unknown>,edit:boolean,
 ){
     id(collectionId);
-    const allowed=['expectedRevision','label','language','edition',...(edit?['copyId']:[])];
+    const allowed=['expectedRevision','label','language','edition',...(edit?['copyId']:['seal','trade'])];
     if(Object.keys(input).some(field=>!allowed.includes(field)))throw new HttpError(400,'UNKNOWN_FIELD');
     if(!key||!/^[A-Za-z0-9_-]{8,128}$/.test(key))throw new HttpError(400,'INVALID_IDEMPOTENCY_KEY');
     const revision=id(input.expectedRevision,0);
     if(revision>=Number.MAX_SAFE_INTEGER)throw new HttpError(400,'INVALID_COPY_INPUT');
     const fields={label:optionalText(input.label,160),language:optionalText(input.language,40),edition:optionalText(input.edition,300)};
+    const {seal, trade} = input;
+    if (!isCreateCopyCondition(seal, trade)) throw new HttpError(400,'INVALID_COPY_INPUT');
+    const condition = {...(seal === undefined ? {} : {seal}), ...(trade === undefined ? {} : {trade})};
     const copyId=edit?id(input.copyId):null;
     const requestKey=await hash([actor,scope,collectionId,key]);
-    const requestHash=await hash([edit,copyId,revision,fields]);
+    const requestHash=await hash([edit,copyId,revision,fields,...(Object.keys(condition).length ? [condition] : [])]);
     const replay=async()=>{
         const previous=await db.prepare('SELECT request_hash,copy_id FROM v2_collection_copy_commands WHERE request_key=?')
             .bind(requestKey).first<{request_hash:string;copy_id:number}>();
@@ -78,6 +81,11 @@ export async function writeCollectionCopy(
     statements.push(db.prepare(`INSERT INTO v2_collection_copy_commands(request_key,request_hash,actor,copy_id)
         VALUES (?,?,?,CASE WHEN changes()=1 THEN ${edit?'?':'last_insert_rowid()'} ELSE NULL END)`)
         .bind(requestKey,requestHash,actor,...(edit?[copyId]:[])));
+    // The receipt points at the inserted copy once the revision and copy guards succeed.
+    if (seal !== undefined || trade !== undefined) statements.push(db.prepare(`UPDATE v2_owned_copies
+        SET seal_status=?,trade_condition=? WHERE id=(
+         SELECT copy_id FROM v2_collection_copy_commands WHERE request_key=?)`)
+        .bind(seal??'unknown',trade??'unknown',requestKey));
     try{
         const result=await db.batch<{id:number}>(statements);
         return {copyId:result[2].results[0].id,replayed:false};

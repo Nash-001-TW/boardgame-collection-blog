@@ -11,7 +11,11 @@ if(root){
         }
     }catch{/* Optional success feedback. */}
     const commands=new WeakMap<HTMLFormElement,{body:string;key:string}>();
-    let busy=false;
+    let busy=false, dirty=false;
+    root.addEventListener('input', () => { dirty = true; });
+    window.addEventListener('beforeunload', event => {
+        if (dirty) event.preventDefault();
+    });
     root.addEventListener('submit',async event=>{
         const form=event.target;
         if(!(form instanceof HTMLFormElement)||!form.dataset.copyAction)return;
@@ -20,6 +24,7 @@ if(root){
         const condition=form.dataset.copyAction==='condition';
         const body:Record<string,unknown>=condition?{action:'condition',revision:Number(fields.get('revision')),tags:fields.getAll('tags')}:{expectedRevision:Number(fields.get('expectedRevision'))};
         for(const name of condition?['seal','inspection','trade','date','details']:['label','language','edition'])body[name]=condition?String(fields.get(name)??''):fields.get(name)||null;
+        if(form.dataset.copyAction==='create') for(const name of ['seal','trade']) body[name]=fields.get(name);
         if(fields.has('copyId'))body.copyId=Number(fields.get('copyId'));
         const serialized=JSON.stringify(body);
         let command=commands.get(form);
@@ -37,6 +42,7 @@ if(root){
                 status.dataset.tone='error';status.focus();return;
             }
             try{sessionStorage.setItem(savedKey,'1');}catch{/* Optional success feedback. */}
+            dirty=false;
             location.reload();
         }catch{
             status.textContent=t('無法確認儲存結果，請重試或重新載入。','Could not confirm the save. Retry or reload.');
