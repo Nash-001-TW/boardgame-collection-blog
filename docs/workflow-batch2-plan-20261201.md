@@ -1,6 +1,6 @@
 # 操作流程改善｜第二批規劃：登錄新購入與到貨（2026-12-01，決策已採納）
 
-狀態：Q280～Q292 **已採納**（全採 A，Q292 依使用者補充）；WF2-A 已授權本機實作（§10）。只做靜態閱讀與官方文件查詢，未執行測試、未讀正式資料。第一批（WF1-A、WF1-B）已部署並唯讀驗收。本文件重新整理 [#31 套組精靈](bundle-wizard-plan-20261126.md) 的 Q97～Q103（皆為候選，未採納）。**預期不需要 Migration**（Q290 選 B 除外）。
+狀態：Q280～Q292 **已採納**（全採 A，Q292 依使用者補充）；WF2-A 已部署（§10），WF2-B 已授權本機實作（§12）。只做靜態閱讀與官方文件查詢，未執行測試、未讀正式資料。第一批（WF1-A、WF1-B）已部署並唯讀驗收。本文件重新整理 [#31 套組精靈](bundle-wizard-plan-20261126.md) 的 Q97～Q103（皆為候選，未採納）。**預期不需要 Migration**（Q290 選 B 除外）。
 
 ## 1. 目標
 
@@ -225,3 +225,90 @@
 驗證（原 tsx）：Codex 版 753／753；修正後第一輪 751／753（`notbgg-repository` 24 筆並行建立 ECONNRESET 與其父測試；該檔未修改，單獨重跑兩次 21／21），第二輪 753／753。`astro check` 0 錯誤 0 警告。瀏覽器 `purchase-entry`（含上述新情境）、`collection-create`、`collection-progress`、`admin-collection-detail`、`admin-collection-list`、`purchase-admin`、`admin-shell`、`sleeve-workflow` 通過。截圖 28 張，擷取時以整頁高度的視窗顯示全部欄位。
 
 限制：已到手時對「預購中」的既有收藏選「再多一份」會建立副本但不改收藏狀態，到貨流程由 WF2-B 處理。新收藏以 JSON token 查找（沿用既有作法），正式資料約 260 筆收藏時每句會掃描收藏表，未在正式規模量測。
+
+## 11. WF2-B 補充決策（2026-12-01 全採 A）
+
+核對呼叫端的事實：
+- 收藏狀態改變時，既有 `update` 會移除 `notes.owned`（匯入的擁有旗標）。到貨若只改 `acquisition_status` 而不移除，匯入的預購收藏會繼續顯示「未收藏」。**到貨必須沿用同一規則。**
+- 採購明細沒有「已收到」欄位；`partially_received` 只在訂單層。已採納 Q290：由收藏是否仍為預購推算。
+- 歷史採購、有卡套入庫或分攤被改過的訂單是唯讀（`readPurchase` 的 `locked` 或 `admin_managed=0`），不可改狀態。
+- 「未付款」訂單不計入成本；到貨若自動改「完成」，會讓未付款的金額變成成本。
+
+| 編號 | 問題 | A（建議） | B | 理由與代價 |
+| --- | --- | --- | --- | --- |
+| Q293 | 誰可以按到貨 | 正式範圍、未封存、狀態為「預購中」的收藏 | 任何沒有副本的收藏 | 已收藏而沒有副本者用既有「新增副本」；避免把匯入的 250 多筆都變成「待到貨」 |
+| Q294 | 頁面與入口 | 新頁「到貨」，從預購收藏的進度卡、採購訂單進入；訂單進入時列出其中所有預購收藏，可勾選這次到的（最多 10 筆） | 彈出視窗 | 每筆都要填封膜與品況，視窗太擠 |
+| Q295 | 每筆建幾份 | 一份；同一收藏買多份時，其餘到副本頁新增 | 可填 1～10 份 | 多份的封膜、品況常不同；明細數量大於 1 時頁面提醒 |
+| Q296 | 訂單狀態怎麼改 | 只改可編輯的訂單：該訂單所有收藏都不再是預購 → 「完成」；否則「部分收貨」。**「未付款」的訂單維持不變並提醒**；取消、唯讀或含不明收藏的訂單不動並說明 | 一律由使用者手選 | 不會因到貨而改變成本。從收藏進入且有多張訂單時，預設全選，可取消 |
+| Q297 | 沒有採購紀錄的預購 | 仍可到貨；完成後提示「登錄採購（只補採購）」 | 必須先有採購 | 贈品、舊資料常沒有採購 |
+| Q298 | 登錄新購入頁的缺口 | 預購收藏帶入時到貨預設「未到貨」；對預購收藏選「再多一份」時伺服器拒絕並連到到貨頁 | 維持現況 | 補上 WF2-A 驗收發現的缺口 |
+
+## 12. 工作命令 `WF2B-20261201-01`（2026-12-01 已授權本機實作）
+
+範圍：預購到貨。執行者：Codex（本機、不連網）；Claude 審查並以原 `tsx` 重跑。不需要 Migration。版面沿用 WF2-A 版面 A（卡片＋底部總覽列）。
+
+### 12.1 介面契約與呼叫端
+
+| 契約 | 變更 | 呼叫端 |
+| --- | --- | --- |
+| `GET /api/admin/purchases/arrival?collection=` 或 `?order=`（新增，唯讀） | 回可到貨收藏（編號、名稱、revision、持有份數）與相關訂單（編號、revision、狀態、可否改、預計新狀態、不可改原因） | 新頁 |
+| `POST /api/admin/purchases/arrival`（新增） | 一次寫入各收藏副本、狀態與訂單狀態；回副本與訂單結果 | 新頁 |
+| `POST /api/admin/purchases/entry` | `copy` 遇預購收藏回 `409 ARRIVAL_REQUIRED` | 登錄新購入頁 |
+| `evaluateCollectionProgress`、`readCollectionProgress` | 副本階段「等待到貨」增加動作 `arrival`，屬選做；其餘判定不變 | 五個收藏分頁 |
+| `writeCollectionCopy`、`update`、`writePurchase` | 不變 | — |
+
+### 12.2 規格
+
+1. **寫入**：每筆收藏依序：revision 事件與管理列（既有守衛）、狀態改「已收藏」並移除 `notes.owned`（只在 `notes` 為 JSON 物件時；其餘內容逐字不變）、新增一份副本、封膜與品況。同一收藏只增加一次 revision。只有當下仍為「預購中」、未封存、正式範圍才成立，否則整批不寫。
+2. **訂單**：同一 batch 內 `UPDATE … SET status, admin_revision+1`，條件為 `admin_managed=1`、revision 相符、狀態為已付款或部分收貨、未鎖定（與 `readPurchase` 同一組條件）。新狀態在 batch 內依寫入後的收藏狀態推算，不信任前端。任一被選訂單條件不符則整批不寫。`v2_purchase_*` 的金額、明細、分攤不得變動；不得寫 `v2_acquisitions`。
+3. **未付款**：不改狀態，結果頁提醒。取消、唯讀、含已刪除或封存收藏的訂單不列入可改，顯示原因。
+4. **冪等**：`v2_purchase_admin_commands`，命名空間 `purchase-arrival`；同鍵重送回原結果，不同內容衝突；回覆遺失可用原鍵重試。
+5. **上限**：一次 1～10 筆收藏；儲存前讀取往返 ≤4，不得逐筆讀取；批次陳述式數回報。
+6. **頁面**：每筆一張卡：名稱、語言、版本、封膜、品況（必填，可選未知）、這次有到（從訂單進入時可取消勾選）。總覽列：副本數、收藏狀態變化、訂單新狀態、尚缺項目。明細數量大於 1 時提醒其餘份數到副本頁新增。
+7. **結果**：列出每筆收藏與訂單連結；沒有採購的收藏提供「登錄採購（只補採購）」。
+8. **進度卡**：預購且無持有副本：副本階段仍為「等待到貨」，多一個選做動作「到貨」。主要動作：沒有採購時仍為「登錄採購」；已有採購時為「到貨」。五頁一致。
+9. **登錄新購入**：依 Q298；預購收藏選「再多一份」時前端也停用並說明，提供到貨連結。
+10. **入口**：進度卡、採購頁可編輯訂單詳細（含至少一筆預購收藏時）。側欄不新增。
+11. 授權、同源、限流、請求大小、離頁保護、鍵盤、`role=status`、44px、中英、375／768／1280；文字 SSR 輸出；錯誤顯示文字並附代碼。
+
+### 12.3 允許修改
+
+| 檔案 | 範圍 |
+| --- | --- |
+| 新增 `src/lib/purchase-arrival.ts`、`src/lib/purchase-arrival-controller.ts`、`src/pages/admin/purchases/arrival.astro`、`src/pages/api/admin/purchases/arrival.ts` | 全部 |
+| `src/lib/purchase-admin.ts`、`src/lib/purchase-admin-api.ts`、`src/lib/collection-copies.ts`、`src/lib/collection-v2-management.ts` | 只抽共用陳述式或鎖定條件；對外行為與既有 SQL 逐句不變 |
+| `src/lib/collection-progress.ts`、`src/components/admin/CollectionProgress.astro` | 第 8 點 |
+| `src/lib/purchase-entry.ts`、`src/lib/purchase-entry-controller.ts`、`src/pages/admin/purchases/entry.astro` | 第 9 點 |
+| `src/pages/admin/purchases/index.astro` | 第 10 點入口 |
+| `src/styles/admin-theme.css` | 必要時 |
+| 新增 `tests/purchase-arrival.test.ts`、`tests/purchase-arrival-browser.mjs`、`docs/WF2B-screenshots/`、本文件 §12.6 | 測試、截圖、回報 |
+| 既有測試 | 只准因本命令改變的斷言與資料準備，逐條列出 |
+
+不得修改：清點、分類、卡套、`bgg-*`、`notbgg-*`、`relation-admin.ts`、`public-*`、Migration、授權／middleware、`wrangler.json`、依賴。超出範圍停下回報。
+
+### 12.4 驗收
+
+| 編號 | 情境 |
+| --- | --- |
+| Y01 | 單筆與多筆到貨寫入正確；`notes` 為 null、純文字、JSON 有 `owned` 真／假、其他鍵，逐一核對；頁首口徑變為已收藏 |
+| Y02 | 每一句失敗注入都不留任何改變（收藏、事件、revision、副本、訂單、收據） |
+| Y03 | 同鍵重送、並行雙送、回覆遺失、同鍵不同內容、不同管理員 |
+| Y04 | 競態：讀取後被封存、改狀態、revision 變更、訂單被編輯、取消、鎖定、加入明細 |
+| Y05 | 訂單狀態：全到→完成、部分到→部分收貨、未付款不變、取消與唯讀不動、一收藏多訂單、一訂單多收藏、同收藏多行、訂單含已收藏項目 |
+| Y06 | 成本、分攤、明細、系列花費與公開頁在到貨前後：金額逐欄相同；狀態計入與否不因到貨改變 |
+| Y07 | 非預購、封存、測試範圍、已有副本的預購、0 與 11 筆、重複編號、缺封膜或品況皆拒絕 |
+| Y08 | 沒有採購的預購可到貨，結果提供補採購 |
+| Y09 | 進度卡：到貨前後、有無採購、五頁一致；第一批與 Q279 判定不變 |
+| Y10 | 登錄新購入：預購預設未到貨、`copy` 拒絕 `ARRIVAL_REQUIRED`、其他動作與 WF2-A 測試不變 |
+| Y11 | 未登入、非管理員、跨來源、限流、過大請求；讀取往返、列數、陳述式數（1 筆與 10 筆） |
+| Y12 | 中英、1280／768／375、鍵盤、44px、無水平溢出、焦點不被總覽列遮住 |
+
+基準：Node `--test-concurrency=4` 0 失敗（已知不穩定測試不得改斷言），`astro check` 0 錯誤。瀏覽器：新腳本、`purchase-entry`、`collection-progress`、`collection-create`、`admin-collection-detail`、`purchase-admin`。截圖：單筆、從訂單多筆、未付款、唯讀訂單、缺項、成功、進度卡到貨前後，1280／375 與英文 1280；以整頁高度的視窗擷取。
+
+### 12.5 限制
+
+不連網、不碰正式 D1、不提交、不推送、不部署；不用 worktree、`reset`、`checkout --`、`clean`、`stash`；不讀 `.env`、`.dev.vars`、`backups/`、`*.sql` 備份（`migrations/` 除外）；不跑 `npm run build`。使用者看截圖後才談提交。
+
+### 12.6 Codex 執行回報
+
+（待填）
