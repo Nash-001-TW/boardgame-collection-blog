@@ -15,6 +15,7 @@ export const adminNavigation = [
   ] },
   { id: 'purchases', zh: '採購', en: 'Purchasing', icon: 'cart', items: [
     { id: 'purchases', path: '/admin/purchases', zh: '採購管理', en: 'Purchase management', icon: 'cart' },
+    { id: 'purchase-entry', path: '/admin/purchases/entry', zh: '登錄新購入', en: 'Record a new purchase', icon: 'cart' },
   ] },
   { id: 'game-data', zh: '遊戲資料', en: 'Game data', icon: 'database', items: [
     { id: 'bgg', path: '/admin/bgg', zh: 'BGG 同步與快取', en: 'BGG sync & cache', icon: 'database' },

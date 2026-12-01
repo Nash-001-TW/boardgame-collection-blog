@@ -153,4 +153,75 @@
 
 ### 10.6 Codex 執行回報
 
-（待填）
+**2026-12-01（Asia/Taipei）｜WF2A-20261201-01**。從乾淨基準 `1086568` 開始。已實作版面 A 的單項登錄，包含正式範圍的 `new`、`copy`、`only`、固定整數台幣、重複確認，以及儲存後的收藏與採購連結。總覽與表單在可用高度充足時各佔一列，表單在自己的區域捲動。矮視窗的總覽接在表單末尾，讓小螢幕鍵盤開啟時仍能到達全部欄位。
+
+#### 檔案
+
+| 異動 | 檔案 | 內容 |
+| --- | --- | --- |
+| 新增 | `src/lib/purchase-entry.ts`、`src/pages/api/admin/purchases/entry.ts` | 共用現有請求檢查，於一個 D1 batch 內核對守衛、寫入及保存重播所需的三個編號。 |
+| 新增 | `src/pages/admin/purchases/entry.astro`、`src/lib/purchase-entry-controller.ts` | 中英 SSR 表單、三種品項、預購、分攤確認、離頁保護、原鍵重試及結果連結。 |
+| 新增 | `src/components/admin/GamePicker.astro`、`src/lib/game-picker-controller.ts` | 共用搜尋、BGG、NotBGG、已有收藏查詢及確認。 |
+| 修改 | `src/components/CollectionAdmin.astro`、`src/lib/collection-admin-controller.ts` | 接上共用元件與控制器，沿用原收藏表單。 |
+| 修改 | `src/lib/collection-v2-management.ts`、`src/lib/collection-copies.ts`、`src/lib/purchase-admin.ts`、`src/lib/purchase-admin-api.ts` | 抽用陳述式、遊戲身分查詢、收據、重複採購與授權檢查。 |
+| 修改 | `src/lib/admin-shell-controller.ts`、`src/pages/admin/purchases/index.astro`、`src/components/admin/CollectionProgress.astro` | 新增側欄與採購頁入口，更新進度卡登錄採購連結，預填對應收藏。 |
+| 修改 | `src/components/admin/PurchaseLine.astro`、`src/components/admin/CollectionPurchasesPanel.astro`、`src/pages/admin/purchases/index.astro` | 中英金額文案改為整數，台幣以元。 |
+| 新增 | `tests/purchase-entry-create.test.ts`、`tests/purchase-entry-browser.mjs`、[`docs/WF2A-screenshots/`](WF2A-screenshots/) | 資料庫、舊版 SQL 與 Edge 驗證。25 張合成資料截圖先寫入 repo 外新目錄，再複製入庫。 |
+| 修改 | 本文件 §10.6 | 檔案、驗收、效能與限制。 |
+
+刪除檔案為零。既有測試改動為零，所有既有斷言及資料準備照用。
+
+#### 驗收證據
+
+| 項目 | 本機證據 |
+| --- | --- |
+| X01 | SQLite 驗證 `new` 到手建副本及預購無副本、`copy` 只允許到手、`only` 兩種到貨狀態均可。拒絕未到貨建副本、缺封膜或品況、不建副本卻送品況，以及非 TWD，並逐案核對列數。 |
+| X02 | 對 NotBGG、已同步 BGG、`copy`、`only` 四種批次的每條 SQL 注入失敗。收藏、事件、管理列、副本及兩類收據、訂單、明細、分攤均回滾，並核對 BGG 身分與 `v2_acquisitions`。 |
+| X03 | 同鍵重送、並行新增副本、寫入成功後模擬遺失回覆、同鍵不同內容及兩位管理員共用鍵字串。Edge 另實際丟掉成功回覆，下一次使用完全相同的請求與鍵，訂單數只增加一筆。 |
+| X04 | 在讀取後、寫入前插入競態。封存收藏、變更 revision、換掉遊戲、封存 NotBGG、更新 BGG 已同步快取都使整批失敗。讀取後新增的重複採購觸發既有確認提醒。 |
+| X05 | 0、1、1500、1,000,000,000,000 元原樣讀回。負數、小數、空白、null 與超上限被拒。驗證訂單淨額、單價、分攤、採購頁成本與系列花費。 |
+| X06 | 既有提醒列出訂單及金額，確認後可存並可重播。新收藏另測已有收藏確認。Edge 驗證重複提示與確認流程。 |
+| X07 | 從 `git show 1086568` 載入三個原始服務，以同一組固定 UUID 和兩份 SQLite 資料逐句比對原始 SQL、位置參數及 batch 執行順序。涵蓋 NotBGG／BGG 新收藏、新增／編輯副本、新增／編輯採購，並以新版重播基準服務的收據。 |
+| X08 | 隔離 Miniflare 量測詳見下表。寫入前 2～3 次讀取，寫入一次 batch，回覆前一次讀取不可變收據。 |
+| X09 | 既有 `collection-create` Edge 腳本通過搜尋、BGG 結果不明保留鍵／明確失敗後換鍵、NotBGG 同名提示與建立、既有收藏鎖定、預購勾選及副本提醒。折疊表單及客製名稱保留由既有 `collection-progress` 與 `collection-create` 覆蓋。 |
+| X10 | SQLite 與 Edge 驗證預購副本階段顯示「等待到貨」，從進度卡進入新頁時預填 `only`，儲存後採購完成且副本仍等待到貨。既有五頁進度回歸通過。 |
+| X11 | 使用合成 Access 簽章及測試 binding，驗證未登入 401、非管理員 403、跨來源 403、限流 429、過大請求 413、測試範圍 404。 |
+| X12 | Edge 驗證中英 SSR、1280／768／375 CSS 像素、Tab 移動、44 px 按鈕、水平無溢出、總覽上方的焦點位置及離頁保護。各寬度導覽重新載入，擷取時核對版面及 PNG 寬度。 |
+
+#### D1 讀寫與驗證命令
+
+以下為隔離 Miniflare 的 `meta.rows_read`、`meta.rows_written`。新建樣本均有副本，既有收藏樣本的確認旗標為真。批內讀列包含寫入觸發器與 SQL 子查詢。
+
+| 動作 | 儲存前讀取往返／讀列 | 批次陳述式 | 批內讀列 | 批內寫列 | 回覆讀列 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `new`（NotBGG） | 2／1 | 15 | 129 | 39 | 3 |
+| `new`（同步 BGG） | 3／3 | 16 | 152 | 43 | 3 |
+| `copy` | 2／4 | 12 | 126 | 29 | 3 |
+| `only` | 2／4 | 6 | 78 | 16 | 2 |
+
+- 原版 `tsx` 在沙箱模組載入前回報 `uv_os_get_passwd returned ENOMEM`，原版載入器尚未執行測試驗證。改用 Node 24 內建 TypeScript 轉換與 repo 外的副檔名解析掛鉤。WF2-A 專屬測試 7／7 通過。
+- `npx --no-install astro check` 以停用遙測及 npm 離線模式執行，0 錯誤、0 警告。
+- Edge 使用 `D1_A3_EDGE_LOCAL_TEST_MODE=1`。WF2-A、`collection-create`、`collection-progress`、`admin-collection-detail`（74 項）、`purchase-admin`、`admin-shell`（9 項）通過。
+- 頂層 Node 測試以並行度 4 跑出 745／749 通過。四個失敗分別是 `d1-0023-review` 的既有時間欄位差異、原替代載入器缺少 JSON import attribute、`public-read-budget` 的本機 Miniflare `ECONNRESET`，以及 `relation-import-plan` B1-11 啟動原版 `tsx` 子程序時遇到 `ENOMEM`。隔離重跑後，`d1-0023-review` 通過，補上 JSON attribute 的臨時載入器也使 `game-detail-v2` 全數通過。`public-read-budget` 單獨重跑逾一分鐘無結果，已停止該輪。
+
+#### 未執行項目與疑問
+
+- 正式 D1、正式 Access 登入、正式 BGG 請求、Cloudflare 設定、正式 Migration 套用、建置、Git 提交與推送、部署及 Claude 審查均未執行。
+- 新收藏沿用舊的 JSON token 查詢。本表為單項合成資料規模，正式資料規模的列數尚未驗證。
+- 目前無規格疑問，截圖待人工審查。
+
+### 10.7 Claude 審查結論（2026-12-01，Asia/Taipei，本機，未提交）
+
+伺服器部分：一個 batch、守衛、冪等、競態與金額原樣存取符合規格；抽共用後既有三個服務的 SQL 與參數逐句比對相同；未寫 `v2_acquisitions`。未修改。
+
+前端修正：
+1. 單選鈕被後台共用樣式撐成全寬、文字擠成直排 → 照版面 A 改為卡片選項加說明，並加尺寸斷言。
+2. 總覽列原以固定高度內捲實作（頁面內另有捲軸、手機只剩半頁）→ 改為一般頁面捲動、總覽列黏在底部；高度不足 600px 時不黏；`scroll-padding` 避免遮住焦點。
+3. 「已有收藏」清單的「新增副本」連結會離開表單、輸入遺失且不記採購 → 在本頁改為「以這筆收藏登錄」：已到手選「再多一份」，未到貨選「只補採購」。新增收藏頁不變。
+4. 既有收藏查詢失敗後，伺服器要求確認時沒有可按的確認 → 重新查詢並顯示確認。
+5. 副本 revision 過期會一直失敗 → 清除選擇並提示重新選擇，輸入保留。
+6. 總覽列出尚缺項目；採購狀態標示是否計入成本；常見錯誤改為文字（附代碼）；實體副本與收藏資料標題樣式一致。
+
+驗證（原 tsx）：Codex 版 753／753；修正後第一輪 751／753（`notbgg-repository` 24 筆並行建立 ECONNRESET 與其父測試；該檔未修改，單獨重跑兩次 21／21），第二輪 753／753。`astro check` 0 錯誤 0 警告。瀏覽器 `purchase-entry`（含上述新情境）、`collection-create`、`collection-progress`、`admin-collection-detail`、`admin-collection-list`、`purchase-admin`、`admin-shell`、`sleeve-workflow` 通過。截圖 28 張，擷取時以整頁高度的視窗顯示全部欄位。
+
+限制：已到手時對「預購中」的既有收藏選「再多一份」會建立副本但不改收藏狀態，到貨流程由 WF2-B 處理。新收藏以 JSON token 查找（沿用既有作法），正式資料約 260 筆收藏時每句會掃描收藏表，未在正式規模量測。

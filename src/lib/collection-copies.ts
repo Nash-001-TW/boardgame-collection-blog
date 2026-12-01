@@ -62,30 +62,7 @@ export async function writeCollectionCopy(
     if(!current)throw new HttpError(404,'NOT_FOUND');
     if(current.archived_at)throw new HttpError(409,'ARCHIVED');
     if(current.revision!==revision)throw new HttpError(409,'COPY_STATE_CHANGED');
-    const statements=[
-        db.prepare(`INSERT INTO v2_collection_events(collection_item_id,revision,operation,actor) VALUES (?,?,'update',?)`)
-            .bind(collectionId,revision+1,actor),
-        db.prepare(`INSERT INTO v2_collection_management(collection_item_id,revision) VALUES (?,?)
-            ON CONFLICT(collection_item_id) DO UPDATE SET revision=excluded.revision`).bind(collectionId,revision+1),
-    ];
-    if(edit){
-        statements.push(db.prepare(`UPDATE v2_owned_copies SET copy_label=?,language_code=?,edition=?,updated_at=CURRENT_TIMESTAMP
-            WHERE id=? AND collection_item_id=? AND EXISTS (
-                SELECT 1 FROM v2_collection_items c WHERE c.id=v2_owned_copies.collection_item_id AND c.record_scope=?)
-            RETURNING id`).bind(fields.label,fields.language,fields.edition,copyId,collectionId,scope));
-    }else{
-        statements.push(db.prepare(`INSERT INTO v2_owned_copies(collection_item_id,copy_label,language_code,edition)
-            SELECT id,?,?,? FROM v2_collection_items WHERE id=? AND record_scope=? RETURNING id`)
-            .bind(fields.label,fields.language,fields.edition,collectionId,scope));
-    }
-    statements.push(db.prepare(`INSERT INTO v2_collection_copy_commands(request_key,request_hash,actor,copy_id)
-        VALUES (?,?,?,CASE WHEN changes()=1 THEN ${edit?'?':'last_insert_rowid()'} ELSE NULL END)`)
-        .bind(requestKey,requestHash,actor,...(edit?[copyId]:[])));
-    // The receipt points at the inserted copy once the revision and copy guards succeed.
-    if (seal !== undefined || trade !== undefined) statements.push(db.prepare(`UPDATE v2_owned_copies
-        SET seal_status=?,trade_condition=? WHERE id=(
-         SELECT copy_id FROM v2_collection_copy_commands WHERE request_key=?)`)
-        .bind(seal??'unknown',trade??'unknown',requestKey));
+    const statements=collectionCopyStatements(db,collectionId,scope,actor,revision,fields,requestKey,requestHash,edit,copyId,seal,trade);
     try{
         const result=await db.batch<{id:number}>(statements);
         return {copyId:result[2].results[0].id,replayed:false};
@@ -96,4 +73,38 @@ export async function writeCollectionCopy(
         }
         throw error;
     }
+}
+
+
+export function collectionCopyStatements(db:D1Database,collectionKey:number|string,scope:CollectionScope,actor:string,
+    revision:number,fields:{label:string|null;language:string|null;edition:string|null},requestKey:string,
+    requestHash:string,edit:boolean,copyId:number|null,seal?:unknown,trade?:unknown,
+){
+    const collection=typeof collectionKey==='string'
+        ? '(SELECT result_id FROM v2_purchase_admin_commands WHERE request_key=?)' : '?';
+    const statements=[
+        db.prepare(`INSERT INTO v2_collection_events(collection_item_id,revision,operation,actor) VALUES (${collection},?,'update',?)`)
+            .bind(collectionKey,revision+1,actor),
+        db.prepare(`INSERT INTO v2_collection_management(collection_item_id,revision) VALUES (${collection},?)
+            ON CONFLICT(collection_item_id) DO UPDATE SET revision=excluded.revision`).bind(collectionKey,revision+1),
+    ];
+    if(edit){
+        statements.push(db.prepare(`UPDATE v2_owned_copies SET copy_label=?,language_code=?,edition=?,updated_at=CURRENT_TIMESTAMP
+            WHERE id=? AND collection_item_id=${collection} AND EXISTS (
+                SELECT 1 FROM v2_collection_items c WHERE c.id=v2_owned_copies.collection_item_id AND c.record_scope=?)
+            RETURNING id`).bind(fields.label,fields.language,fields.edition,copyId,collectionKey,scope));
+    }else{
+        statements.push(db.prepare(`INSERT INTO v2_owned_copies(collection_item_id,copy_label,language_code,edition)
+            SELECT id,?,?,? FROM v2_collection_items WHERE id=${collection} AND record_scope=? RETURNING id`)
+            .bind(fields.label,fields.language,fields.edition,collectionKey,scope));
+    }
+    statements.push(db.prepare(`INSERT INTO v2_collection_copy_commands(request_key,request_hash,actor,copy_id)
+        VALUES (?,?,?,CASE WHEN changes()=1 THEN ${edit?'?':'last_insert_rowid()'} ELSE NULL END)`)
+        .bind(requestKey,requestHash,actor,...(edit?[copyId]:[])));
+    // The receipt points at the inserted copy once the revision and copy guards succeed.
+    if (seal !== undefined || trade !== undefined) statements.push(db.prepare(`UPDATE v2_owned_copies
+        SET seal_status=?,trade_condition=? WHERE id=(
+         SELECT copy_id FROM v2_collection_copy_commands WHERE request_key=?)`)
+        .bind(seal??'unknown',trade??'unknown',requestKey));
+    return statements;
 }

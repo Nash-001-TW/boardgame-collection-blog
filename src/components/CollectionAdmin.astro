@@ -1,5 +1,6 @@
 ---
-import { adminScopeLabel, adminStatusLabel, adminGameTypeLabel, adminSealLabel, adminTradeLabel } from '../lib/admin-labels';
+import GamePicker from './admin/GamePicker.astro';
+import { adminScopeLabel, adminStatusLabel, adminSealLabel, adminTradeLabel } from '../lib/admin-labels';
 import CollectionList from './admin/CollectionList.astro';
 import AdminLayout from '../layouts/AdminLayout.astro';
 import { collectionStatuses, createCopySeals, createCopyTrades, type CollectionHeader } from '../lib/collection-v2-management';
@@ -49,37 +50,7 @@ const detailError = detailStatus===400?t('資料範圍無效。','Invalid record
 <form data-relation-form><label>{t('目標身份（BGG:205637 或 NotBGG:000001）','Target identity (BGG:205637 or NotBGG:000001)')}<input name="target" required maxlength="40"/></label>
 <label>{t('關聯類型','Relation type')}<select name="relationType"><option value="accessory_for">{t('專用配件','Accessory for')}</option><option value="compatible_with">{t('相容配件','Compatible with')}</option></select></label><label>{t('管理備註（不公開）','Private relation notes')}<textarea name="notes" maxlength="3000"/></label><button data-save>{t('新增關聯','Add relation')}</button></form><div data-relation-list></div>
 </>:<>
-<div class:list={[create&&'create-card']}><section data-game-picker>{create && <h2>{t('遊戲','Game')}</h2>}{create ? <h3>{t('選擇既有遊戲','Choose an existing game')}</h3> : <h2>{t('選擇既有遊戲','Choose an existing game')}</h2>}<form data-picker-form><label>{t('名稱、BGG:ID 或 NotBGG:ID','Name, BGG:ID or NotBGG:ID')}<input name="q" type="search" maxlength="200"/></label><button>{t('搜尋','Search')}</button></form><div data-game-results></div>
-<p data-game-search-empty hidden>{t('找不到可用遊戲。','No available game.')} <a href={'/admin/bgg?lang='+lang}>{t('先到 BGG 同步輸入 BGG ID','Enter the BGG ID on the BGG sync page first')}</a></p>
-</section>
-{mode==='new' && <>
-<section id="collection-existing" data-existing tabindex="-1" hidden>
-  <p role="status" data-existing-status></p>
-  <p data-existing-guidance hidden>{t('同版本多一份用新增副本；不同版本可另建收藏。','Add a copy for another copy of the same edition. For a different edition, you can create another collection record.')}</p>
-  <ul data-existing-items></ul>
-  <template data-existing-version><ul data-existing-versions><li data-versions-more hidden>{t('另有其他版本','More versions')}</li></ul></template>
-  <button type="button" data-existing-override hidden>{t('仍要新增另一筆收藏','Create another collection record anyway')}</button>
-  <template data-existing-copy><a class="admin-kit-button" data-variant="primary">{t('新增副本','Add copy')}</a></template>
-</section>
-<details data-add-game>
-  <summary>{t('同步 BGG 或建立 NotBGG','Sync BGG or create a NotBGG game')}</summary>
-  <form data-bgg-create>
-    <h3>{t('以 BGG ID 同步','Sync by BGG ID')}</h3>
-    <label>BGG ID<input name="bggId" inputmode="numeric" pattern="[0-9]+" maxlength="10" required /></label>
-    <button>{t('同步並選取','Sync and select')}</button>
-  </form>
-  <form data-notbgg-create>
-    <h3>{t('建立 NotBGG 遊戲（BGG 沒有的遊戲）','Create a NotBGG game (not on BGG)')}</h3>
-    <label>{t('遊戲名稱','Game name')}<input name="name" maxlength="300" required /></label>
-    <label>{t('遊戲類型','Game type')}<select name="type">{['boardgame','boardgameexpansion','boardgameaccessory'].map(value=><option value={value}>{adminGameTypeLabel(value,en)}</option>)}</select></label>
-    <p data-notbgg-accessory hidden>{t('配件必須填寫分類。','Accessories require a category.')} <a href={'/admin/notbgg/new?lang='+lang}>{t('前往 NotBGG 建立配件','Create an accessory in NotBGG')}</a></p>
-    <p data-notbgg-duplicate role="status" hidden></p>
-    <button>{t('建立並選取','Create and select')}</button>
-  </form>
-  <a data-notbgg-edit hidden>{t('補完資料','Complete game details')}</a>
-</details>
-</>}</div>
-<p data-system></p><form data-collection-form class={edit?'admin-kit-panel admin-detail-panel':undefined}>
+<GamePicker {lang} {create}/><p data-system></p><form data-collection-form class={edit?'admin-kit-panel admin-detail-panel':undefined}>
 <div class:list={[create&&'create-card']}>{create && <h2>{t('基本資料','Basic information')}</h2>}
 <div class="fields">{(create ? fields.slice(0,1) : fields).map(([key,zh,english,type])=><label>{t(zh,english)}{key==='displayName'?' *':''}<input name={key} type={type} required={key==='displayName'} maxlength={type==='text'?300:undefined} min={type==='number'?0:undefined} max={key==='personalRating'?10:undefined} step={key==='personalRating'?'0.1':type==='number'?'1':undefined}/></label>)}
 <label>{t('擁有／收藏狀態','Acquisition status')}<select name="acquisitionStatus">{collectionStatuses.map(s=><option value={s} selected={s==='owned'}>{adminStatusLabel(s,en)}</option>)}</select></label>
@@ -112,14 +83,6 @@ const detailError = detailStatus===400?t('資料範圍無效。','Invalid record
   .create-card { margin-block: 1rem; padding: 1rem; border: 1px solid var(--border-soft); border-radius: var(--radius-md); background: var(--bg-surface); }
   .create-card h2 { margin: 0 0 .5rem; }
   details.create-card { padding-block: .25rem; }
-  [data-mode="new"] [data-picker-form] { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
-  [data-mode="new"] [data-picker-form] label { flex: 1 1 14rem; margin: 0; }
-  [data-existing-items] { display: grid; gap: .5rem; padding: 0; list-style: none; }
-  [data-existing-items] > :global(li) { display: grid; gap: .25rem; justify-items: start; padding: .75rem; border: 1px solid var(--border-soft); border-radius: var(--radius-sm); overflow-wrap: anywhere; }
-  [data-existing-items] :global(ul) { margin: 0; padding-inline-start: 1.25rem; }
   @media (max-width: 600px) { [data-mode="new"] [data-save] { inline-size: 100%; } }
   [data-mode="new"] [hidden] { display: none; }
-  [data-game-results] { display: flex; flex-wrap: wrap; gap: .5rem; }
-  [data-game-results] :global(button) { max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
-  [data-game-results] :global([data-game-synced]) { margin-inline-start: .5em; font-weight: 600; }
 </style>

@@ -27,8 +27,8 @@ const link=(changes:Record<string,string|null>)=>{const p=new URLSearchParams(pa
 <AdminLayout lang={lang} title={t('採購與已記錄成本','Purchases & recorded costs')}>
 <main id="editor-content" class="admin-page" data-purchase-admin data-lang={lang} data-status-names={JSON.stringify(labels)}>
  <h1>{t('採購與已記錄成本','Purchases & recorded costs')}</h1>
- <p>{t('所有金額使用整數最小貨幣單位（例如 TWD 分）。不換匯、不加總不同幣別、不匯入歷史價格。以下不是完整收藏總價。','All amounts are integer minor units (e.g. TWD cents). No currency conversion, mixed-currency sums or legacy price imports. These are not complete collection valuations.')}</p>
- <nav><a class="admin-button primary" href={link({new:'1',id:null,after:null})}>{t('新增採購','New purchase')}</a> <a href={link({new:null,id:null})}>{t('採購清單','Purchase list')}</a></nav>
+ <p>{t('金額使用整數，台幣以元。不換匯、不加總不同幣別、不匯入歷史價格。以下不是完整收藏總價。','Enter whole-number amounts, in dollars for TWD. No currency conversion, mixed-currency sums or legacy price imports. These are not complete collection valuations.')}</p>
+ <nav><a class="admin-button" href={'/admin/purchases/entry?lang='+lang}>{t('登錄新購入','Record a new purchase')}</a> <a class="admin-button primary" href={link({new:'1',id:null,after:null})}>{t('新增採購','New purchase')}</a> <a href={link({new:null,id:null})}>{t('採購清單','Purchase list')}</a></nav>
  <p role="status" aria-live="polite" tabindex="-1" data-purchase-status></p>
  {error&&<p role="alert">{error}</p>}
  {(creating||detail)&&!error&&<section class="purchase-panel">
@@ -44,7 +44,7 @@ const link=(changes:Record<string,string|null>)=>{const p=new URLSearchParams(pa
     <label>{t('分攤方式','Allocation method')}<select name="method"><option value="manual">{t('手動分攤（可保留未分攤額）','Manual (may remain incomplete)')}</option><option value="direct">{t('直接指定成本','Direct cost')}</option><option value="weighted">{t('按明細淨額比例分攤全部淨額','Allocate total proportionally to net line values')}</option></select></label>
     <label>{t('私人備註','Private notes')}<textarea name="notes" maxlength="3000">{String(order?.notes??'')}</textarea></label>
    </div>
-   <p>{t('商品金額為各明細「數量 × 單價 − 本項折扣」合計；淨支付額再加運費、稅費與費用，扣訂單折扣及退款。比例分攤以最大餘數法分配最後的最小貨幣單位。','Item subtotal is quantity × price − line discount. Net payment adds shipping, tax and fees, then subtracts order discount and refunds. Proportional allocation uses largest remainders for the final minor units.')}</p>
+   <p>{t('商品金額為各明細「數量 × 單價 − 本項折扣」合計；淨支付額再加運費、稅費與費用，扣訂單折扣及退款。比例分攤以最大餘數法分配最後的整數單位。','Item subtotal is quantity × price − line discount. Net payment adds shipping, tax and fees, then subtracts order discount and refunds. Proportional allocation uses largest remainders for the final whole units.')}</p>
    <div data-purchase-lines>{creating?<PurchaseLine lang={lang} collectionId={prefillId} collectionName={prefillName}/>:detail!.lines.map(line=><PurchaseLine lang={lang} row={line} existing allocated={detail!.allocations.filter(a=>a.purchase_order_line_id===line.id).reduce((sum,a)=>sum+Number(a.allocated_minor),0)}/>)}</div>
    <template data-line-template><PurchaseLine lang={lang}/></template>
    <button type="button" class="admin-button" data-add-line>{t('增加明細','Add line')}</button>

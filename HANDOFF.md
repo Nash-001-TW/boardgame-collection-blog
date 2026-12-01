@@ -539,3 +539,5 @@ node --import tsx --test tests/public-site-data.test.ts tests/public-site-sqlite
 - **2026-12-01（Asia/Taipei）｜移除收藏頁原始 JSON（本機，未提交、未部署）**：`CollectionAdmin.astro`、`collection-admin-controller.ts`；`admin-collection-detail-browser` 的「未重新載入」檢查改用進度卡副本清單。`astro check` 0 錯誤 0 警告；瀏覽器 detail／create／list／progress 通過；Node（並行 4）第一輪 745／746（`public-read-budget` 執行 112 秒、公開頁 503，單獨重跑通過）、第二輪 746／746。建立與更新時間、取得日期目前沒有其他畫面顯示。
 - **2026-12-01（Asia/Taipei）**：第二批 Q280～Q292 已採納（外幣一律記台幣實付）；移除原始 JSON 已獲截圖確認並授權本機提交；未推送、未部署。
 - **2026-12-01（Asia/Taipei）**：WF2-A 工作命令 `WF2A-20261201-01`（候選，尚未授權）與版面比較頁 docs/UI/WF2A-layout-options.html 已寫好，待選版面。此紀錄尚未提交。
+- **2026-12-01（Asia/Taipei）｜WF2A-20261201-01 審查（本機，未提交、未部署）**：Codex 完成、Claude 修正前端六項後重跑，Node（並行 4）753／753（前一輪 ECONNRESET 2 項），結論見 docs/workflow-batch2-plan-20261201.md §10.6～10.7；截圖待使用者確認。
+- **2026-12-01（Asia/Taipei）｜WF2A-20261201-01**：使用者確認截圖並授權本機提交（「可以，本機提交」）；未推送、未部署，未跑 `npm run build`。

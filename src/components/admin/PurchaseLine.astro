@@ -26,8 +26,8 @@ const selectedLabel=selectedName?`${selectedName} (#${selectedId})`:`#${selected
  </div>
  <label>{t('商品說明','Description')}<input name="description" required maxlength="200" value={String(row?.description??'')}/></label>
  <label>{t('數量','Quantity')}<input name="quantity" type="number" min="1" max="10000" step="1" required value={Number(row?.quantity??1)}/></label>
- <label>{t('單價（最小貨幣單位）','Unit price (minor units)')}<input name="price" type="number" min="0" max="1000000000000" step="1" required value={Number(row?.unit_price_minor??0)}/></label>
- <label>{t('本項折扣（最小貨幣單位）','Line discount (minor units)')}<input name="discount" type="number" min="0" step="1" required value={Number(row?.line_discount_minor??0)}/></label>
+ <label>{t('單價（整數，台幣以元）','Unit price (whole amount, in dollars for TWD)')}<input name="price" type="number" min="0" max="1000000000000" step="1" required value={Number(row?.unit_price_minor??0)}/></label>
+ <label>{t('本項折扣（整數，台幣以元）','Line discount (whole amount, in dollars for TWD)')}<input name="discount" type="number" min="0" step="1" required value={Number(row?.line_discount_minor??0)}/></label>
  <label>{t('直接／手動分攤成本（含共同費用）','Direct / manual allocated cost (including shared costs)')}<input name="allocated" type="number" min="0" step="1" required value={allocated}/></label>
  </div>
  {!existing&&<button type="button" class="admin-button" data-remove-line>{t('移除此新增明細','Remove new line')}</button>}

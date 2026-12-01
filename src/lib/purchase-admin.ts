@@ -4,9 +4,9 @@ import { purchaseCostStatusSql } from './purchase-status';
 export function purchaseInteger(value:unknown,min=0,max=1_000_000_000_000):number{
  if(typeof value!=='number'||!Number.isSafeInteger(value)||value<min||value>max)throw new HttpError(400,'INVALID_PURCHASE_INPUT');return value;
 }
-function text(value:unknown,max=1000):string{if(typeof value!=='string'||value.length>max||value.includes('\0'))throw new HttpError(400,'INVALID_PURCHASE_INPUT');return value.trim();}
+export function text(value:unknown,max=1000):string{if(typeof value!=='string'||value.length>max||value.includes('\0'))throw new HttpError(400,'INVALID_PURCHASE_INPUT');return value.trim();}
 export function purchaseDate(value:unknown):string|null{const date=text(value,10);if(!date)return null;const time=Date.parse(date+'T00:00:00Z');if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(time)||new Date(time).toISOString().slice(0,10)!==date)throw new HttpError(400,'INVALID_PURCHASE_INPUT');return date;}
-function fields(input:Record<string,unknown>,keys:string[]){if(Object.keys(input).some(key=>!keys.includes(key)))throw new HttpError(400,'UNKNOWN_FIELD');}
+export function fields(input:Record<string,unknown>,keys:string[]){if(Object.keys(input).some(key=>!keys.includes(key)))throw new HttpError(400,'UNKNOWN_FIELD');}
 async function digest(value:unknown){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value))))].map(n=>n.toString(16).padStart(2,'0')).join('');}
 
 /** Integer largest remainder allocation. Input order breaks ties deterministically. */
@@ -19,7 +19,7 @@ export function proportionalAllocation(total:number,weights:number[]):number[]{
  return rows.map(row=>Number(row.amount));
 }
 
-async function receipt(db:D1Database,actor:string,key:string|null,body:unknown,namespace:string){
+export async function receipt(db:D1Database,actor:string,key:string|null,body:unknown,namespace:string){
  if(!key||!/^[A-Za-z0-9_-]{8,128}$/.test(key))throw new HttpError(400,'INVALID_IDEMPOTENCY_KEY');
  const requestKey=await digest([namespace,actor,key]),hash=await digest(body);
  const replay=async()=>{const row=await db.prepare('SELECT request_hash,result_id FROM v2_purchase_admin_commands WHERE request_key=?').bind(requestKey).first<{request_hash:string;result_id:number}>();if(!row)return null;if(row.request_hash!==hash)throw new HttpError(409,'IDEMPOTENCY_CONFLICT');return {id:row.result_id,replayed:true};};
@@ -44,6 +44,57 @@ export class PurchaseDuplicateError extends HttpError {
 const duplicateFilter=`o.id<>? AND o.status<>'cancelled' AND EXISTS(
  SELECT 1 FROM v2_purchase_order_lines l WHERE l.purchase_order_id=o.id
  AND l.collection_item_id IN (SELECT value FROM json_each(?)))`;
+
+const purchaseOrderTarget='(SELECT result_id FROM v2_purchase_admin_commands WHERE request_key=?)';
+
+export function purchaseOrderStatement(db:D1Database,{reference,merchant,date,currency,subtotal,shipping,tax,fee,discount,refunded,status,notes}:{
+ reference:string;merchant:string;date:string|null;currency:string;subtotal:number;shipping:number;tax:number;
+ fee:number;discount:number;refunded:number;status:string;notes:string;
+}){
+ return db.prepare(`INSERT INTO v2_purchase_orders(order_reference,merchant_name,ordered_at,currency_code,item_subtotal_minor,shipping_minor,tax_minor,fee_minor,discount_minor,refunded_minor,status,notes,admin_managed,admin_revision)
+   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,1,1) RETURNING id`).bind(reference||null,merchant||null,date,currency,subtotal,shipping,tax,fee,discount,refunded,status,notes||null);
+}
+
+export function purchaseReceiptStatement(db:D1Database,requestKey:string,hash:string,actor:string,id:number,targets:string){
+ const checkArgs=[targets];
+ return db.prepare(`INSERT INTO v2_purchase_admin_commands(request_key,request_hash,actor,result_id)
+  VALUES(?,CASE WHEN changes()=1 AND EXISTS(SELECT 1 FROM v2_purchase_orders o WHERE ${duplicateFilter})
+  THEN NULL ELSE ? END,?,CASE WHEN changes()=1 THEN ${id?'?':'last_insert_rowid()'} ELSE NULL END)`)
+  .bind(requestKey,id,...checkArgs,hash,actor,...(id?[id]:[]));
+}
+
+export function purchaseLineStatements(db:D1Database,requestKey:string,lineNumber:number,
+ line:{description:string;quantity:number;price:number;discount:number},collectionKey:number|string,amount:number,method:string){
+ const target=purchaseOrderTarget;
+ const collection=typeof collectionKey==='string'?purchaseOrderTarget:'?';
+ return [
+  db.prepare(`INSERT INTO v2_purchase_order_lines(purchase_order_id,line_number,description,collection_item_id,quantity,unit_price_minor,line_discount_minor)
+   SELECT ${target},?,?,c.id,?,?,? FROM v2_collection_items c LEFT JOIN v2_collection_management m ON m.collection_item_id=c.id
+   WHERE c.id=${collection} AND m.archived_at IS NULL AND c.record_scope='production'
+   ON CONFLICT(purchase_order_id,line_number) DO UPDATE SET description=excluded.description,collection_item_id=excluded.collection_item_id,quantity=excluded.quantity,unit_price_minor=excluded.unit_price_minor,line_discount_minor=excluded.line_discount_minor RETURNING id`)
+   .bind(requestKey,lineNumber,line.description,line.quantity,line.price,line.discount,collectionKey),
+  // A line that fails collection eligibility must abort the whole order, not disappear silently.
+  db.prepare(`INSERT INTO v2_purchase_allocations(purchase_order_id,purchase_order_line_id,collection_item_id,allocated_minor,allocation_method)
+   VALUES(${target},CASE WHEN changes()=1 THEN (SELECT id FROM v2_purchase_order_lines WHERE purchase_order_id=${target} AND line_number=?) ELSE NULL END,${collection},?,?)`)
+   .bind(requestKey,requestKey,lineNumber,collectionKey,amount,method),
+ ];
+}
+
+export function purchaseCountStatement(db:D1Database,requestKey:string,actor:string,count:number){
+ const target=purchaseOrderTarget;
+ return db.prepare(`INSERT INTO v2_purchase_admin_commands(request_key,request_hash,actor,result_id)
+   SELECT ?,'guard',?,CASE WHEN (SELECT COUNT(*) FROM v2_purchase_allocations WHERE purchase_order_id=${target} AND purchase_order_line_id IS NOT NULL)=?
+   THEN ${target} ELSE NULL END`).bind(requestKey+':guard',actor,requestKey,count,requestKey);
+}
+
+export async function purchaseDuplicates(db:D1Database,id:number,targets:string){
+ const checkArgs=[targets];
+   const result=await db.prepare(`SELECT o.id,o.ordered_at date,o.merchant_name merchant,r.paid_minor amount,o.currency_code currency,o.status
+    FROM v2_purchase_orders o JOIN v2_purchase_order_reconciliation r ON r.purchase_order_id=o.id
+    WHERE ${duplicateFilter} ORDER BY o.id`).bind(id,...checkArgs).all<DuplicatePurchase>();
+   if(!result.success)throw new HttpError(503,'DATABASE_UNAVAILABLE');
+   return new PurchaseDuplicateError(result.results);
+}
 
 export async function writePurchase(db:D1Database,actor:string,key:string|null,body:Record<string,unknown>){
  fields(body,['id','revision','date','merchant','reference','currency','shipping','tax','fee','discount','refunded','status','notes','method','lines','confirmDuplicate']);
@@ -93,44 +144,26 @@ export async function writePurchase(db:D1Database,actor:string,key:string|null,b
 
  }else{
   // The source receipt is inserted immediately after this row; no ID guessing and no copy creation.
-  statements.push(db.prepare(`INSERT INTO v2_purchase_orders(order_reference,merchant_name,ordered_at,currency_code,item_subtotal_minor,shipping_minor,tax_minor,fee_minor,discount_minor,refunded_minor,status,notes,admin_managed,admin_revision)
-   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,1,1) RETURNING id`).bind(reference||null,merchant||null,date,currency,Number(subtotal),shipping,tax,fee,discount,refunded,String(status),notes||null));
+  statements.push(purchaseOrderStatement(db,{reference,merchant,date,currency,subtotal:Number(subtotal),shipping,tax,fee,discount,refunded,status:String(status),notes}));
  }
  const checkArgs=[JSON.stringify(checksDuplicates?duplicateTargets:[])];
  // The previous statement reserves the order and checks its revision. Use a different
  // NOT NULL column for duplicate confirmation so a stale revision takes precedence.
- statements.push(db.prepare(`INSERT INTO v2_purchase_admin_commands(request_key,request_hash,actor,result_id)
-  VALUES(?,CASE WHEN changes()=1 AND EXISTS(SELECT 1 FROM v2_purchase_orders o WHERE ${duplicateFilter})
-  THEN NULL ELSE ? END,?,CASE WHEN changes()=1 THEN ${id?'?':'last_insert_rowid()'} ELSE NULL END)`)
-  .bind(command.requestKey,id,...checkArgs,command.hash,actor,...(id?[id]:[])));
+ statements.push(purchaseReceiptStatement(db,command.requestKey,command.hash,actor,id,checkArgs[0]));
  if(id)statements.push(db.prepare('DELETE FROM v2_purchase_allocations WHERE purchase_order_id=?').bind(id));
  const target='(SELECT result_id FROM v2_purchase_admin_commands WHERE request_key=?)';
  if(id)statements.push(db.prepare(`UPDATE v2_purchase_orders SET order_reference=?,merchant_name=?,ordered_at=?,currency_code=?,item_subtotal_minor=?,shipping_minor=?,tax_minor=?,fee_minor=?,discount_minor=?,refunded_minor=?,status=?,notes=?,updated_at=CURRENT_TIMESTAMP WHERE id=${target}`)
   .bind(reference||null,merchant||null,date,currency,Number(subtotal),shipping,tax,fee,discount,refunded,String(status),notes||null,command.requestKey));
  for(const [index,line] of lines.entries()){
-  statements.push(db.prepare(`INSERT INTO v2_purchase_order_lines(purchase_order_id,line_number,description,collection_item_id,quantity,unit_price_minor,line_discount_minor)
-   SELECT ${target},?,?,c.id,?,?,? FROM v2_collection_items c LEFT JOIN v2_collection_management m ON m.collection_item_id=c.id
-   WHERE c.id=? AND m.archived_at IS NULL AND c.record_scope='production'
-   ON CONFLICT(purchase_order_id,line_number) DO UPDATE SET description=excluded.description,collection_item_id=excluded.collection_item_id,quantity=excluded.quantity,unit_price_minor=excluded.unit_price_minor,line_discount_minor=excluded.line_discount_minor RETURNING id`)
-   .bind(command.requestKey,index+1,line.description,line.quantity,line.price,line.discount,line.collectionId));
-  // A line that fails collection eligibility must abort the whole order, not disappear silently.
-  statements.push(db.prepare(`INSERT INTO v2_purchase_allocations(purchase_order_id,purchase_order_line_id,collection_item_id,allocated_minor,allocation_method)
-   VALUES(${target},CASE WHEN changes()=1 THEN (SELECT id FROM v2_purchase_order_lines WHERE purchase_order_id=${target} AND line_number=?) ELSE NULL END,?,?,?)`)
-   .bind(command.requestKey,command.requestKey,index+1,line.collectionId,amounts[index],String(method)));
+  statements.push(...purchaseLineStatements(db,command.requestKey,index+1,line,line.collectionId,amounts[index],String(method)));
   // NULL line FK is permitted by the old schema, so enforce our line count and reference at commit.
  }
- statements.push(db.prepare(`INSERT INTO v2_purchase_admin_commands(request_key,request_hash,actor,result_id)
-   SELECT ?,'guard',?,CASE WHEN (SELECT COUNT(*) FROM v2_purchase_allocations WHERE purchase_order_id=${target} AND purchase_order_line_id IS NOT NULL)=?
-   THEN ${target} ELSE NULL END`).bind(command.requestKey+':guard',actor,command.requestKey,lines.length,command.requestKey));
+ statements.push(purchaseCountStatement(db,command.requestKey,actor,lines.length));
  try{await db.batch(statements);const saved=await command.replay();return {id:saved!.id,replayed:false};}
  catch(error){
   const saved=await command.replay();if(saved)return saved;
   if(/NOT NULL constraint failed: v2_purchase_admin_commands\.request_hash/i.test(String(error))){
-   const result=await db.prepare(`SELECT o.id,o.ordered_at date,o.merchant_name merchant,r.paid_minor amount,o.currency_code currency,o.status
-    FROM v2_purchase_orders o JOIN v2_purchase_order_reconciliation r ON r.purchase_order_id=o.id
-    WHERE ${duplicateFilter} ORDER BY o.id`).bind(id,...checkArgs).all<DuplicatePurchase>();
-   if(!result.success)throw new HttpError(503,'DATABASE_UNAVAILABLE');
-   throw new PurchaseDuplicateError(result.results);
+   throw await purchaseDuplicates(db,id,checkArgs[0]);
   }
   if(/constraint|allocation|order net/i.test(String(error)))throw new HttpError(409,'PURCHASE_STATE_CHANGED');
   throw error;

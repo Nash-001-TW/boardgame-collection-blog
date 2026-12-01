@@ -217,6 +217,41 @@ export function isCreateCopyCondition(seal: unknown, trade: unknown): boolean {
   && (trade === undefined || createCopyTrades.some(value => value === trade));
 }
 
+export function collectionBggStatement(db:D1Database,bggId:number,name:string,type:string){
+ return db.prepare("INSERT INTO v2_games(bgg_id,primary_name,game_type,catalog_source) VALUES (?,?,?,'bgg') ON CONFLICT(bgg_id) DO NOTHING").bind(bggId,name,type);
+}
+
+export function collectionCreateStatements(db:D1Database,data:CollectionInput,
+ {gameSql,gameArg,type,scope,actor,key,fingerprint,createCopy,seal,trade}:{
+ gameSql:string;gameArg:number;type:string;scope:CollectionScope;actor:string;key:string;
+ fingerprint:string;createCopy:boolean;seal?:unknown;trade?:unknown;
+ }) {
+ const statements:D1PreparedStatement[]=[];
+  const token=crypto.randomUUID(); // private, transaction-local lookup; never a public identity
+  statements.push(db.prepare(`INSERT INTO v2_collection_items(game_id,display_name,item_type,acquisition_status,wishlist,notes,record_scope) VALUES ((${gameSql}),?,?,?,?,?,?)`).bind(gameArg,data.displayName,type,data.acquisitionStatus,Number(data.wishlist),JSON.stringify({...personal(data),d5_create_token:token}),scope));
+  const item=`(SELECT id FROM v2_collection_items WHERE json_valid(notes) AND json_extract(notes,'$.d5_create_token')=?)`;
+  statements.push(db.prepare(`INSERT INTO v2_collection_events(collection_item_id,revision,operation,actor) VALUES (${item},1,'create',?)`).bind(token,actor));
+  statements.push(db.prepare(`INSERT INTO v2_collection_management(collection_item_id,revision,request_key,request_hash) VALUES (${item},1,?,?)`).bind(token,key,fingerprint));
+  if(createCopy){statements.push(db.prepare(`INSERT INTO v2_owned_copies(collection_item_id,language_code,edition) VALUES (${item},?,?)`).bind(token,data.language,data.edition));
+   statements.push(db.prepare(`UPDATE v2_collection_management SET managed_copy_id=last_insert_rowid() WHERE collection_item_id=${item}`).bind(token));
+   // Use UPDATE so the existing seal-status trigger also validates newly created copies.
+   if (seal !== undefined || trade !== undefined) statements.push(db.prepare(`UPDATE v2_owned_copies
+    SET seal_status=?,trade_condition=? WHERE id=(
+     SELECT managed_copy_id FROM v2_collection_management WHERE request_key=?)`)
+    .bind(seal??'unknown',trade??'unknown',key));
+  }
+ return statements;
+}
+
+export function collectionIdentitySql(source:GameRef['source']) {
+ return source === 'bgg'
+   ? `SELECT id FROM v2_games WHERE bgg_id=?
+      UNION SELECT n.game_id FROM notbgg_bgg_links l JOIN notbgg_games n ON n.seq=l.seq
+      WHERE l.status='linked' AND l.candidate_bgg_id=?`
+   : `SELECT game_id AS id FROM notbgg_games WHERE seq=?
+      UNION SELECT bgg_game_id FROM notbgg_bgg_links WHERE status='linked' AND seq=?`;
+}
+
 export class CollectionV2Writer {
  constructor(private db:D1Database){}
  async list(scope:CollectionScope,after=0,limit=20){scopeCheck(scope);if(!Number.isSafeInteger(after)||after<0||!Number.isInteger(limit)||limit<1||limit>100)throw new CollectionWriteError('VALIDATION');return (await this.db.prepare(`SELECT c.id,c.display_name,c.item_type,c.acquisition_status,c.record_scope,m.archived_at,COALESCE(m.revision,0) revision,n.seq notbgg_seq,n.archived_at source_archived FROM v2_collection_items c LEFT JOIN v2_collection_management m ON m.collection_item_id=c.id LEFT JOIN notbgg_games n ON n.game_id=c.game_id WHERE c.record_scope=? AND c.id>? ORDER BY c.id LIMIT ?`).bind(scope,after,limit).all()).results;}
@@ -571,12 +606,7 @@ export class CollectionV2Writer {
 
  async existing(ref: GameRef, scope: CollectionScope) {
   const identity = ref.source === 'bgg' ? ref.bggId : Number(ref.notBggId.slice(7));
-  const games = ref.source === 'bgg'
-   ? `SELECT id FROM v2_games WHERE bgg_id=?
-      UNION SELECT n.game_id FROM notbgg_bgg_links l JOIN notbgg_games n ON n.seq=l.seq
-      WHERE l.status='linked' AND l.candidate_bgg_id=?`
-   : `SELECT game_id AS id FROM notbgg_games WHERE seq=?
-      UNION SELECT bgg_game_id FROM notbgg_bgg_links WHERE status='linked' AND seq=?`;
+  const games = collectionIdentitySql(ref.source);
   const result = await this.db.prepare(`WITH matches AS (
    SELECT c.id, c.display_name, c.acquisition_status
    FROM (${games}) AS g
@@ -639,21 +669,9 @@ export class CollectionV2Writer {
   if(ref.source==='bgg'){
    const g=getGames().find(g=>g.bggId===ref.bggId&&g.bgg) ?? await readSyncedBggGame(this.db,ref.bggId);if(!g)throw new CollectionWriteError('INVALID_REFERENCE');
    type=getCatalogGameType(g.bgg!.gameType);
-   statements.push(this.db.prepare("INSERT INTO v2_games(bgg_id,primary_name,game_type,catalog_source) VALUES (?,?,?,'bgg') ON CONFLICT(bgg_id) DO NOTHING").bind(g.bggId,g.name,type));gameSql='SELECT id FROM v2_games WHERE bgg_id=?';gameArg=ref.bggId;
+   statements.push(collectionBggStatement(this.db,g.bggId,g.name,type));gameSql='SELECT id FROM v2_games WHERE bgg_id=?';gameArg=ref.bggId;
   }else{const n=await this.db.prepare('SELECT game_id,type FROM notbgg_games WHERE seq=? AND archived_at IS NULL').bind(Number(ref.notBggId.slice(7))).first<{game_id:number;type:string}>();if(!n)throw new CollectionWriteError('INVALID_REFERENCE');type=n.type==='boardgame'?'base':n.type==='boardgameexpansion'?'expansion':'accessory';gameSql='SELECT game_id FROM notbgg_games WHERE seq=? AND archived_at IS NULL';gameArg=Number(ref.notBggId.slice(7));}
-  const token=crypto.randomUUID(); // private, transaction-local lookup; never a public identity
-  statements.push(this.db.prepare(`INSERT INTO v2_collection_items(game_id,display_name,item_type,acquisition_status,wishlist,notes,record_scope) VALUES ((${gameSql}),?,?,?,?,?,?)`).bind(gameArg,data.displayName,type,data.acquisitionStatus,Number(data.wishlist),JSON.stringify({...personal(data),d5_create_token:token}),scope));
-  const item=`(SELECT id FROM v2_collection_items WHERE json_valid(notes) AND json_extract(notes,'$.d5_create_token')=?)`;
-  statements.push(this.db.prepare(`INSERT INTO v2_collection_events(collection_item_id,revision,operation,actor) VALUES (${item},1,'create',?)`).bind(token,context.actor));
-  statements.push(this.db.prepare(`INSERT INTO v2_collection_management(collection_item_id,revision,request_key,request_hash) VALUES (${item},1,?,?)`).bind(token,key,fingerprint));
-  if(context.createCopy){statements.push(this.db.prepare(`INSERT INTO v2_owned_copies(collection_item_id,language_code,edition) VALUES (${item},?,?)`).bind(token,data.language,data.edition));
-   statements.push(this.db.prepare(`UPDATE v2_collection_management SET managed_copy_id=last_insert_rowid() WHERE collection_item_id=${item}`).bind(token));
-   // Use UPDATE so the existing seal-status trigger also validates newly created copies.
-   if (seal !== undefined || trade !== undefined) statements.push(this.db.prepare(`UPDATE v2_owned_copies
-    SET seal_status=?,trade_condition=? WHERE id=(
-     SELECT managed_copy_id FROM v2_collection_management WHERE request_key=?)`)
-    .bind(seal??'unknown',trade??'unknown',key));
-  }
+  statements.push(...collectionCreateStatements(this.db,data,{gameSql,gameArg,type,scope,actor:context.actor,key,fingerprint,createCopy:context.createCopy,seal,trade}));
   try{await this.db.batch(statements);}catch{
    const replay=await this.db.prepare('SELECT collection_item_id,request_hash FROM v2_collection_management WHERE request_key=?').bind(key).first<{collection_item_id:number;request_hash:string}>();
    if(replay){if(replay.request_hash!==fingerprint)throw new CollectionWriteError('IDEMPOTENCY_CONFLICT');return {collectionId:replay.collection_item_id,replayed:true};}throw new CollectionWriteError('STORAGE');

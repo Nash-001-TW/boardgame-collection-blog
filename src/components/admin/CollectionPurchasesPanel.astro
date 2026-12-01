@@ -70,7 +70,7 @@ const manageSeries = t('管理收藏組合關係', 'Manage collection relationsh
     {data ? <>
         <section class="admin-kit-panel">
             <h2>{t('此收藏的已記錄成本', 'Recorded costs for this collection')}</h2>
-            <p>{t('只計採購分攤，不含歷史價格與維修費。金額依幣別以整數最小貨幣單位顯示。', 'Includes purchase allocations only, excluding historical prices and repair costs. Amounts are shown in integer minor units by currency.')}</p>
+            <p>{t('只計採購分攤，不含歷史價格與維修費。金額依幣別以整數顯示，台幣以元。', 'Includes purchase allocations only, excluding historical prices and repair costs. Amounts are shown as whole numbers by currency, in dollars for TWD.')}</p>
             {costs.length ? <ul>
                 {costs.map(row => <li>{String(row.currency_code)} · {String(row.allocated_minor)}</li>)}
             </ul> : <p>{t('尚無已記錄成本。', 'No recorded costs yet.')}</p>}
@@ -88,8 +88,8 @@ const manageSeries = t('管理收藏組合關係', 'Manage collection relationsh
             <p><a href={seriesRelationsLink(collectionId)}>{manageSeries}</a></p>
         </> : <>
             <p>{t(
-                '只計已付款、部分收貨與完成訂單的採購分攤。金額依幣別列出最小貨幣單位，無匯率換算。合計排除維修等其他費用、卡套金額與另列的共用禮包。',
-                'Includes purchase allocations from paid, partially received and completed orders. Amounts are in minor units by currency, with no conversion. Repairs, sleeve costs and separately listed shared bundles are excluded.',
+                '只計已付款、部分收貨與完成訂單的採購分攤。金額依幣別以整數列出，台幣以元，無匯率換算。合計排除維修等其他費用、卡套金額與另列的共用禮包。',
+                'Includes purchase allocations from paid, partially received and completed orders. Amounts are listed as whole numbers by currency, in dollars for TWD, with no conversion. Repairs, sleeve costs and separately listed shared bundles are excluded.',
             )}</p>
             <h3>{t('成員', 'Members')}</h3>
             <table class="admin-series-table" role="table" aria-label={t('系列成員', 'Series members')}>
@@ -152,7 +152,7 @@ const manageSeries = t('管理收藏組合關係', 'Manage collection relationsh
         <section class="admin-kit-panel">
             <h2>{t('相關訂單', 'Related orders')}</h2>
             {data.orders.length ? <>
-                <p>{t('以下為整筆訂單金額，以整數最小貨幣單位顯示。', 'Amounts below are for whole orders, in integer minor units.')}</p>
+                <p>{t('以下為整筆訂單金額，以整數顯示，台幣以元。', 'Amounts below are for whole orders, shown as whole numbers and in dollars for TWD.')}</p>
                 <ul class="admin-collection-purchase-orders">
                     {data.orders.map(row => <li>
                         <h3><a href={purchaseLink({ id: String(row.id) })}>#{String(row.id)}{row.order_reference ? ' · ' + String(row.order_reference) : ''}</a></h3>

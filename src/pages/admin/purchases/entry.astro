@@ -1,0 +1,173 @@
+---
+import AdminLayout from '../../../layouts/AdminLayout.astro';
+import GamePicker from '../../../components/admin/GamePicker.astro';
+import { createCopySeals, createCopyTrades } from '../../../lib/collection-v2-management';
+import { adminSealLabel, adminTradeLabel } from '../../../lib/admin-labels';
+import { purchaseCountsTowardCost } from '../../../lib/purchase-status';
+export const prerender=false;
+const params=Astro.url.searchParams, en=params.get('lang')==='en', lang=en?'en':'zh-TW';
+const t=(zh:string,english:string)=>en?english:zh;
+const testScope=params.has('scope')&&params.get('scope')!=='production';
+if(testScope)Astro.response.status=404;
+const requested=params.get('collection')??'';
+const collection=/^[1-9]\d*$/.test(requested)&&Number.isSafeInteger(Number(requested))?requested:'';
+const title=t('登錄新購入','Record a new purchase');
+const statuses=[
+ ['open',t('未付款／待處理','Open / pending')],['paid',t('已付款','Paid')],
+ ['partially_received',t('部分收貨','Partially received')],['completed',t('完成','Completed')],
+ ['cancelled',t('取消','Cancelled')],
+];
+---
+<AdminLayout {lang} {title}>
+<main id="editor-content" class="admin-page" data-purchase-entry data-lang={lang} data-prefill={collection}
+ data-working={t('處理中…','Working…')} data-unavailable={t('服務暫時無法使用','Service unavailable')}
+ data-select-game={t('請選擇既有遊戲','Choose an existing game')} data-select-collection={t('請先選擇收藏。','Select a collection first.')}
+ data-no-results={t('找不到符合的收藏。','No matching collections.')}
+ data-unknown={t('無法確認儲存結果。請保留表單並以相同內容重試。','The save outcome is unknown. Keep the form and retry with the same values.')}
+ data-saved={t('已儲存。','Saved.')} data-owned={t('已收藏','Owned')} data-preordered={t('預購中','Preordered')}
+ data-no-copy={t('無新增副本','No new copy')} data-one-copy={t('新增一份副本','One new copy')}
+ data-miss-game={t('遊戲','game')} data-miss-name={t('收藏名稱','collection name')} data-miss-confirm={t('確認是否另建收藏','confirm a separate record')}
+ data-miss-collection={t('既有收藏','existing collection')} data-miss-amount={t('台幣實付金額','TWD amount paid')}
+ data-miss-seal={t('封膜狀態','seal status')} data-miss-trade={t('取得時品況','condition')} data-miss-duplicate={t('確認重複採購','confirm the repeated purchase')}
+ data-use-existing={t('以這筆收藏登錄','Use this collection')} data-separator={t('、',', ')}
+ data-error-existing={t('此遊戲已有收藏，請在上方確認是否另建。','This game already has a collection record. Confirm above whether to create another.')}
+ data-error-changed={t('資料已被更改，請重新選擇收藏或遊戲後再儲存。輸入內容已保留。','The record changed. Select the collection or game again, then save. Your input is kept.')}
+ data-error-archived={t('此收藏已封存，無法登錄。','This collection is archived.')}
+ data-error-reference={t('找不到可用的遊戲或收藏，請重新選擇。','The game or collection is unavailable. Select it again.')}
+ data-error-duplicate={t('同一收藏已有採購，請勾選確認後再儲存。','This collection already has a purchase. Confirm it, then save.')}
+ data-error-busy={t('操作過於頻繁，請稍後再試。','Too many requests. Try again shortly.')}
+ data-existing-record={t('既有收藏','Existing collection')} data-new-record={t('新收藏','New collection')}
+>
+ <h1>{title}</h1>
+ {testScope?<p role="alert">{t('此頁僅供正式範圍使用。','This page is available for production records only.')}</p>:<>
+ <p class="entry-intro">{t('一次儲存收藏、副本與採購。儲存後會列出下一步。','Save the collection record, copy and purchase together. Next steps appear after saving.')}</p>
+ <p tabindex="-1" role="status" aria-live="polite" data-entry-status></p>
+ <div data-entry-result hidden tabindex="-1">
+  <a data-entry-collection>{t('查看收藏進度','View collection progress')}</a>
+  <a data-entry-order>{t('查看採購','View purchase')}</a>
+  <a href={'?lang='+lang}>{t('再登錄一筆','Record another purchase')}</a>
+ </div>
+ <div data-entry-work>
+ <div class="entry-content">
+ <div data-entry-game hidden={!!collection}>
+  <GamePicker {lang} create/>
+  <p data-entry-picked hidden><strong>{t('已選擇遊戲','Selected game')}</strong> · <span></span></p>
+  <p>{t('同步 BGG 或建立 NotBGG 是獨立操作。取消登錄後，已建立的遊戲資料仍會保留。','Syncing BGG or creating a NotBGG game is a separate action. Saved game data remains if you cancel this purchase.')}</p>
+ </div>
+ <form id="purchase-entry-form" data-entry-form>
+  <section class="purchase-panel">
+   <h2>{t('這次買的是','What did you buy?')}</h2>
+   <fieldset class="entry-choices" aria-label={t('品項動作','Item action')}>
+    <label><input type="radio" name="action" value="new" checked={!collection}/><span>{t('新的收藏','New collection record')}<small>{t('第一次登錄這款，或不同版本','First record of this game, or a different edition')}</small></span></label>
+    <label><input type="radio" name="action" value="copy"/><span>{t('既有收藏，再多一份','Add a copy to an existing collection')}<small>{t('同版本再買一份，須已到手','Another copy of the same edition, already received')}</small></span></label>
+    <label><input type="radio" name="action" value="only" checked={!!collection}/><span>{t('只補採購紀錄','Record the purchase only')}<small>{t('不新增收藏與副本','No new record or copy')}</small></span></label>
+   </fieldset>
+   <fieldset data-entry-existing hidden={!collection} disabled={!collection}>
+    <legend>{t('選擇既有收藏','Choose a collection record')}</legend>
+    <label>{t('收藏名稱或 ID','Collection name or ID')}<input type="search" maxlength="200" data-entry-query value={collection}/></label>
+    <button type="button" data-entry-search>{t('搜尋收藏','Search collections')}</button>
+    <div data-entry-matches></div>
+    <p role="status" data-entry-selection></p>
+   </fieldset>
+  </section>
+  <section class="purchase-panel">
+   <h2>{t('訂單','Order')}</h2>
+   <fieldset class="entry-choices" aria-label={t('到貨狀態','Delivery status')}>
+    <label><input type="radio" name="received" value="yes" checked/><span>{t('已到手','Received')}<small>{t('可建立實體副本','A physical copy can be created')}</small></span></label>
+    <label><input type="radio" name="received" value="no"/><span>{t('未到貨／預購','Awaiting delivery / preorder')}<small>{t('不建副本，到貨時再登錄','No copy until it arrives')}</small></span></label>
+   </fieldset>
+   <div class="fields">
+    <label>{t('採購日期','Purchase date')}<input name="date" type="date"/></label>
+    <label>{t('商店','Merchant')}<input name="merchant" maxlength="200"/></label>
+    <label>{t('採購狀態','Purchase status')}<select name="status">{statuses.map(([code,label])=><option value={code} selected={code==='paid'}>{label} · {purchaseCountsTowardCost(code)?t('計入成本','Included in cost'):t('不計入成本','Excluded from cost')}</option>)}</select></label>
+    <label>{t('台幣實付金額（元，整數）','Amount paid (whole TWD)')}<input name="amount" type="number" min="0" max="1000000000000" step="1" required/></label>
+   </div>
+   <p>{t('外幣購買同樣填台幣實付金額。原幣金額與匯率可寫在私人備註。','Enter the TWD amount paid for foreign-currency purchases. You can record the original amount and exchange rate in private notes.')}</p>
+  </section>
+  <fieldset class="purchase-panel" data-entry-new hidden={!!collection} disabled={!!collection}>
+   <legend>{t('收藏資料','Collection details')}</legend>
+   <label>{t('收藏名稱','Collection name')}<input name="displayName" maxlength="300" required/></label>
+   <p>{t('收藏狀態','Collection status')} · <span data-entry-acquisition>{t('已收藏','Owned')}</span></p>
+   <label data-entry-copy-choice><input name="createCopy" type="checkbox" checked/>{t('建立實體副本','Create a physical copy')}</label>
+  </fieldset>
+  <fieldset class="purchase-panel fields" data-entry-copy hidden={!!collection} disabled={!!collection}>
+   <legend>{t('實體副本','Physical copy')}</legend>
+   <label>{t('語言','Language')}<input name="language" maxlength="40"/></label>
+   <label>{t('版本','Edition')}<input name="edition" maxlength="300"/></label>
+   <label>{t('封膜狀態','Seal status')}<select name="seal" required><option value="">{t('請選擇','Choose…')}</option>{createCopySeals.map(value=><option {value}>{adminSealLabel(value,en)}</option>)}</select></label>
+   <label>{t('取得時品況','Condition at acquisition')}<select name="trade" required><option value="">{t('請選擇','Choose…')}</option>{createCopyTrades.map(value=><option {value}>{adminTradeLabel(value,en)}</option>)}</select></label>
+  </fieldset>
+  <details class="purchase-panel">
+   <summary>{t('其他（選填）','Other details (optional)')}</summary>
+   <label>{t('訂單編號','Order reference')}<input name="reference" maxlength="200"/></label>
+   <label>{t('私人備註','Private notes')}<textarea name="notes" maxlength="3000"></textarea></label>
+   <label data-entry-comment hidden={!!collection}>{t('個人評論','Personal comment')}<textarea name="comment" maxlength="10000"></textarea></label>
+  </details>
+  <section class="purchase-panel" data-entry-duplicate hidden>
+   <h2>{t('已有相關採購','Existing purchases')}</h2>
+   <ul data-entry-duplicates></ul>
+   <label><input type="checkbox" name="confirmDuplicate"/>{t('我確認要再登錄一筆採購','I confirm that I want to record another purchase')}</label>
+  </section>
+ </form>
+ </div>
+  <section class="purchase-panel entry-overview">
+   <div>
+   <h2>{t('儲存前確認','Review before saving')}</h2>
+   <p data-entry-summary></p>
+   <p data-entry-missing>{t('尚缺：','Still needed: ')}<span data-entry-missing-list></span></p>
+   <p data-entry-feedback role="status" tabindex="-1"></p>
+   </div>
+   <button class="admin-button primary" type="submit" data-entry-save form="purchase-entry-form" disabled>{t('一次儲存','Save purchase')}</button>
+  </section>
+ </div>
+ </>}
+</main>
+</AdminLayout>
+<script>
+ import {initializePurchaseEntry} from '../../../lib/purchase-entry-controller';
+ document.querySelectorAll<HTMLElement>('[data-purchase-entry]').forEach(initializePurchaseEntry);
+</script>
+<style>
+ [data-purchase-entry] [hidden]{display:none}
+ [data-purchase-entry] :is(button,summary,a,select,input:not([type=radio],[type=checkbox])){min-block-size:44px;max-inline-size:100%}
+ [data-entry-result]{display:flex;flex-wrap:wrap;gap:.5rem 1.5rem}
+ [data-purchase-entry] a{display:inline-flex;align-items:center}
+ [data-purchase-entry] fieldset{min-inline-size:0}
+ [data-purchase-entry] .fields{grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))}
+ [data-entry-matches]{display:flex;flex-wrap:wrap;gap:.5rem}
+ .entry-choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:.5rem;margin:0;padding:0;border:0}
+ main[data-purchase-entry] .entry-choices label{margin:0;padding:.625rem .75rem;border:1px solid var(--border-strong);border-radius:var(--radius-sm);cursor:pointer}
+ .entry-choices label:has(:checked){border-color:var(--brand-purple);background:var(--brand-purple-soft)}
+ .entry-choices label:has(:disabled){opacity:.6;cursor:not-allowed}
+ .entry-choices label:focus-within{outline:var(--focus-ring);outline-offset:2px}
+ .entry-choices small{display:block;font:var(--text-small);color:var(--ink-muted)}
+ /* Outranks the shared `.admin-app input:not([type=checkbox])` sizing in any stylesheet order. */
+ main[data-purchase-entry] form label :is(input[type=radio],input[type=checkbox]){flex:none;inline-size:18px;block-size:18px;min-block-size:0;margin:0;padding:0}
+ [data-entry-existing]{margin-block:.75rem 0;padding:0;border:0}
+ .entry-choices label,[data-purchase-entry] label:has(input:is([type=radio],[type=checkbox])){display:flex;align-items:center;gap:.5rem;min-block-size:44px}
+ [data-entry-matches] :global(button),[data-entry-game] :global([data-game-results] button){min-block-size:44px;max-inline-size:100%;overflow-wrap:anywhere}
+ .purchase-panel{
+  min-width:0;margin-block:0 1rem;padding:1rem;border:1px solid var(--border-soft);
+  border-radius:var(--radius-md);background:var(--bg-surface);overflow-wrap:anywhere;
+ }
+ .purchase-panel h2{margin-block:0 .5rem}
+ fieldset.purchase-panel>legend{float:inline-start;inline-size:100%;padding:0;margin-block-end:.5rem;font:var(--text-title);color:var(--ink)}
+ fieldset.purchase-panel>legend+*{clear:both}
+ fieldset.purchase-panel.fields>legend{grid-column:1/-1;margin:0}
+ [data-entry-existing]>legend{padding:0;font-weight:600}
+ .entry-overview{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.5rem 1rem;align-items:end;
+  margin:0;background:var(--bg-sidebar);border-color:var(--border-strong);
+ }
+ /* The overview stays in the normal flow and only sticks to the bottom edge, so it never hides the
+    last field; the scroll padding keeps a focused field above it. Short viewports do not stick. */
+ @media(min-height:600px){
+  .entry-overview{position:sticky;inset-block-end:0;z-index:2;box-shadow:0 -6px 20px rgb(58 40 25 / .12)}
+  :global(html:has([data-entry-work]:not([hidden]))){scroll-padding-block-end:13rem}
+ }
+ @media(max-width:600px){.entry-overview{grid-template-columns:minmax(0,1fr)}}
+ .entry-overview h2{margin-block:0 .25rem}
+ .entry-overview p{margin-block:.25rem}
+ .entry-overview [data-entry-feedback]:empty{display:none}
+ @media(max-width:600px){[data-entry-save]{width:100%} .entry-overview{padding:.5rem 1rem} .entry-overview h2{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%)}}
+</style>
