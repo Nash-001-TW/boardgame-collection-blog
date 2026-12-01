@@ -66,7 +66,7 @@ function loseWriteResponse(db: D1Database): D1Database {
         return { bind(...args: unknown[]) {
             const bound = statement.bind(...args);
             return { async run() { await bound.run(); throw new Error('simulated lost response'); } };
-        } } as D1PreparedStatement;
+        } } as unknown as D1PreparedStatement;
     } } as D1Database;
 }
 

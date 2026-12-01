@@ -20,11 +20,19 @@ test('NotBGG repository: real isolated local D1, never Wrangler/remote bindings'
     let first: Awaited<ReturnType<typeof repo.create>>['game'];
     let second: typeof first;
     try {
-        await t.test('all existing migrations plus 0014 apply to a brand-new D1; V2 schema and foreign keys survive', async () => {
+        await t.test('0014 preserves existing V2 tables; the complete chain preserves foreign keys', async () => {
             assert.equal(await scalar("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='v2_games'"), 0);
-            const baseline = await migrateIsolatedD1(db);
-            const existingNames=new Set(baseline.v2Before.map(row=>row.name));
-            assert.deepEqual((await db.prepare("SELECT name,sql FROM sqlite_master WHERE type='table' AND name LIKE 'v2_%' ORDER BY name").all<{name:string;sql:string}>()).results.filter(row=>existingNames.has(row.name)), baseline.v2Before);
+            const historical = await isolatedNotBggD1();
+            try {
+                const baseline = await migrateIsolatedD1(historical.db, '0014_notbgg.sql');
+                assert.ok(baseline.v2Before.some(row => row.name === 'v2_games'));
+                const existingNames = new Set(baseline.v2Before.map(row => row.name));
+                const after = await historical.db.prepare("SELECT name,sql FROM sqlite_master WHERE type='table' AND name LIKE 'v2_%' ORDER BY name").all<{name:string;sql:string}>();
+                assert.deepEqual(after.results.filter(row => existingNames.has(row.name)), baseline.v2Before);
+            } finally {
+                await historical.dispose();
+            }
+            await migrateIsolatedD1(db);
             for (const table of ['v2_games', 'v2_collection_items', 'v2_owned_copies', 'v2_sleeve_requirements', 'notbgg_ids', 'notbgg_games', 'notbgg_game_revisions', 'site_game_relations', 'notbgg_bgg_links', 'notbgg_link_events']) {
                 assert.ok(await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").bind(table).first());
             }

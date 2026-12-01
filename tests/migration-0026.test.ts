@@ -5,7 +5,7 @@ import test from 'node:test';
 import { changeComponentApplicability } from '../src/lib/component-applicability.ts';
 import { sqliteD1 } from './helpers/sqlite-d1.ts';
 
-const files = readdirSync('migrations').filter(file => /^\d{4}_.*\.sql$/.test(file)).sort();
+const files = readdirSync('migrations').filter(file => /^\d{4}_.*\.sql$/.test(file) && Number(file.slice(0, 4)) <= 26).sort();
 const seed = `
     INSERT INTO v2_collection_items(id, display_name, record_scope) VALUES (1, 'Synthetic', 'test');
     INSERT INTO v2_owned_copies(id, collection_item_id, edition) VALUES (1, 1, 'A'), (2, 1, 'B');

@@ -83,11 +83,11 @@ test('missing/failing D1 is generic and BGG remains explicitly partial; URLs rej
  await assert.rejects(new PublicNotBggReader(failing).catalog('en'),e=>e instanceof PublicNotBggUnavailable&&!e.message.includes('PRIVATE'));
  assert.equal(safeImage('javascript:alert(1)'),null);assert.equal(safeImage('https://user:secret@example.com'),null);assert.equal(safeImage('https://example.com/image'),'https://example.com/image');
 });
-test('accessory URL roundtrip owns only catalog parameters; static BGG detail routes remain static',async()=>{
+test('accessory URL roundtrip owns only catalog parameters; BGG detail routes resolve identity on demand',async()=>{
  const choices={parameters:['q','filter','view','accessory'],defaultSort:'name-asc',filters:['base','all','accessory'],sorts:['name-asc'],players:[],times:[],weights:[],mechanics:[],mechanicTags:[],categories:[],accessories:[...accessoryCategories]};
  const url=new URL('https://example.com/games?filter=accessory&accessory=promo&view=list&q=NotBGG%3A000001'),state=readBrowserUrl(url,choices);
  assert.equal(state.accessory,'promo');assert.equal(readBrowserUrl(writeBrowserUrl(url,state,'name-asc',choices.parameters),choices).accessory,'promo');
- for(const p of ['src/pages/games/[slug].astro','src/pages/en/games/[slug].astro']){const code=await readFile(p,'utf8');assert.match(code,/getStaticPaths/);assert.doesNotMatch(code,/prerender\s*=\s*false/);}
+ for(const p of ['src/pages/games/[slug].astro','src/pages/en/games/[slug].astro']){const code=await readFile(p,'utf8');assert.match(code,/export const prerender\s*=\s*false/);assert.match(code,/await publicBggRoute\(/);assert.doesNotMatch(code,/getStaticPaths/);}
  for(const p of ['src/pages/games.astro','src/pages/en/games.astro','src/pages/games/notbgg/[id].astro','src/pages/en/games/notbgg/[id].astro'])assert.match(await readFile(p,'utf8'),/prerender\s*=\s*false/);
  assert.equal(createHash('sha256').update(await readFile('src/data/bgg-cache.json')).digest('hex'),'1e345be12cf66b871f0267af622445d50ba1120ba98181ca2390dadc0da82f91');
 });

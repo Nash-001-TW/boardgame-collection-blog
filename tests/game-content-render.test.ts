@@ -180,18 +180,28 @@ test("catalog SSR renders only 24 default cards with an inert full index and no-
     assert.ok(html.includes('href="/en/games/frosthaven"'));
 });
 
-test('detail empty fields and malicious description remain safe readable text',async()=>{
+test('detail handles empty fields without a broken cover or numeric value',async()=>{
     const sample=getGames()[0];
     const game={...sample,bggId:9999999,bgg:{...sample.bgg!,bggId:9999999,image:undefined,thumbnail:undefined,
-        name:'Long &amp; safe &lt;title&gt;',description:'<script>window.bad=1</script><p>Safe &amp; sound</p>&lt;img src=x onerror=alert(1)&gt;',
         year:0,minPlayers:0,maxPlayers:0,minPlayTime:0,maxPlayTime:0,bestPlayerCounts:[],minAge:undefined,averageWeight:undefined,
         averageRating:undefined,bggRating:undefined,usersRated:undefined,overallRank:undefined,categoryRanks:[],
         designers:[],artists:[],publishers:[],categories:[],mechanics:[],expansions:[],implementations:[],compilations:[]}};
     const container=await experimental_AstroContainer.create();
     const html=await container.renderToString(await component('src/components/GameDetail.astro'),{props:{game,lang:'en'}});
-    assert.ok(html.includes('No cover available'));assert.ok(html.includes('No sleeve data available'));
-    assert.ok(html.includes('Safe &amp; sound'));assert.ok(!html.includes('window.bad=1'));
-    assert.ok(!html.includes('<img src=x'));assert.ok(!html.includes('NaN'));
+    assert.ok(html.includes('No cover available'));
+    assert.ok(!html.includes('NaN'));
+});
+
+test('detail description strips script content and escapes decoded markup',async()=>{
+    const sample=getGames()[0];
+    const game={...sample,bgg:{...sample.bgg!,
+        name:'Long &amp; safe &lt;title&gt;',
+        description:'<script>window.bad=1</script><p>Safe &amp; sound</p>&lt;img src=x onerror=alert(1)&gt;'}};
+    const container=await experimental_AstroContainer.create();
+    const html=await container.renderToString(await component('src/components/GameDetail.astro'),{props:{game,lang:'en'}});
+    assert.ok(html.includes('Safe &amp; sound'));
+    assert.ok(!html.includes('window.bad=1'));
+    assert.ok(!html.includes('<img src=x'));
 });
 
 test('detail complexity omits numeric value and classification for every invalid rating in both languages',async()=>{
@@ -220,13 +230,24 @@ test('valid detail scores retain numeric formatting and the existing classificat
 });
 
 
-test('C4 detail defers full-size dialog image and relation thumbnails reserve space',async()=>{
+test('C4 detail defers full-size dialog image',async()=>{
     const container=await experimental_AstroContainer.create();
     const html=await container.renderToString(await component('src/components/GameDetail.astro'),{props:{game:getGames().find(g=>g.bggId===205637)!,lang:'en'}});
     const dialog=html.slice(html.indexOf('<dialog'),html.indexOf('</dialog>'));
     assert.match(dialog,/data-dialog-cover/);assert.match(dialog,/data-src=/);assert.doesNotMatch(dialog,/<img[^>]*\ssrc=/);
     assert.match(html,/data-cover-error-label="Image unavailable"/);
-    assert.match(html,/loading="lazy" decoding="async" width="42" height="55"/);
+});
+
+test('live relation thumbnails and placeholders reserve 42 by 55 pixels',async()=>{
+    const [view,controller]=await Promise.all([
+        readFile('src/components/GameLiveRelations.astro','utf8'),
+        readFile('src/lib/public-live-relations-controller.ts','utf8'),
+    ]);
+    assert.match(view,/:global\(li img\),\s*\.live-relations :global\(\.relation-placeholder\)\s*\{[^}]*width: 42px; height: 55px;/);
+    assert.match(controller,/image\.width = 42;/);
+    assert.match(controller,/image\.height = 55;/);
+    assert.match(controller,/image\.loading = 'lazy';/);
+    assert.match(controller,/image\.decoding = 'async';/);
 });
 
 

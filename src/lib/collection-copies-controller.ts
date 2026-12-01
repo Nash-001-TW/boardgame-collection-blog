@@ -1,3 +1,4 @@
+export {};
 const root=document.querySelector<HTMLElement>('[data-copies-admin]');
 if(root){
     const en=root.dataset.lang==='en',t=(zh:string,english:string)=>en?english:zh;

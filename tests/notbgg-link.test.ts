@@ -1,7 +1,7 @@
 import test from 'node:test';
 import {writePurchase} from '../src/lib/purchase-admin.ts';
 import assert from 'node:assert/strict';
-import {build} from 'esbuild';
+import {d7aBuiltPreview} from './helpers/d7a-built-preview.ts';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {isolatedNotBggD1,migrateIsolatedD1} from './helpers/notbgg-local-d1.ts';
@@ -102,18 +102,48 @@ test('D6 atomic commands, identity projection, reversible aliases, collection/ed
  }finally{auth.restore();await local.dispose();}
 });
 
-test('real Worker gateway: original static BGG assets, 307 aliases, absolute canonical and bilingual custom slug',async()=>{
- const bundle=await build({entryPoints:['src/worker.ts'],bundle:true,write:false,format:'esm',platform:'browser',plugins:[{name:'static-handler-fixture',setup(b){b.onResolve({filter:/^@astrojs\/cloudflare\/handler$/},()=>({path:'handler',namespace:'test'}));b.onLoad({filter:/.*/,namespace:'test'},()=>({contents:`export async function handle(request){if(request.headers.has('if-none-match'))return new Response(null,{status:304});return new Response('<html><head><link rel="canonical" href="/old"></head><body><article data-detail-v2>STATIC BGG CONTENT</article></body></html>',{headers:{'Content-Type':'text/html','ETag':'static'}})}` }));}}]});
- const local=await isolatedNotBggD1(bundle.outputFiles[0].text);try{
-  const unavailable=await local.fetch('https://fixture.example/games/santorini');assert.equal(unavailable.status,503);assert.ok(!(await unavailable.text()).includes('SQL'));
-  await migrateIsolatedD1(local.db);const repo=new NotBggRepository(local.db),links=new NotBggLinkRepository(local.db),game=(await repo.create({name:'Gateway original',type:'boardgame'},{actor:'seed',idempotencyKey:'gateway-game'})).game;
-  const execute=async(action:'propose'|'confirm'|'primary'|'revoke',extra:Record<string,unknown>={})=>{const s=await links.state(game.notBggId);return links.execute(game.notBggId,{action,expectedProfileRevision:1,expectedEventId:s.expectedEventId,reason:'test',...(s.link?{linkId:s.link.id}:{}),...extra},'test');};
-  let response=await local.fetch('https://fixture.example/games/santorini',{'If-None-Match':'static'});assert.equal(response.status,200);assert.equal(response.headers.get('ETag'),null);assert.match(await response.text(),/canonical" href="https:\/\/fixture.example\/games\/santorini/);
-  await execute('propose',{bggId:194655});await execute('confirm');response=await local.fetch('https://fixture.example/en/games/santorini?q=hello');assert.equal(response.status,307);assert.equal(response.headers.get('Location'),'https://fixture.example/en/games/notbgg/000001?q=hello');assert.equal(response.headers.get('Cache-Control'),'no-store');
-  await execute('primary',{primarySource:'bgg'});response=await local.fetch('https://fixture.example/en/games/santorini');assert.equal(response.status,200);const html=await response.text();assert.match(html,/STATIC BGG CONTENT/);assert.match(html,/NotBGG:000001/);assert.equal((html.match(/rel="canonical"/g)??[]).length,1);assert.match(html,/https:\/\/fixture.example\/en\/games\/santorini/);
-  await execute('revoke');response=await local.fetch('https://fixture.example/games/santorini');assert.equal(response.status,200);assert.ok(!(await response.text()).includes('NotBGG:000001'));
+test('live HTTP detail resolves aliases, distinguishes missing data, and keeps a single public canonical',async()=>{
+ const local=await d7aBuiltPreview();
+ try{
+  for(const lang of ['','/en']){
+   const r=await local.httpFetch(lang+'/games/santorini');
+   assert.equal(r.status,503);assert.equal(r.headers.get('Cache-Control'),'no-store');
+   assert.doesNotMatch(await r.text(),/SQL|no such table/i);
+  }
+  await migrateIsolatedD1(local.db);
+  const repo=new NotBggRepository(local.db),links=new NotBggLinkRepository(local.db);
+  const game=(await repo.create({name:'Synthetic linked detail',type:'boardgame',editorNotes:'PRIVATE_LINK_NOTE'},{actor:'synthetic',idempotencyKey:'live-detail'})).game;
+  const execute=async(action:'propose'|'confirm'|'primary'|'revoke',extra:Record<string,unknown>={})=>{
+   const state=await links.state(game.notBggId);
+   return links.execute(game.notBggId,{action,expectedProfileRevision:1,expectedEventId:state.expectedEventId,reason:'live detail regression',...(state.link?{linkId:state.link.id}:{}),...extra},'synthetic');
+  };
+  const assertDetail=async(path:string,title:RegExp)=>{
+   const r=await local.httpFetch(path);assert.equal(r.status,200);
+   const html=await r.text();assert.match(html,title);
+   assert.equal((html.match(/rel="canonical"/g)??[]).length,1);
+   assert.ok(html.includes('rel="canonical" href="'+new URL(path,local.url).href+'"'));
+   assert.doesNotMatch(html,/PRIVATE_LINK_NOTE/);
+   return html;
+  };
+  for(const lang of ['','/en']){
+   assert.equal((await local.httpFetch(lang+'/games/bgg/999999999')).status,404);
+   await assertDetail(lang+'/games/santorini',/Santorini/);
+  }
+  await execute('propose',{bggId:194655});await execute('confirm');
+  for(const lang of ['','/en']){
+   const primary=lang+'/games/notbgg/'+game.notBggId.slice('NotBGG:'.length);
+   const r=await local.httpFetch(lang+'/games/santorini?q=hello');
+   assert.equal(r.status,307);assert.equal(r.headers.get('Cache-Control'),'no-store');
+   assert.equal(new URL(r.headers.get('Location')??'',local.url).href,new URL(primary+'?q=hello',local.url).href);
+   await assertDetail(primary,/Synthetic linked detail/);
+  }
+  await execute('primary',{primarySource:'bgg'});
+  await assertDetail('/en/games/santorini',/Santorini/);
+  await execute('revoke');
+  assert.doesNotMatch(await assertDetail('/games/santorini',/Santorini/),/NotBGG:000001|Synthetic linked detail/);
  }finally{await local.dispose();}
 });
+
 test('D6 commands fail closed before 0016; no unsafe fallback to application-only concurrency checks',async()=>{
  const local=await isolatedNotBggD1();try{await migrateIsolatedD1(local.db,'0015_notbgg_collection.sql');const game=(await new NotBggRepository(local.db).create({name:'Pre-D6 schema',type:'boardgame'},{actor:'seed',idempotencyKey:'pre-schema'})).game;
   await assert.rejects(new NotBggLinkRepository(local.db).execute(game.notBggId,{action:'propose',expectedProfileRevision:1,expectedEventId:0,reason:'must not write',bggId:194655},'test'),/SCHEMA_NOT_READY/);

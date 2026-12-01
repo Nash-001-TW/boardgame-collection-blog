@@ -104,7 +104,7 @@ export default {
 
         try {
             const db = env.MAJOR03_DB;
-            let checks: Record<string, boolean>;
+            let checks: Awaited<ReturnType<typeof quantityCase> | ReturnType<typeof rollbackCase>>;
             switch (url.pathname) {
                 case '/replay': checks = await quantityCase(db, 301, 100); break;
                 case '/stale': checks = await quantityCase(db, 302, 100); break;

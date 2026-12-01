@@ -1,3 +1,12 @@
+// Historical R06 picker from docs/R06-collection-picker-20261124.md.
+// The legacy manage route now redirects to the R02 list or a collection's Components tab.
+// R02 has its own search; the dedicated dual-query R06 picker is no longer mounted.
+// The original harness is retained as historical evidence.
+if (process.argv[1]) {
+    console.error('Historical R06 browser script: the dedicated collection picker has been retired.');
+    process.exit(1);
+}
+
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
