@@ -1,10 +1,10 @@
 ---
+import { purchaseCountsTowardCost } from '../../lib/purchase-status';
 import { env } from 'cloudflare:workers';
 import { readPurchases } from '../../lib/purchase-admin';
 import { readCollectionSleeveGifts } from '../../lib/sleeve-admin';
 import { readSeriesSpending } from '../../lib/series-spending';
 import AlertBanner from './AlertBanner.astro';
-import EmptyState from './EmptyState.astro';
 
 interface Props { collectionId: number; lang: 'zh-TW' | 'en'; }
 const { collectionId, lang } = Astro.props;
@@ -156,16 +156,15 @@ const manageSeries = t('管理收藏組合關係', 'Manage collection relationsh
                 <ul class="admin-collection-purchase-orders">
                     {data.orders.map(row => <li>
                         <h3><a href={purchaseLink({ id: String(row.id) })}>#{String(row.id)}{row.order_reference ? ' · ' + String(row.order_reference) : ''}</a></h3>
-                        <p>{String(row.ordered_at ?? '—')} · {String(row.merchant_name ?? '—')} · {String(row.currency_code)} · {statuses.get(String(row.status)) ?? String(row.status)}</p>
+                        <p>{String(row.ordered_at ?? '—')} · {String(row.merchant_name ?? '—')} · {String(row.currency_code)} · {statuses.get(String(row.status)) ?? String(row.status)} · {purchaseCountsTowardCost(String(row.status))?t('計入成本','Included in cost'):t('不計入成本','Excluded from cost')}</p>
                         <p>{t('淨額／已分攤／未分攤', 'Net / allocated / unallocated')} · {String(row.paid_minor)} / {String(row.allocated_minor)} / {String(row.unallocated_minor)}</p>
                     </li>)}
                 </ul>
-            </> : <EmptyState illustration="/images/admin/empty-no-result.webp"
-                reason={t('沒有符合條件的採購。', 'No matching purchases.')} href={createLink} action={createLabel} />}
-            <nav class="admin-collection-purchase-links" aria-label={t('相關訂單分頁', 'Related order pages')}>
+            </> : <p class="admin-kit-empty">{t('沒有符合條件的採購。', 'No matching purchases.')} <a href={createLink}>{createLabel}</a></p>}
+            {(after !== null || data.nextCursor !== null) && <nav class="admin-collection-purchase-links" aria-label={t('相關訂單分頁', 'Related order pages')}>
                 <a class="admin-kit-button" href={pageLink()}>{t('第一頁', 'First page')}</a>
                 {data.nextCursor !== null && <a class="admin-kit-button" href={pageLink(data.nextCursor)}>{t('下一頁', 'Next page')}</a>}
-            </nav>
+            </nav>}
         </section>
     </> : <AlertBanner tone="danger" title={unavailable} unavailableLabel={unavailable}
         description={t('無法取得相關採購資料。', 'Related purchases could not be loaded.')}

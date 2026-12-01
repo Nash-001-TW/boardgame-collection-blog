@@ -585,13 +585,31 @@ export class CollectionV2Writer {
    WHERE c.game_id=g.id AND c.record_scope=? AND m.archived_at IS NULL
    LIMIT 21
   )
-  SELECT matches.*,
-   (SELECT count(*) FROM v2_owned_copies WHERE collection_item_id=matches.id) AS copies
-  FROM matches ORDER BY id`).bind(identity, identity, scope).all<{
-   id: number; display_name: string; acquisition_status: string; copies: number;
+  , versions AS (
+   SELECT c.collection_item_id, c.language_code, c.edition, count(*) AS quantity,
+    sum(c.inventory_status IN ('in_collection','loaned')) AS held
+   FROM matches CROSS JOIN v2_owned_copies c INDEXED BY idx_v2_copies_item
+    ON c.collection_item_id=matches.id
+   GROUP BY c.collection_item_id, c.language_code, c.edition
+  ), ranked AS (
+   SELECT *, row_number() OVER (
+     PARTITION BY collection_item_id ORDER BY quantity DESC, language_code, edition
+   ) AS rank
+   FROM versions
+  )
+  SELECT matches.*, COALESCE(sum(r.quantity),0) AS copies, COALESCE(sum(r.held),0) AS held, count(r.rank)>3 AS more_versions,
+   json_group_array(json_object('language',r.language_code,'edition',r.edition,'quantity',r.quantity)
+    ORDER BY r.rank) FILTER (WHERE r.rank<=3) AS versions
+  FROM matches LEFT JOIN ranked r ON r.collection_item_id=matches.id
+  GROUP BY matches.id ORDER BY matches.id`).bind(identity, identity, scope).all<{
+   id: number; display_name: string; acquisition_status: string; copies: number; held: number; more_versions: number; versions: string;
   }>();
   if (!result.success) throw new CollectionWriteError('STORAGE');
-  return {items: result.results.slice(0, 20), hasMore: result.results.length > 20};
+  const items = result.results.slice(0,20).map(({more_versions,versions,...item}) => ({
+   ...item, versions: JSON.parse(versions) as {language:string|null;edition:string|null;quantity:number}[],
+   hasMoreVersions: Boolean(more_versions),
+  }));
+  return {items, hasMore: result.results.length > 20};
  }
 
  async create(refInput:GameRef,input:unknown,context:{actor:string;idempotencyKey:string;scope:CollectionScope;createCopy:boolean;seal?:unknown;trade?:unknown}){

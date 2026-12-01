@@ -304,9 +304,28 @@ export function initializeCollectionAdmin(root:HTMLElement){
  const existingStatus=find('[data-existing-status]') as HTMLParagraphElement|null;
  const existingItems=find<HTMLUListElement>('[data-existing-items]');
  const override=find<HTMLButtonElement>('[data-existing-override]');
+ const saveLock=find<HTMLElement>('[data-save-lock]');
+ const otherInformation=find<HTMLDetailsElement>('[data-other-information]');
+ const showPopulatedInformation=()=>{
+  if (otherInformation?.querySelector('input,textarea') &&
+   [...otherInformation.querySelectorAll<HTMLInputElement|HTMLTextAreaElement>('input,textarea')].some(field=>field.value)) {
+   otherInformation.open=true;
+  }
+ };
+ showPopulatedInformation();
+ window.addEventListener('pageshow',showPopulatedInformation);
+ otherInformation?.addEventListener('invalid',event=>{
+  if (otherInformation.open) return;
+  otherInformation.open=true;
+  if (event.target instanceof HTMLElement) event.target.focus();
+ },true);
  function updateSave() {
+  const locked=Boolean(saveNeedsConfirmation && override && !override.hidden);
+  if (saveLock) saveLock.hidden=!locked;
   root.querySelectorAll<HTMLButtonElement>('[data-save]').forEach(button=>{
    button.disabled=busy||collectionArchived||(mode==='new'&&saveNeedsConfirmation);
+   if (locked) button.setAttribute('aria-describedby','collection-save-lock');
+   else if (saveLock) button.removeAttribute('aria-describedby');
   });
  }
  function updateCopyFields() {
@@ -440,10 +459,13 @@ export function initializeCollectionAdmin(root:HTMLElement){
   existingPanel.hidden=false;
   existingItems.replaceChildren();
   override.hidden=true;
+  const guidance=find<HTMLElement>('[data-existing-guidance]')!;
+  guidance.hidden=true;
   saveNeedsConfirmation=true;
   existingStatus.textContent=t('正在確認既有收藏…','Checking existing collection records…');
   try {
-   const result: {items: {id:number;display_name:string;acquisition_status:string;copies:number}[];hasMore:boolean} =
+   const result: {items: {id:number;display_name:string;acquisition_status:string;copies:number;held:number;
+    versions:{language:string|null;edition:string|null;quantity:number}[];hasMoreVersions:boolean}[];hasMore:boolean} =
     await api(path()+'&action=existing&ref='+encodeURIComponent(gameCatalogKey(row.ref)),'GET',undefined,null,15000);
    saveNeedsConfirmation=result.items.length>0;
    existingPanel.hidden=!saveNeedsConfirmation;
@@ -451,14 +473,28 @@ export function initializeCollectionAdmin(root:HTMLElement){
     ?t('已有收藏，顯示前 20 筆。','Showing up to 20 existing collection records.')
     :t('此遊戲已有收藏。','This game already has collection records.');
    const template=find<HTMLTemplateElement>('[data-existing-copy]')!;
+   const versionTemplate=find<HTMLTemplateElement>('[data-existing-version]')!;
    for (const item of result.items) {
-    const li=node('li',`#${item.id} · ${item.display_name} · ${adminStatusLabel(item.acquisition_status,en)} · ${t('副本','Copies')} ${item.copies} `);
+    const li=node('li','');
+    li.appendChild(node('strong',`#${item.id} · ${item.display_name}`));
+    li.appendChild(node('span',`${adminStatusLabel(item.acquisition_status,en)} · ${t(`持有副本 ${item.held} 份`,`${item.held} held`)} · ${t(`全部紀錄 ${item.copies} 份`,`${item.copies} in total`)}`));
+    if (item.versions?.length) {
+     const versions=versionTemplate.content.firstElementChild!.cloneNode(true) as HTMLUListElement;
+     const more=versions.querySelector<HTMLElement>('[data-versions-more]')!;
+     for (const version of item.versions) {
+      const name=[version.language,version.edition].filter(Boolean).join(' / ')||t('未填語言／版本','No language / edition');
+      versions.insertBefore(node('li',`${name} × ${version.quantity}`),more);
+     }
+     more.hidden=!item.hasMoreVersions;
+     li.appendChild(versions);
+    }
     const link=template.content.firstElementChild!.cloneNode(true) as HTMLAnchorElement;
     link.href=`/admin/collection/${item.id}/copies?`+new URLSearchParams({scope,lang:en?'en':'zh-TW',add:'1'})+'#add-copy';
     li.appendChild(link);
     existingItems.appendChild(li);
    }
    override.hidden=!saveNeedsConfirmation;
+   guidance.hidden=!saveNeedsConfirmation;
   } catch {
    saveNeedsConfirmation=false;
    existingStatus.textContent=t('無法確認是否已有收藏','Could not check for existing collection records');

@@ -8,6 +8,8 @@ import { adminScopeLabel, adminSealLabel, adminStatusLabel, adminTradeLabel } fr
 import { createCopySeals, createCopyTrades, readCollectionHeader } from '../../../../lib/collection-v2-management';
 import CollectionDetailHeader from '../../../../components/admin/CollectionDetailHeader.astro';
 import CollectionDetailTabs from '../../../../components/admin/CollectionDetailTabs.astro';
+import CollectionProgress from '../../../../components/admin/CollectionProgress.astro';
+import { readCollectionProgress } from '../../../../lib/collection-progress';
 export const prerender=false;
 const lang=Astro.url.searchParams.get('lang')==='en'?'en':'zh-TW';
 const en=lang==='en',t=(zh:string,english:string)=>en?english:zh;
@@ -29,12 +31,14 @@ try{
 const title=t('收藏副本、語言與版本','Collection copies, languages and editions');
 const header=await headerPromise;
 if(header===null)Astro.response.status=404;
+const progress=validScope && Number.isSafeInteger(collectionId) && collectionId>0 && Astro.response.status!==404 && !header?.archived_at
+    ?await readCollectionProgress(env.DB,collectionId,scope):null;
 const detailError=!validScope?t('資料範圍無效。','Invalid record scope.')
     :header===null||Astro.response.status===404?t('找不到收藏。','Collection not found.'):undefined;
 const fields=[['label',t('副本標籤','Copy label'),160,'copy_label'],['language',t('語言','Language'),40,'language_code'],['edition',t('版本','Edition'),300,'edition']] as const;
 const statusNames:Record<string,string>={
     in_collection:t('在藏','In collection'),loaned:t('借出','Loaned'),sold:t('已出售','Sold'),
-    gifted_away:t('已送出','Gifted away'),lost:t('遺失','Lost'),
+    gifted_away:t('已送出','Gifted away'),lost:t('遺失','Lost'),unknown:adminStatusLabel('unknown',en),
 };
 const base='/admin/collection/'+collectionId+'/copies?scope='+scope+'&lang='+lang;
 const tagNames:Record<string,string>={sealed:t('未拆封','Sealed'),opened_unplayed:t('拆封未玩','Opened, unplayed'),sleeved:t('已套卡套','Sleeved'),missing_parts:t('缺少組件','Missing parts'),moisture_damage:t('受潮損壞','Moisture damage')};
@@ -42,6 +46,7 @@ const tagNames:Record<string,string>={sealed:t('未拆封','Sealed'),opened_unpl
 <AdminLayout lang={lang} title={title} languageParams={{scope}}>
 <main id="editor-content" class="admin-page admin-kit admin-detail" data-copies-admin data-collection-id={collectionId} data-scope={scope} data-lang={lang}>
     <CollectionDetailHeader header={header} scope={validScope?scope:'production'} lang={lang} fallback={title} error={detailError}/>
+    {validScope && <CollectionProgress data={progress} id={String(collectionId)} scope={scope} lang={lang}/>}
     {validScope && Number.isSafeInteger(collectionId) && collectionId>0 && Astro.response.status!==404 &&
         <CollectionDetailTabs id={String(collectionId)} scope={scope} lang={lang} active="copies"/>}
     {header && <h2>{title}</h2>}
@@ -62,9 +67,9 @@ const tagNames:Record<string,string>={sealed:t('未拆封','Sealed'),opened_unpl
                 </form>
             </details>}
         {data.copies.length===0&&<p>{t('此頁沒有副本資料。','There are no copies on this page.')}</p>}
-        {data.copies.map(copy=><article class="admin-kit-panel admin-detail-panel" data-copy-id={String(copy.id)}>
+        {data.copies.map(copy=><article id={'copy-'+copy.id} class="admin-kit-panel admin-detail-panel" data-copy-id={String(copy.id)}>
             <h3>#{String(copy.id)} {String(copy.copy_label??'')}</h3>
-            <p>{adminSealLabel(String(copy.seal_status),en)} · {statusNames[String(copy.inventory_status)]??adminStatusLabel('unknown',en)}</p>
+            <p>{adminSealLabel(String(copy.seal_status),en)} · {statusNames[String(copy.inventory_status)]??String(copy.inventory_status)}</p>
             <form data-copy-action="edit" class="fields">
                 <input name="copyId" type="hidden" value={String(copy.id)}/>
                 <input name="expectedRevision" type="hidden" value={data.collection.revision}/>

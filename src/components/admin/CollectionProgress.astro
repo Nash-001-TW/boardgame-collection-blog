@@ -1,0 +1,130 @@
+---
+import { evaluateCollectionProgress, type CollectionProgressData, type ProgressAction } from '../../lib/collection-progress';
+import { adminSealLabel } from '../../lib/admin-labels';
+import AdminIcon from './AdminIcon.astro';
+
+interface Props { data?: CollectionProgressData | null; id: string; scope: string; lang: 'zh-TW' | 'en'; expandCopies?: boolean }
+const {data,id,scope,lang,expandCopies=false} = Astro.props;
+const en = lang === 'en';
+const t = (zh: string, english: string) => en ? english : zh;
+const progress = data && evaluateCollectionProgress(data);
+const stages = {
+ copy:t('副本','Copies'), purchase:t('採購','Purchase'), seal:t('封膜','Seal'), unbox:t('開箱','Unboxing'),
+ component:t('組件','Components'), count:t('清點','Counting'), sleeve:t('卡套','Sleeves'),
+};
+const states = {
+ required:t('必要待處理','Required'), optional:t('選做待處理','Optional'), done:t('已完成','Done'),
+ irrelevant:t('不適用','Not applicable'), blocked:t('暫不可操作','Unavailable for now'), unavailable:t('無法取得','Unavailable'),
+};
+const reasons = {
+ delivery:t('等待到貨','Awaiting delivery'), loaned:t('借出中','On loan'), unbox:t('等待開箱','Awaiting unboxing'),
+ seal:t('封膜狀態未知','Seal status unknown'), noCopies:t('沒有持有副本','No owned copies'), none:t('沒有需求','No requirements'),
+ legacy:t('無法判定（歷史套用未對應）','Unknown (unmapped historical applications)'),
+ recorded:t('已逐項記錄','Recorded item by item'), noComponents:t('尚無組件','No components yet'),
+};
+const labels = {
+ copy:t('新增副本','Add copy'), purchase:t('登錄採購','Record purchase'), seal:t('設定封膜','Set seal status'),
+ component:t('建立組件','Create components'), count:t('繼續清點','Continue counting'), sleeve:t('查看卡套需求與套用','Review sleeve requirements and applications'),
+};
+const inventory = new Map([
+ ['in_collection',t('在藏','In collection')],['loaned',reasons.loaned],['sold',t('已售出','Sold')],
+ ['gifted_away',t('已送出','Gifted away')],['lost',t('遺失','Lost')],['unknown',t('狀態未知','Status unknown')],
+]);
+const tab = (name: string, extra: Record<string,string> = {}) =>
+ '/admin/collection/'+id+'/'+name+'?'+new URLSearchParams({scope,lang,...extra});
+const href = ({kind,copyId}: ProgressAction) => {
+ switch(kind) {
+  case 'copy': return tab('copies',{add:'1'})+'#add-copy';
+  case 'seal': return tab('copies',{after:String(copyId!-1)})+'#copy-'+copyId;
+  case 'purchase': return '/admin/purchases?'+new URLSearchParams({new:'1',collection:id,lang});
+  case 'component': return tab('components');
+  case 'count': return tab('components',{copy:String(copyId)});
+  case 'sleeve': return tab('sleeves');
+ }
+};
+const looks = {
+ required:['brand','pencil'], optional:['wood','plus'], done:['success','check-circle'],
+ irrelevant:['neutral','more-horizontal'], blocked:['warning','info'], unavailable:['danger','alert-triangle'],
+} as const;
+const why = ({kind,copyId}: ProgressAction) => ({
+ copy:t('目前沒有持有的副本。','There is no held copy yet.'),
+ purchase:t('目前沒有採購紀錄，可補充購買成本。','There is no purchase record. You can add the cost.'),
+ seal:t(`副本 #${copyId} 尚未記錄封膜狀態。`,`Copy #${copyId} has no recorded seal status.`),
+ component:t('已有開箱的副本，可建立組件以便清點。','A copy is open. Create components so it can be counted.'),
+ count:t(`副本 #${copyId} 還有組件尚未清點。`,`Copy #${copyId} has components left to count.`),
+ sleeve:t(`副本 #${copyId} 還有卡套尚未套用。`,`Copy #${copyId} has sleeves left to apply.`),
+}[kind]);
+const isHeld = (status: string) => status === 'in_collection' || status === 'loaned';
+const held = progress?.copies.filter(copy => isHeld(copy.inventory_status)) ?? [];
+const others = progress?.copies.filter(copy => !isHeld(copy.inventory_status)) ?? [];
+const loaned = held.filter(copy => copy.inventory_status === 'loaned').length;
+// Only the list is limited; every step above is evaluated over all copies.
+const shownHeld = held.slice(0,10);
+const shownOthers = others.slice(0,10-shownHeld.length);
+const groups = [[t('持有的副本','Held copies'),shownHeld],[t('其他狀態','Other statuses'),shownOthers]] as const;
+const optional = progress?.steps.some(step => step.state === 'optional' && step.action === progress.primary);
+---
+{data !== null && <section class="admin-kit-panel collection-progress" aria-label={t('收藏進度','Collection progress')} data-collection-progress>
+ <div class="progress-heading"><h2>{t('收藏管理進度','Collection management progress')}</h2>
+  {progress && <span>{t(`持有 ${held.length} 份`,`${held.length} held`)}</span>}</div>
+ {progress ? <>
+  <ol class="progress-stages">
+   {progress.steps.map(step => <li data-stage={step.stage} data-state={step.state} data-tone={looks[step.state][0]}>
+    <AdminIcon name={looks[step.state][1]} size={18} />
+    <div><strong>{stages[step.stage]}</strong>
+    <span>{step.reason === 'recorded' || (step.stage === 'sleeve' && step.state === 'done')
+     ? (step.reason === 'recorded' ? reasons.recorded : t('需求張數已達成','Required sleeve quantities met'))
+     : step.state === 'blocked' && step.reason ? <><span class="sr-only">{states.blocked} · </span>{reasons[step.reason]}</>
+     : <>{states[step.state]}{step.reason && <> · {reasons[step.reason]}</>}</>}</span></div>
+   </li>)}
+  </ol>
+  {progress.primary ? <div class="progress-next">
+   <div><strong>{optional ? t('可進行的選做事項','Optional next step') : t('建議下一步','Suggested next step')}</strong>
+    <p data-progress-why>{why(progress.primary)}</p></div>
+   <div class="admin-kit-row">
+    <a class="admin-kit-button" data-variant="primary" data-progress-primary={progress.primary.kind} href={href(progress.primary)}>{labels[progress.primary.kind]}</a>
+    {progress.secondary.map(action => <a class="admin-kit-button" href={href(action)}>{labels[action.kind]} · {t('選做','Optional')}</a>)}
+   </div>
+  </div> : <div class="progress-next">
+   <p>{t('目前沒有建議的下一步。','There is no suggested next step.')}</p>
+   <div class="admin-kit-row">{progress.secondary.map(action => <a class="admin-kit-button" href={href(action)}>{labels[action.kind]} · {t('選做','Optional')}</a>)}</div>
+  </div>}
+  {progress.copies.length > 0 && <details class="progress-copies" open={expandCopies && held.length <= 2} data-progress-copies>
+   <summary>{t('實體副本狀態','Physical copies')} · {t(`在藏 ${held.length-loaned} 份`,`${held.length-loaned} in collection`)} · {t(`借出 ${loaned} 份`,`${loaned} on loan`)} · {t(`其他狀態 ${others.length} 份`,`${others.length} other`)}</summary>
+   {groups.map(([title,copies]) => copies.length > 0 && <><h3>{title}</h3><ul>
+   {copies.map(copy => <li data-progress-copy={copy.id}>
+    <strong>#{copy.id} {copy.copy_label}</strong> · {inventory.get(copy.inventory_status) ?? copy.inventory_status} · {stages.seal}{t('：',': ')}{adminSealLabel(copy.seal_status,en)}
+    {copy.inventory_status === 'in_collection' && <> · {t(`已清點 ${copy.counted} 項`,`${copy.counted} items counted`)} · {copy.legacy
+     ? reasons.legacy : copy.needed ? t(`已套用 ${copy.used}／${copy.needed} 張`,`${copy.used}/${copy.needed} sleeves applied`) : reasons.none}</>}
+   </li>)}</ul></>)}
+   {progress.copies.length > 10 && <p>{t(`目前顯示 10／${progress.copies.length} 份`,`Showing 10 of ${progress.copies.length} copies`)}</p>}
+   <p><a class="admin-kit-button" href={tab('copies')}>{t('查看全部副本','View all copies')}</a></p>
+  </details>}
+ </> : <p role="status">{t('收藏進度無法取得','Collection progress unavailable')}</p>}
+</section>}
+<script>
+ // Server rendering cannot know the viewport; phones start with the copy list closed.
+ if (matchMedia('(max-width: 600px)').matches) {
+  for (const list of document.querySelectorAll<HTMLDetailsElement>('[data-progress-copies]')) list.open = false;
+ }
+</script>
+<style>
+ .collection-progress { display: grid; gap: 12px; padding: 16px; overflow-wrap: anywhere; }
+ .progress-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 16px; }
+ .progress-heading h2 { margin: 0; font: var(--text-subtitle); }
+ .progress-stages { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+ .progress-stages li { display: flex; gap: 6px; align-items: flex-start; min-width: 0; padding: 8px; border-radius: 8px; background: var(--kit-bg); }
+ .progress-stages li > :global(svg) { flex: none; margin-block-start: 3px; color: var(--kit-fg); }
+ .progress-stages div { display: grid; min-width: 0; }
+ .progress-stages div > span { font: var(--text-small); color: var(--ink-body); }
+ .progress-next { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px; }
+ .progress-next p { margin: 0; }
+ .progress-copies summary { min-block-size: 44px; padding-block: 10px; cursor: pointer; }
+ .progress-copies :is(h3, ul, p) { margin-block: 4px; }
+ .progress-copies h3 { font: var(--text-small); font-weight: 700; }
+ .collection-progress a { min-block-size: 44px; }
+ .collection-progress .sr-only { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+ @media (min-width: 1101px) { .progress-stages li { flex-direction: column; gap: 2px; } }
+ @media (max-width: 1100px) { .progress-stages { grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); } }
+ @media (max-width: 600px) { .progress-stages { grid-template-columns: repeat(2, minmax(0, 1fr)); } .progress-next .admin-kit-row { inline-size: 100%; } }
+</style>

@@ -4,9 +4,19 @@ import { HttpError } from '../../lib/notbgg-admin-api';
 import { readSleeveWorkflow } from '../../lib/sleeve-workflow';
 import { readSleeveShortage, type ShortageStatus } from '../../lib/sleeve-shortage';
 import SleeveRequirementForm from './SleeveRequirementForm.astro';
+import { sleeveApplyReasons } from '../../lib/sleeve-apply-reasons';
 interface Props { collectionId: number; lang: 'zh-TW' | 'en'; }
 const { collectionId, lang } = Astro.props;
 const en=lang==='en',t=(zh:string,english:string)=>en?english:zh;
+const reasonLabels = {
+ product:t('沒有此尺寸產品','No products for this size'),
+ legacy:t('歷史套用未對應','Unmapped historical applications'),
+ component:t('組件未確認為實體卡牌','Component is unconfirmed as a physical card'),
+ count:t('尚未清點或需複查','Awaiting counting or review'),
+ inventory:t('非在藏','Copy is outside the collection'),
+ sealed:t('未拆封','Copy is sealed'),
+ applied:t('已全部套用','All sleeves have been applied'),
+};
 let data:Awaited<ReturnType<typeof readSleeveWorkflow>>|undefined,error='';
 let archived = false;
 if (collectionId) try {
@@ -65,6 +75,7 @@ const overview=data?.copies.map(c=>{
  {archived&&<p>{t('此收藏已封存，卡套需求僅供保留，不提供操作。','This collection is archived; sleeve requirements are kept for reference and cannot be changed.')}</p>}
  {data&&<>
   <h2>{String(data.collection.display_name)} · #{collectionId}</h2>
+  <p data-sleeve-planning>{t('需求可在開箱前規劃；套用需在藏、未封膜、已清點。','Plan requirements before opening the box. Applying sleeves requires an inspected, unsealed copy in collection.')}</p>
   <p>{t('建立需求與關聯不扣庫存。套用需要已確認卡牌及已清點的在藏、未封膜副本。已有套用的需求鎖定；變更需求請新增另一筆。','Requirements and assignments do not reduce stock. Applying needs confirmed cards and an inspected, unsealed copy in collection. Used requirements are locked; add another requirement for changes.')}</p>
   <div class="workflow-create">
    <details class="workflow-panel"><summary>{t('新增卡套需求','Add sleeve requirement')}</summary><SleeveRequirementForm data={data} collectionId={collectionId} lang={lang}/></details>
@@ -105,12 +116,16 @@ const overview=data?.copies.map(c=>{
     <p class="requirement-info">{r.component_definition_id===null?t('未指派','Unassigned'):'#'+String(r.component_definition_id)+' '+String(component?.component_name??'')+' · '+(eligible?t('已確認實體卡牌','Confirmed physical card'):t('歷史／待確認引用（不可套用）','Legacy / unverified reference (cannot apply)'))}{r.notes&&<> · <span data-requirement-notes>{t('說明：','Notes: ')}{String(r.notes)}</span></>}</p>
     {locked?<p>{t('已有套用紀錄，需求已鎖定。','Requirement locked by recorded applications.')}</p>:!complete&&<details><summary>{t('編輯需求','Edit requirement')}</summary><SleeveRequirementForm data={data!} row={r} collectionId={collectionId} lang={lang}/></details>}
     {copies.map(({c,rows,used,legacy,count,progress})=>{
-     const canApply=products.length>0&&!legacy&&eligible&&count?.inspection_status==='checked'&&c.inventory_status==='in_collection'&&c.seal_status!=='sealed'&&used<quantity;
+     const reasons=sleeveApplyReasons(products,legacy,eligible,count,c,used,quantity);
+     const canApply=reasons.length===0;
      const actual=count?.actual_quantity;
      return <section class="copy-application" data-copy={String(c.id)}>
       {/* One line per copy: label, progress and any count mismatch. */}
       <p class="copy-line"><strong>{t('副本','Copy')} #{String(c.id)} {String(c.copy_label??'')}</strong> · {used} / {quantity} · {progress}{actual!=null&&Number(actual)!==quantity&&<> · <span data-quantity-mismatch>{t(`數量待核對（需求 ${quantity} 張，清點 ${actual}）`,`Quantity needs review (${quantity} required, ${actual} counted)`)}</span></>}</p>
       {legacy&&<p>{t('存在未對應需求的歷史套用，以上進度僅計算已對應紀錄。','Unmapped historical applications exist; progress above includes mapped records only.')}</p>}
+      {reasons.length>0&&<ul class="apply-reasons" aria-label={t('不可套用原因','Reasons sleeve application is unavailable')}>
+       {reasons.map(reason=><li data-apply-reason={reason}>{reasonLabels[reason]}</li>)}
+      </ul>}
       {rows.length>0&&<ul>{rows.map(a=><li>{String(a.brand??'')} {String(a.product_name)} · {String(a.quantity_sheets)} · {String(a.applied_at)}</li>)}</ul>}
       {canApply&&<details><summary>{t('套用卡套','Apply sleeves')}</summary><form data-workflow-action="apply" class="fields">
        <input type="hidden" name="id" value={String(r.id)}/><input type="hidden" name="revision" value={String(r.assignment_revision)}/><input type="hidden" name="copyId" value={String(c.id)}/>
@@ -144,6 +159,7 @@ const overview=data?.copies.map(c=>{
  .workflow-overview{display:flex;flex-wrap:wrap;gap:6px 16px;padding:0;list-style:none;margin:0 0 8px}
  .workflow-requirement,.copy-application{border-top:1px solid var(--admin-border);padding-inline:4px}
  .workflow-panel summary{cursor:pointer;box-sizing:border-box;min-height:44px;padding:10px 0}
+ .apply-reasons{display:flex;flex-wrap:wrap;gap:0 24px;margin:0;padding-inline-start:20px}
  .requirement-title,.copy-progress{display:inline-block;vertical-align:bottom;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  .requirement-title{max-width:calc(100% - 1.25em)}
  .copy-progress{display:block;padding-inline-start:1.1em}

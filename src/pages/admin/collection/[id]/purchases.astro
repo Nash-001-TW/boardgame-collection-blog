@@ -3,6 +3,8 @@ import { env } from 'cloudflare:workers';
 import AdminLayout from '../../../../layouts/AdminLayout.astro';
 import CollectionDetailHeader from '../../../../components/admin/CollectionDetailHeader.astro';
 import CollectionDetailTabs from '../../../../components/admin/CollectionDetailTabs.astro';
+import CollectionProgress from '../../../../components/admin/CollectionProgress.astro';
+import { readCollectionProgress } from '../../../../lib/collection-progress';
 import CollectionPurchasesPanel from '../../../../components/admin/CollectionPurchasesPanel.astro';
 import { CollectionV2Writer, readCollectionHeader } from '../../../../lib/collection-v2-management';
 
@@ -40,12 +42,15 @@ if (missing) {
     Astro.response.status = 404;
     error = t('找不到收藏。', 'Collection not found.');
 }
+const progress = validScope && validId && !error && !header?.archived_at
+    ? await readCollectionProgress(env.DB, collectionId, scope) : null;
 ---
 <AdminLayout lang={lang} title={title} languageParams={{scope}}>
     <main id="editor-content" class="admin-page admin-kit admin-detail" tabindex="-1">
         <CollectionDetailHeader header={header} scope={validScope ? scope : 'production'} lang={lang}
             fallback={validId && !error ? t('收藏 #', 'Collection #') + id : title} error={error} />
         {validScope && validId && !error && <>
+            <CollectionProgress data={progress} id={id} scope={scope} lang={lang} />
             <CollectionDetailTabs id={id} scope={scope} lang={lang} active="purchases" />
             {scopeUnavailable
                 ? <p role="alert">{t('無法確認收藏範圍。', 'Could not verify the collection scope.')}</p>

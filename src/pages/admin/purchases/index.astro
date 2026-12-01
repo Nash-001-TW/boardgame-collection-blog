@@ -1,4 +1,5 @@
 ---
+import { purchaseCountsTowardCost } from '../../../lib/purchase-status';
 import {env} from 'cloudflare:workers';
 import AdminLayout from '../../../layouts/AdminLayout.astro';
 import PurchaseLine from '../../../components/admin/PurchaseLine.astro';
@@ -38,7 +39,7 @@ const link=(changes:Record<string,string|null>)=>{const p=new URLSearchParams(pa
    <div class="fields">
     <label>{t('採購日期','Purchase date')}<input name="date" type="date" value={String(order?.ordered_at??'').slice(0,10)}/></label>
     {fields.map(([name,zh,en,column,max])=><label>{t(zh,en)}<input name={name} maxlength={max} required={name==='currency'} value={String(order?.[column]??(name==='currency'?'TWD':''))}/></label>)}
-    <label>{t('採購狀態','Purchase status')}<select name="status">{statuses.map((s,i)=><option value={s} selected={s===(order?.status??'open')}>{statusNames[i]}</option>)}</select></label>
+    <label>{t('採購狀態','Purchase status')}<select name="status">{statuses.map((s,i)=><option value={s} selected={s===(order?.status??'open')}>{statusNames[i]} · {purchaseCountsTowardCost(s)?t('計入成本','Included in cost'):t('不計入成本','Excluded from cost')}</option>)}</select></label>
     {money.map(([name,zh,en,column])=><label>{t(zh,en)}<input name={name} type="number" min="0" max="1000000000000" step="1" required value={Number(order?.[column]??0)}/></label>)}
     <label>{t('分攤方式','Allocation method')}<select name="method"><option value="manual">{t('手動分攤（可保留未分攤額）','Manual (may remain incomplete)')}</option><option value="direct">{t('直接指定成本','Direct cost')}</option><option value="weighted">{t('按明細淨額比例分攤全部淨額','Allocate total proportionally to net line values')}</option></select></label>
     <label>{t('私人備註','Private notes')}<textarea name="notes" maxlength="3000">{String(order?.notes??'')}</textarea></label>

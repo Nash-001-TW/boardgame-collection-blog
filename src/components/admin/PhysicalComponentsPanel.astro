@@ -10,11 +10,17 @@ import { earliestCountDate, maxComponentQuantity, todayInTaipei } from '../../li
 import { readApplicabilityHistory } from '../../lib/component-applicability';
 import AdminIcon from './AdminIcon.astro';
 import ComponentPhotoDialog from './ComponentPhotoDialog.astro';
+import { adminScopeLabel } from '../../lib/admin-labels';
+import type { CollectionProgressData } from '../../lib/collection-progress';
 
-interface Props { collectionId: number; scope: 'production' | 'test'; lang: 'en' | 'zh-TW'; }
-const { collectionId, scope, lang } = Astro.props;
+interface Props { collectionId: number; scope: 'production' | 'test'; lang: 'en' | 'zh-TW'; progress?: CollectionProgressData | null; }
+const { collectionId, scope, lang, progress } = Astro.props;
 const en = lang === 'en';
 const t = (zh: string, english: string) => en ? english : zh;
+const blockedInventory = new Map([
+    ['loaned',t('借出中','On loan')], ['sold',t('已售出','Sold')], ['gifted_away',t('已送出','Gifted away')],
+    ['lost',t('遺失','Lost')], ['unknown',t('狀態未知','Status unknown')],
+]);
 // Same unit wording as PhysicalComponentFields, so the count list never shows raw codes such as "piece".
 const unitLabels: Record<string, string> = {
     piece: t('件', 'piece'), card: t('張', 'card'), tile: t('塊', 'tile'), die: t('顆', 'die'),
@@ -180,6 +186,8 @@ const eventDate = new Intl.DateTimeFormat(en ? 'en' : 'zh-TW', {
 });
 ---
 
+    {Astro.response.status !== 404 && !collection?.archived_at && <slot name="progress" />}
+    <slot name="tabs" />
     <div class="physical-manager" data-physical-manager data-lang={lang}>
         <ComponentPhotoDialog en={en} />
         {photoUnavailable && <p role="status">{t('目前無法讀取照片資料。', 'Photo data is unavailable.')}</p>}
@@ -189,7 +197,7 @@ const eventDate = new Intl.DateTimeFormat(en ? 'en' : 'zh-TW', {
         <h2>{title}</h2>
         {error && <p role="alert">{error}</p>}
         {collection && !error && <>
-            <h2>{collection.display_name} (#{collectionId}, {collection.record_scope})</h2>
+            <h2>{collection.display_name} (#{collectionId}, {adminScopeLabel(collection.record_scope,en)})</h2>
             <p data-physical-status role="status" aria-live="polite" tabindex="-1"></p>
             {!signingConfigured && <p role="alert">{t('來源簽章尚未設定。', 'Source signing is unavailable.')}</p>}
             {collection.archived_at && <p>{t('此收藏已封存。', 'This collection is archived.')}</p>}
@@ -207,9 +215,15 @@ const eventDate = new Intl.DateTimeFormat(en ? 'en' : 'zh-TW', {
                         <input type="date" data-count-date required min={earliestCountDate} max={countToday}
                             value={countToday} aria-describedby="count-date-status" disabled={!canWrite} />
                     </label>
-                </div> : <p>{t('沒有可清點的在藏未封膜副本。', 'No eligible unsealed copies are in the collection.')}
+                </div> : <><p>{t('沒有可清點的在藏未封膜副本。', 'No eligible unsealed copies are in the collection.')}
                     {' '}<a href={copyLink}>{t('副本與品況', 'Copies and condition')}</a>
-                </p>}
+                </p>
+                {progress && (progress.copies.length === 0 ? <p>{t('收藏沒有副本。','This collection has no copies.')}</p> :
+                    <ul>{progress.copies.map(copy => <li>
+                        <a class="admin-kit-button" href={copyLink+'&after='+(copy.id-1)+'#copy-'+copy.id}>#{copy.id} {copy.copy_label}</a>
+                        {' · '}{[blockedInventory.get(copy.inventory_status) ?? (copy.inventory_status === 'in_collection' ? '' : copy.inventory_status),
+                            copy.seal_status === 'sealed' ? t('未拆封','Sealed') : ''].filter(Boolean).join(' · ')}
+                    </li>)}</ul>)}</>}
                 <p id="count-date-status" data-count-date-status role="status" hidden></p>
             </section>
             {selectedCopy && <section data-box-progress aria-labelledby="box-progress-heading">

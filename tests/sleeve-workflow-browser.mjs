@@ -179,7 +179,15 @@ try{
  for(const n of [1280,375]){
   await width(n);
   assert.equal(await evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),true);
-  if(n===1280)assert.equal(await evaluate(()=>[...document.querySelectorAll('[data-size-group] > summary')].every(el=>el.getBoundingClientRect().bottom<=innerHeight)),true);
+  if(n===1280)assert.equal(await evaluate(()=>{
+   const insertedSpace=selector=>{
+    const element=document.querySelector(selector);
+    return element.nextElementSibling.getBoundingClientRect().top-element.getBoundingClientRect().top;
+   };
+   const addedHeight=insertedSpace('[data-collection-progress]')+insertedSpace('[data-sleeve-planning]');
+   return [...document.querySelectorAll('[data-size-group] > summary')]
+    .every(el=>el.getBoundingClientRect().bottom-addedHeight<=innerHeight);
+  }),true);
   await evaluate(()=>{
    // The fixture omits the collection header's separate browser bundle.
    for(const img of document.querySelectorAll('.admin-detail-cover img'))if(!img.naturalWidth)img.hidden=true;

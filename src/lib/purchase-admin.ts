@@ -1,4 +1,5 @@
 import {HttpError} from './notbgg-admin-api';
+import { purchaseCostStatusSql } from './purchase-status';
 
 export function purchaseInteger(value:unknown,min=0,max=1_000_000_000_000):number{
  if(typeof value!=='number'||!Number.isSafeInteger(value)||value<min||value>max)throw new HttpError(400,'INVALID_PURCHASE_INPUT');return value;
@@ -166,7 +167,7 @@ export async function readPurchases(db:D1Database,params:URLSearchParams){
   db.prepare(`SELECT o.currency_code,o.status,SUM(r.paid_minor) net_minor FROM v2_purchase_orders o JOIN v2_purchase_order_reconciliation r ON r.purchase_order_id=o.id WHERE ${filter} GROUP BY o.currency_code,o.status`).bind(...args).all<Record<string,unknown>>(),
   db.prepare(`SELECT COALESCE(a.collection_item_id,c.collection_item_id) collection_item_id,o.currency_code,SUM(a.allocated_minor) allocated_minor
    FROM v2_purchase_allocations a JOIN v2_purchase_orders o ON o.id=a.purchase_order_id LEFT JOIN v2_owned_copies c ON c.id=a.owned_copy_id
-   WHERE ${filter} AND (?=0 OR COALESCE(a.collection_item_id,c.collection_item_id)=?) AND o.status IN('paid','partially_received','completed')
+   WHERE ${filter} AND (?=0 OR COALESCE(a.collection_item_id,c.collection_item_id)=?) AND o.status IN ${purchaseCostStatusSql}
    GROUP BY COALESCE(a.collection_item_id,c.collection_item_id),o.currency_code`).bind(...args,collection,collection).all<Record<string,unknown>>()]);
  if(!orders.success||!totals.success||!costs.success)throw new HttpError(503,'DATABASE_UNAVAILABLE');
  // SQLite integer SUM may exceed JavaScript exactness. Never return an approximate monetary value.

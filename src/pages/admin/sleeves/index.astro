@@ -1,4 +1,5 @@
 ---
+import { adminScopeLabel } from '../../../lib/admin-labels';
 import { env } from 'cloudflare:workers';
 import AdminLayout from '../../../layouts/AdminLayout.astro';
 import { readSleeveAdmin, sleeveTransactions } from '../../../lib/sleeve-admin';
@@ -82,7 +83,7 @@ const unlocated = data?.unlocatedHistoricalCount ?? 0;
         {view==='products'&&<label>{t('產品狀態','Product status')}<select name="active">
             {['all','active','inactive'].map((value,i)=><option value={value} selected={value===(params.get('active')??'all')}>{[t('全部','All'),t('啟用','Active'),t('停用','Inactive')][i]}</option>)}
         </select></label>}
-        {view==='requirements'&&<label>{t('收藏範圍','Collection scope')}<select name="scope"><option value="production" selected={params.get('scope')!=='test'}>production</option><option value="test" selected={params.get('scope')==='test'}>test</option></select></label>}
+        {view==='requirements'&&<label>{t('收藏範圍','Collection scope')}<select name="scope"><option value="production" selected={params.get('scope')!=='test'}>{adminScopeLabel('production',lang==='en')}</option><option value="test" selected={params.get('scope')==='test'}>{adminScopeLabel('test',lang==='en')}</option></select></label>}
         <button class="admin-button">{t('篩選','Filter')}</button>
     </form>
     {view==='products'&&<>
@@ -187,7 +188,7 @@ const unlocated = data?.unlocatedHistoricalCount ?? 0;
             </>}
         </>:view==='requirements'?<>
             <h2>#{String(row.id)} {String(row.display_name)}</h2>
-            <p>{sizeLabel(row)} · {number(row.quantity_sheets)} {t('張','sleeves')} · {String(row.record_scope)}</p>
+            <p>{sizeLabel(row)} · {number(row.quantity_sheets)} {t('張',Number(row.quantity_sheets)===1?'sleeve':'sleeves')} · {adminScopeLabel(String(row.record_scope),lang==='en')}</p>
             <p>{t('組件','Component')} {String(row.component_name??t('未指派','Unassigned'))} · {
                 row.classification==='PHYSICAL_COMPONENT'?t('已確認實體組件','Confirmed physical component'):
                 row.classification==='LEGACY_PRODUCT'?t('歷史商品來源','Legacy product source'):

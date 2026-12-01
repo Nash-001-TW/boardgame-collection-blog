@@ -20,11 +20,15 @@ const catalogTypes = new Map([
 ]);
 
 function label(table: Record<string, readonly [string, string]>, key: string, en: boolean) {
- return (Object.hasOwn(table, key) ? table[key] : status.unknown)[en ? 1 : 0];
+ return Object.hasOwn(table, key) ? table[key][en ? 1 : 0] : key;
 }
 
 export const adminStatusLabel = (key: string, en: boolean) => label(status, key, en);
 export const adminScopeLabel = (key: string, en: boolean) => label(scope, key, en);
 export const adminSealLabel = (key: string, en: boolean) => label(seals, key, en);
 export const adminTradeLabel = (key: string, en: boolean) => label(trades, key, en);
-export const adminGameTypeLabel = (key: string, en: boolean) => collectionItemTypeLabel(catalogTypes.get(key) ?? key, en);
+export const adminGameTypeLabel = (key: string, en: boolean) => {
+ const type = catalogTypes.get(key) ?? key;
+ return ['base','expansion','standalone','bundle','accessory','storage','promo','other','unknown'].includes(type)
+  ? collectionItemTypeLabel(type, en) : key;
+};

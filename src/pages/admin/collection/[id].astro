@@ -2,6 +2,7 @@
 import CollectionAdmin from '../../../components/CollectionAdmin.astro';
 import { env } from 'cloudflare:workers';
 import { readCollectionHeader } from '../../../lib/collection-v2-management';
+import { readCollectionProgress } from '../../../lib/collection-progress';
 export const prerender=false;
 const lang=Astro.url.searchParams.get('lang')==='en'?'en':'zh-TW';
 const id=Astro.params.id??'';
@@ -11,5 +12,7 @@ const validId=/^\d+$/.test(id)&&Number.isSafeInteger(Number(id))&&Number(id)>0;
 const header=validScope&&validId?await readCollectionHeader(env.DB,Number(id),scope):undefined;
 const status=!validScope?400:!validId||header===null?404:200;
 Astro.response.status=status;
+const progress=validScope&&validId&&status===200&&!header?.archived_at
+  ?await readCollectionProgress(env.DB,Number(id),scope):null;
 ---
-<CollectionAdmin mode="edit" id={id} lang={lang} header={header} detailStatus={status}/>
+<CollectionAdmin mode="edit" id={id} lang={lang} header={header} detailStatus={status} progress={progress}/>
