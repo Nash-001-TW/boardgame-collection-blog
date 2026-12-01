@@ -311,4 +311,68 @@
 
 ### 12.6 Codex 執行回報
 
-（待填）
+**2026-12-01（Asia/Taipei）｜WF2B-20261201-01**。從乾淨的 `716d209` 開始，已實作本機預購到貨。從單筆收藏進入時可選擇要更新的相關訂單，從訂單進入時可取消勾選本次未到貨的收藏。
+
+#### 檔案變更
+
+| 異動 | 檔案 | 摘要 |
+| --- | --- | --- |
+| 新增 | `src/lib/purchase-arrival.ts`、`src/pages/api/admin/purchases/arrival.ts` | 讀取可到貨項目及訂單，單一 D1 batch 寫入與保存不可變收據。 |
+| 新增 | `src/pages/admin/purchases/arrival.astro`、`src/lib/purchase-arrival-controller.ts` | 中英 SSR 頁面、勾選與驗證、底部黏附總覽、結果連結、原鍵重試。 |
+| 修改 | `src/lib/purchase-admin.ts`、`src/lib/purchase-admin-api.ts` | 共用採購 UPDATE 鎖定條件及同一授權／寫入請求入口。 |
+| 修改 | `src/lib/collection-progress.ts`、`src/components/admin/CollectionProgress.astro` | 五頁共用的等待到貨階段加選做「到貨」，無採購時以「登錄採購」為主要動作。 |
+| 修改 | `src/lib/purchase-entry.ts`、`src/lib/purchase-entry-controller.ts`、`src/pages/admin/purchases/entry.astro` | 預購預設未到貨，停用新增副本並連到到貨頁，伺服器以 `ARRIVAL_REQUIRED` 拒絕。 |
+| 修改 | `src/pages/admin/purchases/index.astro` | 可編輯且有可到貨收藏的訂單詳細加入入口。 |
+| 新增 | `tests/purchase-arrival.test.ts`、`tests/purchase-arrival-browser.mjs`、[WF2B 截圖](WF2B-screenshots/) | 隔離 SQLite、Miniflare 與 Edge 驗證，18 張合成資料截圖。 |
+| 修改 | `tests/collection-progress.test.ts`、`tests/purchase-entry-create.test.ts`、本節 | 更新對應斷言、加入基準 SQL 比對及保存執行證據。 |
+
+刪除檔案為零。交接記錄放在本節，根目錄 `HANDOFF.md` 與進度索引在 §12.3 授權清單之外。
+
+#### 驗收證據
+
+| 項目 | 本機證據 |
+| --- | --- |
+| Y01 | SQLite 核對單筆與九筆成功寫入、每筆一份副本及一筆 revision 事件、語言、版本、封膜與品況。逐案比對 null、純文字、不合法 JSON、陣列、`owned` 真／假、重複鍵、跳脫鍵與巢狀值。保留其餘成員的原始字串，並以頁首讀取器確認顯示已收藏。 |
+| Y02 | 兩筆收藏加一張訂單的 18 個批次陳述式逐一注入失敗，逐表比對事件、管理列、收藏、副本、訂單、收據、明細、分攤與 acquisition。 |
+| Y03 | SQLite 驗證同鍵並行、同鍵同內容重播、同鍵異內容衝突與不同管理員使用相同鍵字串。Edge 丟棄成功回覆後實際重送，請求內容及鍵相同，結果提供原副本。 |
+| Y04 | 在快照後插入封存、改狀態、加 revision、編輯訂單、取消訂單、取得紀錄鎖定及加入有有效分攤的明細，各案與競態發生後的資料快照逐表比對，證實到貨批次整批回滾。 |
+| Y05 | 多張訂單與多明細測試全到、部分到後補齊、未付款、取消、唯讀、鎖定、封存、刪除、同收藏多行及訂單含既有已收藏品項。另一件待貨收藏在快照後已到貨時，以 batch 寫入後的實際狀態推算。Edge 核對取消勾選後更新預估及不可改原因。 |
+| Y06 | 到貨前後逐欄比對訂單財務、明細與分攤，以及 `v2_acquisitions`，並比對已記錄成本及系列花費。公開收藏讀取器反映收藏和副本變化，回傳不含採購或金額欄位。 |
+| Y07 | 逐案拒絕非預購、封存、測試範圍、已有持有副本、0／11 筆、重複編號、封膜或品況空白。借出與在藏皆算持有。 |
+| Y08 | 無採購仍可到貨，Edge 驗證成功回覆有「登錄採購（只補採購）」連結。 |
+| Y09 | SQLite 核對無採購時主要為登錄採購、到貨為選做。Edge 核對有採購的同一筆收藏在五頁的到貨前後一致。Q279 原回歸通過，進度批次查詢及參數保持原樣。 |
+| Y10 | Edge 核對預購預設未到貨、停用再多一份及到貨連結。伺服器針對預購副本動作測 409，既有 WF2-A 測試涵蓋其他組合、競態、重播與資料保持。 |
+| Y11 | 合成 Access 授權核對 401、403、跨來源拒絕、429、413、測試範圍 404，以及一次寫入和成功重播。隔離 Miniflare 量測如下。 |
+| Y12 | Edge 中英 1280／768／375 驗證無水平溢出、鍵盤移動、離頁確認，焦點位於總覽列上方。核取方塊與登錄新購入單選鈕均為 18×18px，標籤與儲存按鈕至少 44px。各寬度重新載入後，以可容納整頁內容的視窗擷取。 |
+
+#### D1 實測與既有測試變動
+
+隔離 Miniflare，兩個情境各選一張可更新的已付款訂單。資料為合成資料，讀寫列數採 D1 metadata。
+
+| 收藏數 | 儲存前往返 | 儲存前陳述式／讀列／寫列 | 寫入 batch 陳述式／讀列／寫列 | 回覆收據陳述式／讀列／寫列 |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 2 | 3／37／0 | 11／76／22 | 1／6／0 |
+| 10 | 2 | 3／424／0 | 74／825／175 | 1／6／0 |
+
+- `tests/collection-progress.test.ts` 將有採購的預購主要動作由無改為 `arrival`，其餘第一批與 Q279 斷言不變。
+- `tests/purchase-entry-create.test.ts` 的預購副本階段仍為等待到貨，預期值增加 `action: {kind: 'arrival'}`。
+- 同檔 X07 的基準資料另加入 `git show 716d209`，該組亦用固定時間記錄收藏更新。沿用每句 SQL、位置參數、批次順序及舊收據重播比對，`1086568` 與 `716d209` 兩組均通過。
+
+#### 驗證結果與未執行項目
+
+- `npx --no-install astro check` 於 npm 離線及停用遙測模式執行，0 錯誤、0 警告、30 則提示。
+- 原版 `tsx` 在模組載入前遇到沙箱 `uv_os_get_passwd returned ENOMEM`，原版載入器尚未執行測試驗證。改用 Node 24 內建 TypeScript 轉換及 repo 外的副檔名與 JSON 解析掛鉤，WF2-B 專屬測試 8／8 通過。
+- `D1_A3_EDGE_LOCAL_TEST_MODE=1` 的 WF2-B、`purchase-entry`、`collection-progress`、`collection-create`、`admin-collection-detail`（74 項）及 `purchase-admin` 瀏覽器腳本通過。`purchase-admin` 首輪曾在既有搜尋選項等待逾時，以全新輸出目錄重跑通過，未改其測試。
+- 頂層 Node 測試初輪以替代掛鉤及並行度 4 執行，755／758 通過。`d1-0023-review` 的跨秒差異、`game-detail-v2` 的 JSON 載入問題各自重跑通過。`relation-import-plan` 的 B1-11 自行啟動原版 `tsx` 子程序，仍遇到 `ENOMEM`。另一輪全量嘗試遇到替代 JSON 掛鉤與 Astro 原生編譯器的載入衝突，`public-read-budget` 亦達 75 秒上限，未取得全綠的全量證據。
+- 正式 D1、正式 Access 登入、外部 API、建置、Migration 套用、Git 提交、推送、部署及 Claude 審查均未執行。
+- 無待確認的規格疑問。正式資料規模的讀寫列數尚未驗證，截圖待人工審閱。
+
+### 12.7 Claude 審查結論（2026-12-01，Asia/Taipei，本機，未提交）
+
+伺服器部分：符合規格，未修改。批次守衛、`notes.owned` 移除（其餘逐字保留）、訂單狀態在批次內推算、鎖定條件與 `writePurchase` 共用同一段 SQL、收據重播與競態皆有對應測試。
+
+前端修正：單筆到貨隱藏停用的「這次有到」；未到的項目收合欄位；尚缺項目列出是哪幾筆；訂單顯示「已付款 → 部分收貨」；結果列出收藏名稱；`ARRIVAL_STATE_CHANGED` 提供重新載入；登錄新購入頁因預購而自動選的「未到貨」，改選非預購收藏時還原（使用者自己選的不動）。瀏覽器測試補上各項。
+
+驗證（原 tsx）：Codex 版 762／762；修正前端後 761／762（`d1-0023-review`，未變更的既有不穩定測試）。`astro check` 0 錯誤 0 警告。瀏覽器 `purchase-arrival`、`purchase-entry`、`collection-progress`、`collection-create`、`admin-collection-detail`、`purchase-admin`、`admin-shell` 通過。截圖 18 張已更新。
+
+觀察：到貨頁不在側欄（依規格），側欄因此沒有目前項目的標示。進度卡「到貨」對有採購的預購顯示為「選做」。

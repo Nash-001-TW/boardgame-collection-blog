@@ -32,6 +32,7 @@ const statuses=[
  data-use-existing={t('以這筆收藏登錄','Use this collection')} data-separator={t('、',', ')}
  data-error-existing={t('此遊戲已有收藏，請在上方確認是否另建。','This game already has a collection record. Confirm above whether to create another.')}
  data-error-changed={t('資料已被更改，請重新選擇收藏或遊戲後再儲存。輸入內容已保留。','The record changed. Select the collection or game again, then save. Your input is kept.')}
+ data-error-arrival={t('此收藏仍為預購，請先登錄到貨。','This collection is preordered. Record its arrival first.')}
  data-error-archived={t('此收藏已封存，無法登錄。','This collection is archived.')}
  data-error-reference={t('找不到可用的遊戲或收藏，請重新選擇。','The game or collection is unavailable. Select it again.')}
  data-error-duplicate={t('同一收藏已有採購，請勾選確認後再儲存。','This collection already has a purchase. Confirm it, then save.')}
@@ -68,6 +69,7 @@ const statuses=[
     <button type="button" data-entry-search>{t('搜尋收藏','Search collections')}</button>
     <div data-entry-matches></div>
     <p role="status" data-entry-selection></p>
+    <a data-entry-arrival hidden>{t('此收藏仍為預購，請先登錄到貨','This collection is preordered. Record its arrival first')}</a>
    </fieldset>
   </section>
   <section class="purchase-panel">

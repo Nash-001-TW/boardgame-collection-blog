@@ -105,10 +105,10 @@ export async function readCollectionProgress(db: D1Database, id: number, scope: 
 
 export type Stage = 'copy' | 'purchase' | 'seal' | 'unbox' | 'component' | 'count' | 'sleeve';
 type State = 'required' | 'optional' | 'done' | 'irrelevant' | 'blocked' | 'unavailable';
-export type ProgressAction = { kind: 'copy' | 'purchase' | 'seal' | 'component' | 'count' | 'sleeve'; copyId?: number };
+export type ProgressAction = { kind: 'arrival' | 'copy' | 'purchase' | 'seal' | 'component' | 'count' | 'sleeve'; copyId?: number };
 type Step = { stage: Stage; state: State; reason?: 'delivery' | 'loaned' | 'unbox' | 'none' | 'legacy' | 'noCopies' | 'recorded' | 'seal' | 'noComponents'; action?: ProgressAction };
 
-export function evaluateCollectionProgress(data: CollectionProgressData) {
+export function evaluateCollectionProgress(data: CollectionProgressData, scope: string = 'production') {
  const held = data.copies.filter(copy => ['in_collection', 'loaned'].includes(copy.inventory_status));
  const checked = new Map(data.checked.map(row => [row.owned_copy_id, row.total]));
  const excluded = new Map(data.excluded.map(row => [row.owned_copy_id, row.total]));
@@ -143,7 +143,7 @@ export function evaluateCollectionProgress(data: CollectionProgressData) {
   && ['owned', 'wishlist', 'not_owned', 'sold', 'gifted_away'].includes(data.status);
  const steps: Step[] = [
   held.length ? {stage: 'copy', state: 'done'} : data.status === 'preordered'
-   ? {stage: 'copy', state: 'blocked', reason: 'delivery'}
+   ? {stage: 'copy', state: 'blocked', reason: 'delivery', ...(scope==='production'?{action:{kind:'arrival' as const}}:{})}
    : notHeld ? {stage: 'copy', state: 'irrelevant'}
    : {stage: 'copy', state: 'required', action: {kind: 'copy'}},
   // A preorder is recorded as a purchase before any copy exists, so delivery never blocks this step.
@@ -179,7 +179,7 @@ export function evaluateCollectionProgress(data: CollectionProgressData) {
  const required = steps.flatMap(step => step.state === 'required' && step.action ? [step.action] : []);
  // An actionable older copy takes precedence; stage order breaks ties within that copy.
  required.sort((a, b) => (a.copyId ?? 0) - (b.copyId ?? 0));
- const offers = steps.flatMap(step => step.state === 'optional' && step.action ? [step.action] : []);
- const primary = required[0] ?? (notHeld ? undefined : offers[0]);
+ const offers = steps.flatMap(step => (step.state === 'optional' || step.action?.kind === 'arrival') && step.action ? [step.action] : []);
+ const primary = required[0] ?? (notHeld ? undefined : offers.find(action => action.kind === 'purchase') ?? offers[0]);
  return {steps, copies, primary, secondary: offers.filter(action => action !== primary)};
 }

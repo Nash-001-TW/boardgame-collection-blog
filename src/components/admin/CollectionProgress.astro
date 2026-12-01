@@ -7,7 +7,7 @@ interface Props { data?: CollectionProgressData | null; id: string; scope: strin
 const {data,id,scope,lang,expandCopies=false} = Astro.props;
 const en = lang === 'en';
 const t = (zh: string, english: string) => en ? english : zh;
-const progress = data && evaluateCollectionProgress(data);
+const progress = data && evaluateCollectionProgress(data,scope);
 const stages = {
  copy:t('副本','Copies'), purchase:t('採購','Purchase'), seal:t('封膜','Seal'), unbox:t('開箱','Unboxing'),
  component:t('組件','Components'), count:t('清點','Counting'), sleeve:t('卡套','Sleeves'),
@@ -23,6 +23,7 @@ const reasons = {
  recorded:t('已逐項記錄','Recorded item by item'), noComponents:t('尚無組件','No components yet'),
 };
 const labels = {
+ arrival:t('到貨','Record arrival'),
  copy:t('新增副本','Add copy'), purchase:t('登錄採購','Record purchase'), seal:t('設定封膜','Set seal status'),
  component:t('建立組件','Create components'), count:t('繼續清點','Continue counting'), sleeve:t('查看卡套需求與套用','Review sleeve requirements and applications'),
 };
@@ -34,6 +35,7 @@ const tab = (name: string, extra: Record<string,string> = {}) =>
  '/admin/collection/'+id+'/'+name+'?'+new URLSearchParams({scope,lang,...extra});
 const href = ({kind,copyId}: ProgressAction) => {
  switch(kind) {
+  case 'arrival': return '/admin/purchases/arrival?'+new URLSearchParams({collection:id,lang});
   case 'copy': return tab('copies',{add:'1'})+'#add-copy';
   case 'seal': return tab('copies',{after:String(copyId!-1)})+'#copy-'+copyId;
   case 'purchase': return '/admin/purchases/entry?'+new URLSearchParams({collection:id,lang});
@@ -47,6 +49,7 @@ const looks = {
  irrelevant:['neutral','more-horizontal'], blocked:['warning','info'], unavailable:['danger','alert-triangle'],
 } as const;
 const why = ({kind,copyId}: ProgressAction) => ({
+ arrival:t('預購到貨後，可登錄第一份實體副本。','When the preorder arrives, record the first physical copy.'),
  copy:t('目前沒有持有的副本。','There is no held copy yet.'),
  purchase:t('目前沒有採購紀錄，可補充購買成本。','There is no purchase record. You can add the cost.'),
  seal:t(`副本 #${copyId} 尚未記錄封膜狀態。`,`Copy #${copyId} has no recorded seal status.`),
@@ -62,7 +65,7 @@ const loaned = held.filter(copy => copy.inventory_status === 'loaned').length;
 const shownHeld = held.slice(0,10);
 const shownOthers = others.slice(0,10-shownHeld.length);
 const groups = [[t('持有的副本','Held copies'),shownHeld],[t('其他狀態','Other statuses'),shownOthers]] as const;
-const optional = progress?.steps.some(step => step.state === 'optional' && step.action === progress.primary);
+const optional = progress?.primary?.kind==='arrival' || progress?.steps.some(step => step.state === 'optional' && step.action === progress.primary);
 ---
 {data !== null && <section class="admin-kit-panel collection-progress" aria-label={t('收藏進度','Collection progress')} data-collection-progress>
  <div class="progress-heading"><h2>{t('收藏管理進度','Collection management progress')}</h2>

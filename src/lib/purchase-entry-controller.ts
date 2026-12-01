@@ -15,9 +15,9 @@ export function initializePurchaseEntry(root:HTMLElement){
  const save=find<HTMLButtonElement>('[data-entry-save]');
  const lang=root.dataset.lang==='en'?'en':'zh-TW';
  const strings=root.dataset;
- let busy=false, dirty=false, confirmExisting=false, existingRequired=false;
+ let busy=false, dirty=false, confirmExisting=false, existingRequired=false, preorderSet=false;
  let game:GameRef|null=null, gameName='';
- let target:{id:number;name:string;revision:number}|null=null;
+ let target:{id:number;name:string;revision:number;preordered:boolean}|null=null;
  let command:{snapshot:string;key:string}|null=null;
  const toggle=(selector:string,show:boolean)=>{
   const el=find<HTMLFieldSetElement>(selector);
@@ -38,8 +38,12 @@ export function initializePurchaseEntry(root:HTMLElement){
  function refresh(){
   const received=field('received').value==='yes';
   const copyRadio=find<HTMLInputElement>('[name=action][value=copy]');
-  copyRadio.disabled=!received;
-  if(!received&&copyRadio.checked)find<HTMLInputElement>('[name=action][value=only]').checked=true;
+  const preorder=!!target?.preordered&&field('action').value!=='new';
+  const arrival=find<HTMLAnchorElement>('[data-entry-arrival]');
+  arrival.hidden=!preorder;
+  if(target)arrival.href='/admin/purchases/arrival?'+new URLSearchParams({collection:String(target.id),lang});
+  copyRadio.disabled=!received||!!target?.preordered;
+  if(copyRadio.disabled&&copyRadio.checked)find<HTMLInputElement>('[name=action][value=only]').checked=true;
   const action=field('action').value, isNew=action==='new';
   const createsCopy=action==='copy'||(isNew&&received&&copyChoice.checked);
   find('[data-entry-game]').hidden=!isNew;
@@ -111,7 +115,15 @@ export function initializePurchaseEntry(root:HTMLElement){
   const {item:row}=await fetchJson('/api/admin/collection/'+id+'?scope=production');
   if(row.archived_at)throw new Error('ARCHIVED');
   if(!row.resolved_game||row.source_archived)throw new Error('INVALID_REFERENCE');
-  target={id,revision:Number(row.revision),name:String(row.display_name)};
+  target={id,revision:Number(row.revision),name:String(row.display_name),preordered:row.acquisition_status==='preordered'};
+  if(target.preordered){
+   preorderSet=preorderSet||field('received').value==='yes';
+   find<HTMLInputElement>('[name=received][value=no]').checked=true;
+  }else if(preorderSet){
+   // Undo only the default this page chose for a preorder, never the person's own choice.
+   preorderSet=false;
+   find<HTMLInputElement>('[name=received][value=yes]').checked=true;
+  }
   selection.textContent='#'+id+' · '+target.name;
   matches.replaceChildren();
   resetDuplicate();
@@ -145,7 +157,10 @@ export function initializePurchaseEntry(root:HTMLElement){
   matches.replaceChildren();
   resetDuplicate();
  });
- form.addEventListener('input',()=>{dirty=true;refresh();});
+ form.addEventListener('input',event=>{
+  if((event.target as HTMLInputElement).name==='received')preorderSet=false;
+  dirty=true;refresh();
+ });
  window.addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();}});
  form.addEventListener('submit',async event=>{
   event.preventDefault();
@@ -196,6 +211,7 @@ export function initializePurchaseEntry(root:HTMLElement){
     const code=failure.message.split(' · ')[1]??'';
     const known:Record<string,string|undefined>={
      EXISTING_COLLECTION_CONFIRM_REQUIRED:strings.errorExisting,COPY_STATE_CHANGED:strings.errorChanged,
+     ARRIVAL_REQUIRED:strings.errorArrival,
      PURCHASE_STATE_CHANGED:strings.errorChanged,ARCHIVED:strings.errorArchived,
      INVALID_REFERENCE:strings.errorReference,NOT_FOUND:strings.errorReference,RATE_LIMITED:strings.errorBusy,
      PURCHASE_DUPLICATE_CONFIRM_REQUIRED:strings.errorDuplicate,
@@ -209,6 +225,10 @@ export function initializePurchaseEntry(root:HTMLElement){
      existingRequired=true;
     }
     // A stale revision can never succeed; asking for the record again reads the current one.
+    if(code==='ARRIVAL_REQUIRED'&&target){
+     target.preordered=true;
+     find<HTMLInputElement>('[name=received][value=no]').checked=true;
+    }
     if(code==='COPY_STATE_CHANGED'){target=null;selection.textContent='';}
    }else feedback.textContent=strings.unknown??'';
    if(action!=='new'&&duplicate.dataset.active==='true'&&!confirmDuplicate.checked){

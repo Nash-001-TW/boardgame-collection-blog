@@ -1,11 +1,15 @@
 import {authorizeAdminRequest} from './auth/admin-request';
 import {HttpError,response,readJson,requireAdminWriteLimit,type NotBggAdminBindings} from './notbgg-admin-api';
 import {PurchaseDuplicateError,readPurchase,readPurchases,writePurchase} from './purchase-admin';
-export async function handlePurchaseAdminRequest(request:Request,bindings:NotBggAdminBindings,entry?:(db:D1Database,actor:string,key:string|null,body:Record<string,unknown>)=>Promise<{replayed:boolean}>){
+export async function handlePurchaseAdminRequest(request:Request,bindings:NotBggAdminBindings,entry?:(db:D1Database,actor:string,key:string|null,body:Record<string,unknown>)=>Promise<{replayed:boolean}>, readEntry?:(db:D1Database,params:URLSearchParams)=>Promise<unknown>){
  try{
   const auth=await authorizeAdminRequest(request,bindings);if(!('admin'in auth))throw new HttpError(auth.status,auth.status===401?'UNAUTHENTICATED':'FORBIDDEN');
   if(!bindings.DB)throw new HttpError(503,'DATABASE_UNAVAILABLE');
   const url=new URL(request.url);
+  if(readEntry&&request.method==='GET'){
+   if(url.searchParams.has('scope')&&url.searchParams.get('scope')!=='production')throw new HttpError(404,'NOT_FOUND');
+   return response(200,{success:true,data:await readEntry(bindings.DB,url.searchParams)});
+  }
   if(!entry&&request.method==='GET')return response(200,{success:true,data:url.searchParams.has('id')?await readPurchase(bindings.DB,Number(url.searchParams.get('id'))):await readPurchases(bindings.DB,url.searchParams)});
   if(request.method!=='POST')throw new HttpError(405,'METHOD_NOT_ALLOWED');
   if(request.headers.get('Origin')!==url.origin||request.headers.get('X-NotBGG-Request')!=='1'||!['same-origin','none',null].includes(request.headers.get('Sec-Fetch-Site')))throw new HttpError(403,'ORIGIN_REJECTED');

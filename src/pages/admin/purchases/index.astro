@@ -3,6 +3,7 @@ import { purchaseCountsTowardCost } from '../../../lib/purchase-status';
 import {env} from 'cloudflare:workers';
 import AdminLayout from '../../../layouts/AdminLayout.astro';
 import PurchaseLine from '../../../components/admin/PurchaseLine.astro';
+import {readPurchaseArrival} from '../../../lib/purchase-arrival';
 import {readPurchases,readPurchase} from '../../../lib/purchase-admin';
 const params=Astro.url.searchParams,lang=params.get('lang')==='en'?'en':'zh-TW',t=(zh:string,en:string)=>lang==='en'?en:zh;
 export const prerender=false;
@@ -14,6 +15,13 @@ try{data=await readPurchases(env.DB,params);if(id)detail=await readPurchase(env.
  if(creating&&prefillId)prefillName=(await env.DB.prepare('SELECT display_name FROM v2_collection_items WHERE id=?').bind(prefillId).first<{display_name:string}>())?.display_name??null;
 }catch{Astro.response.status=503;error=t('無法載入採購資料。請檢查篩選條件或稍後重試。','Could not load purchases. Check filters or retry later.');}
 const editable=creating||detail?.order.admin_managed===1&&!detail.locked;
+let canArrive=false;
+if(id&&!creating&&editable&&detail){
+ try{
+  const arrival=await readPurchaseArrival(env.DB,new URLSearchParams({order:String(id)}));
+  canArrive=arrival.collections.length>0;
+ }catch(error){console.error('Purchase arrival availability',error);}
+}
 const order=detail?.order;
 const fields=[['merchant','商店或來源','Merchant / source','merchant_name',200],['reference','訂單編號','Order reference','order_reference',200],['currency','幣別代碼','Currency code','currency_code',3]] as const;
 const money=[['shipping','運費','Shipping','shipping_minor'],['tax','稅費','Tax','tax_minor'],['fee','其他費用','Other fees','fee_minor'],['discount','訂單折扣','Order discount','discount_minor'],['refunded','累計退款','Cumulative refund','refunded_minor']] as const;
@@ -33,6 +41,7 @@ const link=(changes:Record<string,string|null>)=>{const p=new URLSearchParams(pa
  {error&&<p role="alert">{error}</p>}
  {(creating||detail)&&!error&&<section class="purchase-panel">
   <h2>{creating?t('新增採購','New purchase'):'#'+id}</h2>
+  {canArrive&&<a class="admin-button" href={'/admin/purchases/arrival?'+new URLSearchParams({order:String(id),lang})}>{t('到貨','Record arrival')}</a>}
   {!editable&&<p>{t('歷史採購或已有外部引用：保留原有資料，本頁僅供查詢。','Historical purchase or externally referenced order: preserved as read only.')}</p>}
   {editable?<form data-purchase-form>
    <input name="id" type="hidden" value={creating?0:id}/><input name="revision" type="hidden" value={creating?0:Number(order?.admin_revision)}/>

@@ -26,7 +26,7 @@ test('W01–W03/W11 主要動作使用所有副本，清點使用適用組件，
  assert.equal(evaluate().primary?.kind,'copy');
  assert.deepEqual(evaluate({status:'preordered'}).primary,{kind:'purchase'});
  assert.equal(evaluate({status:'preordered'}).steps[0].reason,'delivery');
- assert.equal(evaluate({status:'preordered',purchases:1}).primary,undefined);
+ assert.deepEqual(evaluate({status:'preordered',purchases:1}).primary,{kind:'arrival'});
  for (const status of ['wishlist','not_owned','sold','gifted_away','owned']) {
   const result=evaluate({status,owned:false});
   assert.equal(result.steps[0].state,'irrelevant',status);

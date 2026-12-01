@@ -1,0 +1,129 @@
+---
+import { env } from 'cloudflare:workers';
+import AdminLayout from '../../../layouts/AdminLayout.astro';
+import { createCopySeals,createCopyTrades } from '../../../lib/collection-v2-management';
+import { adminSealLabel,adminTradeLabel } from '../../../lib/admin-labels';
+import { HttpError } from '../../../lib/notbgg-admin-api';
+import { readPurchaseArrival } from '../../../lib/purchase-arrival';
+export const prerender=false;
+const params=Astro.url.searchParams,en=params.get('lang')==='en',lang=en?'en':'zh-TW';
+const t=(zh:string,english:string)=>en?english:zh;
+const title=t('登錄到貨','Record arrival');
+const statuses:Record<string,string>={
+ open:t('未付款／待處理','Open / pending'),paid:t('已付款','Paid'),
+ partially_received:t('部分收貨','Partially received'),completed:t('完成','Completed'),cancelled:t('取消','Cancelled'),
+};
+const reasons:Record<string,string>={
+ open:t('未付款，保留原狀態。','Unpaid. The status stays the same.'),
+ cancelled:t('已取消，保留原狀態。','Cancelled. The status stays the same.'),
+ readonly:t('唯讀訂單，保留原狀態。','Read-only order. The status stays the same.'),
+ locked:t('訂單已鎖定，保留原狀態。','Locked order. The status stays the same.'),
+ unavailable:t('訂單含無法使用或已封存的收藏。','The order contains unavailable or archived records.'),
+ status:t('此訂單狀態不適用自動更新。','Automatic updates do not apply to this order status.'),
+};
+const errors:Record<string,string>={
+ INVALID_ARRIVAL_INPUT:t('請指定一筆收藏或一張訂單，並選擇 1～10 筆不同的收藏。','Specify one collection or order, then choose 1–10 distinct records.'),
+ INVALID_COPY_INPUT:t('請為每筆到貨收藏選擇封膜及品況。','Choose a seal status and condition for each arriving record.'),
+ NOT_FOUND:t('找不到可用的預購收藏或訂單。','The preorder or order is unavailable.'),
+ ARRIVAL_STATE_CHANGED:t('收藏或訂單已變更。請重新載入並確認後再儲存。','The collection or order changed. Reload and review before saving.'),
+ IDEMPOTENCY_CONFLICT:t('此儲存識別碼已用於不同內容。','This save key was used with different values.'),
+ RATE_LIMITED:t('操作過於頻繁，請稍後再試。','Too many requests. Try again shortly.'),
+ SERVICE_UNAVAILABLE:t('無法確認儲存結果。請保留表單並以相同內容重試。','The save outcome is unknown. Keep the form and retry with the same values.'),
+};
+let data:Awaited<ReturnType<typeof readPurchaseArrival>>|undefined,code='';
+try{
+ if(params.has('scope')&&params.get('scope')!=='production')throw new HttpError(404,'NOT_FOUND');
+ data=await readPurchaseArrival(env.DB,params);
+}catch(error){
+ if(!(error instanceof HttpError))console.error('Purchase arrival page',error);
+ Astro.response.status=error instanceof HttpError?error.status:503;
+ code=error instanceof HttpError?error.code:'SERVICE_UNAVAILABLE';
+}
+const ordered=params.has('order');
+const visible=!!data?.collections.length;
+---
+<AdminLayout {lang} {title}>
+<main id="editor-content" class="admin-page" data-purchase-arrival data-lang={lang}
+ data-statuses={JSON.stringify(statuses)} data-reasons={JSON.stringify(reasons)} data-errors={JSON.stringify(errors)}
+ data-seal={t('封膜狀態','Seal status')} data-trade={t('取得時品況','Condition at acquisition')}
+ data-select={t('選擇本次到貨的收藏（1～10 筆）','Choose 1–10 arriving records')}
+ data-summary={t('新增副本及改為已收藏','New copies and records changed to Owned')}
+ data-orders={t('訂單','Orders')} data-unchanged={t('維持原狀態','Status unchanged')}
+ data-reload={t('重新載入此頁','Reload this page')}
+ data-working={t('儲存中…','Saving…')} data-saved={t('已登錄到貨。','Arrival recorded.')}
+ data-collection-link={t('查看收藏','View collection')} data-order-link={t('查看訂單','View order')}
+ data-copy-link={t('查看副本','View copy')} data-purchase-link={t('登錄採購（只補採購）','Record purchase only')}>
+ <h1>{title}</h1>
+ {code&&<p role="alert">{errors[code]??errors.SERVICE_UNAVAILABLE} ({code})</p>}
+ {data&&!visible&&<p role="status">{t('沒有可登錄到貨的收藏。','There are no records eligible for arrival.')}</p>}
+ <p role="status" data-arrival-status tabindex="-1"></p>
+ <ul data-arrival-result tabindex="-1" hidden></ul>
+ {data&&visible&&<div data-arrival-work>
+  <p>{t('每筆到貨會建立一份實體副本，收藏改為已收藏。','Each arrival creates one physical copy and changes the record to Owned.')}</p>
+  <form id="arrival-form" data-arrival-form>
+   {data.collections.map((item,index)=><section class="arrival-panel" data-arrival-item data-id={item.id} data-revision={item.revision}>
+    <h2>{item.name}</h2>
+    <div class="entry-choices" hidden={!ordered}>
+     <label><input type="checkbox" data-arrival-include checked={index<10} disabled={!ordered}/><span>{t('這次有到','Arrived this time')}</span></label>
+    </div>
+    {item.multiple&&<p>{t('此品項購買多份，其餘份數請在副本頁新增。','This item was purchased in multiple copies. Add the rest on the copies page.')}</p>}
+    <fieldset class="fields" disabled={index>=10} hidden={index>=10}>
+     <label>{t('語言','Language')}<input name="language" maxlength="40"/></label>
+     <label>{t('版本','Edition')}<input name="edition" maxlength="300"/></label>
+     <label>{t('封膜狀態','Seal status')}<select name="seal" required><option value="">{t('請選擇','Choose…')}</option>{createCopySeals.map(value=><option {value}>{adminSealLabel(value,en)}</option>)}</select></label>
+     <label>{t('取得時品況','Condition at acquisition')}<select name="trade" required><option value="">{t('請選擇','Choose…')}</option>{createCopyTrades.map(value=><option {value}>{adminTradeLabel(value,en)}</option>)}</select></label>
+    </fieldset>
+   </section>)}
+   {data.orders.length>0&&<section class="arrival-panel">
+    <h2>{t('相關訂單','Related orders')}</h2>
+    {data.orders.map(order=><div data-arrival-order data-id={order.id} data-revision={order.revision}
+     data-status={order.status} data-pending={JSON.stringify(order.pending)} data-reason={order.reason??''}>
+     <a href={'/admin/purchases?'+new URLSearchParams({id:String(order.id),lang})}>#{order.id}</a> · {statuses[order.status]??order.status}
+     {order.editable&&<div class="entry-choices"><label><input type="checkbox" data-arrival-order-include checked/><span>{t('更新訂單狀態','Update order status')}</span></label></div>}
+     {order.reason&&<p>{reasons[order.reason]}</p>}
+    </div>)}
+   </section>}
+  </form>
+  <section class="arrival-panel arrival-overview">
+   <div>
+    <h2>{t('儲存前確認','Review before saving')}</h2>
+    <p data-arrival-summary>{t('預計新增副本','Copies to create')} · {Math.min(data.collections.length,10)}</p>
+    <p data-arrival-order-summary>{data.orders.map(order=>'#'+order.id+' · '+statuses[order.editable?order.nextStatus:order.status]).join('；')}</p>
+    <p data-arrival-missing>{t('尚缺','Still needed')} · <span>{t('封膜狀態、取得時品況','Seal status, condition at acquisition')}</span></p>
+    <p role="status" tabindex="-1" data-arrival-feedback></p>
+   </div>
+   <button class="admin-button primary" type="submit" form="arrival-form" disabled data-arrival-save>{t('一次儲存','Save arrivals')}</button>
+  </section>
+ </div>}
+</main>
+</AdminLayout>
+<script>
+ import { initializePurchaseArrival } from '../../../lib/purchase-arrival-controller';
+ document.querySelectorAll<HTMLElement>('[data-purchase-arrival]').forEach(initializePurchaseArrival);
+</script>
+<style>
+ main[data-purchase-arrival] [hidden]{display:none}
+ main[data-purchase-arrival] :is(button,select,input:not([type=checkbox],[type=radio]),a){min-block-size:44px;max-inline-size:100%}
+ main[data-purchase-arrival] a{display:inline-flex;align-items:center}
+ main[data-purchase-arrival] form label :is(input[type=checkbox],input[type=radio]){
+  flex:none;inline-size:18px;block-size:18px;min-block-size:0;margin:0;padding:0
+ }
+ .arrival-panel{min-width:0;margin:0 0 1rem;padding:1rem;border:1px solid var(--border-soft);border-radius:var(--radius-md);background:var(--bg-surface);overflow-wrap:anywhere}
+ .arrival-panel h2{margin:0 0 .5rem}
+ .arrival-panel fieldset{border:0;padding:0;margin:0;min-inline-size:0;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))}
+ .entry-choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:.5rem;margin:0 0 .5rem}
+ main[data-purchase-arrival] .entry-choices label{
+  display:flex;align-items:center;gap:.5rem;min-block-size:44px;margin:0;padding:.625rem .75rem;
+  border:1px solid var(--border-strong);border-radius:var(--radius-sm);cursor:pointer
+ }
+ .entry-choices label:has(:checked){border-color:var(--brand-purple);background:var(--brand-purple-soft)}
+ .entry-choices label:focus-within{outline:var(--focus-ring);outline-offset:2px}
+ .arrival-overview{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.5rem 1rem;align-items:end;margin:0;background:var(--bg-sidebar);border-color:var(--border-strong)}
+ .arrival-overview p{margin:.25rem 0}
+ .arrival-overview p:empty{display:none}
+ @media(min-height:600px){
+  .arrival-overview:not([data-tall]){position:sticky;inset-block-end:0;z-index:2;box-shadow:0 -6px 20px rgb(58 40 25 / .12)}
+  :global(html:has([data-arrival-work]:not([hidden]) .arrival-overview:not([data-tall]))){scroll-padding-block-end:var(--arrival-scroll-padding,13rem)}
+ }
+ @media(max-width:600px){.arrival-overview{grid-template-columns:minmax(0,1fr)}}
+</style>

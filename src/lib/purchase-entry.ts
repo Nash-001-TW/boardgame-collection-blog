@@ -19,9 +19,18 @@ export async function writePurchaseEntry(db:D1Database,actor:string,key:string|n
   ||(body.confirmDuplicate!==undefined&&typeof body.confirmDuplicate!=='boolean'))
   throw new HttpError(400,'INVALID_PURCHASE_INPUT');
  const isNew=action==='new', createCopy=action==='copy'||(isNew&&body.createCopy===true);
+ const needsArrival=async(id:unknown)=>{
+  if(typeof id!=='number'||!Number.isSafeInteger(id)||id<1)return false;
+  return !!await db.prepare(`SELECT 1 FROM v2_collection_items c
+   LEFT JOIN v2_collection_management m ON m.collection_item_id=c.id
+   WHERE c.id=? AND c.record_scope='production' AND c.acquisition_status='preordered' AND m.archived_at IS NULL`)
+   .bind(id).first();
+ };
  if((createCopy&&!received)||(action!=='new'&&body.createCopy!==undefined)
-  ||(!createCopy&&(seal!==undefined||trade!==undefined)))
+  ||(!createCopy&&(seal!==undefined||trade!==undefined))){
+  if(action==='copy'&&!received&&await needsArrival(body.collectionId))throw new HttpError(409,'ARRIVAL_REQUIRED');
   throw new HttpError(400,'INVALID_PURCHASE_COMBINATION');
+ }
  if(createCopy&&(seal==null||trade==null||!isCreateCopyCondition(seal,trade)))
   throw new HttpError(400,'INVALID_COPY_INPUT');
 
@@ -110,14 +119,19 @@ export async function writePurchaseEntry(db:D1Database,actor:string,key:string|n
   statements.push(saveTarget(collectionToken,'SELECT collection_item_id FROM v2_collection_management WHERE request_key=?',[createKey]));
   if(createCopy)statements.push(saveTarget(copyToken,'SELECT managed_copy_id FROM v2_collection_management WHERE request_key=?',[createKey]));
  }else{
-  const current=await db.prepare(`SELECT c.display_name,c.game_id,c.record_scope,m.archived_at,COALESCE(m.revision,0) revision,
+  const current=await db.prepare(`SELECT c.acquisition_status,c.display_name,c.game_id,c.record_scope,m.archived_at,COALESCE(m.revision,0) revision,
     g.id resolved,n.archived_at source_archived
    FROM v2_collection_items c LEFT JOIN v2_collection_management m ON m.collection_item_id=c.id
    LEFT JOIN v2_games g ON g.id=c.game_id LEFT JOIN notbgg_games n ON n.game_id=c.game_id WHERE c.id=?`)
-   .bind(collectionId).first<{display_name:string;game_id:number;record_scope:string;archived_at:string|null;
+   .bind(collectionId).first<{acquisition_status:string;display_name:string;game_id:number;record_scope:string;archived_at:string|null;
     revision:number;resolved:number|null;source_archived:string|null}>();
   if(!current||current.record_scope!=='production')throw new HttpError(404,'NOT_FOUND');
   if(current.archived_at)throw new HttpError(409,'ARCHIVED');
+  if(action==='copy'&&current.acquisition_status==='preordered'){
+   const saved=await result(true);
+   if(saved)return saved;
+   throw new HttpError(409,'ARRIVAL_REQUIRED');
+  }
   if(!current.resolved||current.source_archived)throw new HttpError(409,'INVALID_REFERENCE');
   if(revision!==null&&current.revision!==revision){
    const saved=await result(true);
@@ -130,7 +144,7 @@ export async function writePurchaseEntry(db:D1Database,actor:string,key:string|n
    LEFT JOIN v2_collection_management m ON m.collection_item_id=c.id
    LEFT JOIN notbgg_games n ON n.game_id=c.game_id
    WHERE c.id=? AND c.record_scope='production' AND c.game_id=? AND COALESCE(m.revision,0)=?
-    AND m.archived_at IS NULL AND n.archived_at IS NULL`,[collectionId,current.game_id,current.revision]));
+    AND m.archived_at IS NULL AND n.archived_at IS NULL${action==='copy'?" AND c.acquisition_status<>'preordered'":''}`,[collectionId,current.game_id,current.revision]));
   if(revision!==null&&collectionId!==null){
    statements.push(...collectionCopyStatements(db,collectionToken,'production',actor,revision,
     {label:null,language,edition},copyToken,command.hash,false,null,seal,trade));
@@ -154,6 +168,8 @@ export async function writePurchaseEntry(db:D1Database,actor:string,key:string|n
    if(isNew)throw new HttpError(409,'EXISTING_COLLECTION_CONFIRM_REQUIRED');
    throw await purchaseDuplicates(db,0,targets);
   }
+  if(action==='copy'&&/NOT NULL constraint failed: v2_purchase_admin_commands\.result_id/i.test(detail)
+   &&await needsArrival(collectionId))throw new HttpError(409,'ARRIVAL_REQUIRED');
   if(/constraint|allocation|order net|COLLECTION_REVISION_CONFLICT/i.test(detail))throw new HttpError(409,'PURCHASE_STATE_CHANGED');
   throw error;
  }

@@ -68,7 +68,7 @@ test('X01/X05/X10 receive, preorder, existing copy, only, integer TWD and collec
     const progress=await readCollectionProgress(db,result.collectionId,'production');
     assert(progress);
     const {steps}=evaluateCollectionProgress(progress);
-    assert.deepEqual(steps.find(step=>step.stage==='copy'),{stage:'copy',state:'blocked',reason:'delivery'});
+    assert.deepEqual(steps.find(step=>step.stage==='copy'),{stage:'copy',state:'blocked',reason:'delivery',action:{kind:'arrival'}});
     assert.deepEqual(steps.find(step=>step.stage==='purchase'),{stage:'purchase',state:'done'});
    }
    const only=await writePurchaseEntry(db,'fixture','only-'+received+'-key',{...order,action:'only',received,
@@ -216,19 +216,19 @@ function record(db:D1Database,trace:unknown[]){
   return originalBatch<T>(statements);
  };
 }
-test('X07 exact 1086568 SQL, positional arguments and existing receipts',async t=>{
+for(const revision of ['1086568','716d209'])test(`X07 exact ${revision} SQL, positional arguments and existing receipts`,async t=>{
  const baselineFiles=new Set<string>();
  const {outputFiles}=await build({stdin:{contents:`
   export {CollectionV2Writer} from './src/lib/collection-v2-management';
   export {writeCollectionCopy} from './src/lib/collection-copies';
   export {writePurchase} from './src/lib/purchase-admin';
  `,resolveDir:process.cwd()},platform:'node',format:'cjs',bundle:true,packages:'external',write:false,
- define:{'import.meta.env':'undefined'},plugins:[{name:'baseline-1086568',setup(builder){
+ define:{'import.meta.env':'undefined'},plugins:[{name:'baseline-legacy-service',setup(builder){
   builder.onLoad({filter:/[\\/](collection-v2-management|collection-copies|purchase-admin)\.ts$/},args=>{
    const name=args.path.replaceAll('\\','/').split('/').at(-1);
    assert(name);
    baselineFiles.add(name);
-   return {contents:execFileSync('git',['show','1086568:src/lib/'+name],{encoding:'utf8'}),loader:'ts'};
+   return {contents:execFileSync('git',['show',revision+':src/lib/'+name],{encoding:'utf8'}),loader:'ts'};
   });
  }}]});
  assert.deepEqual([...baselineFiles].sort(),['collection-copies.ts','collection-v2-management.ts','purchase-admin.ts']);
@@ -238,7 +238,7 @@ test('X07 exact 1086568 SQL, positional arguments and existing receipts',async t
  const current={CollectionV2Writer,writeCollectionCopy,writePurchase};
  const [oldDb,newDb]=await Promise.all([fixture(),fixture()]);
  let uuid=0;
- const run=async(implementation:typeof current,db:D1Database)=>{
+ const run=async(implementation:typeof current,db:D1Database,update=true)=>{
   uuid=0;
   const writer=new implementation.CollectionV2Writer(db);
   const created=await writer.create(ref,createData,context);
@@ -250,6 +250,9 @@ test('X07 exact 1086568 SQL, positional arguments and existing receipts',async t
   const purchase=await implementation.writePurchase(db,'fixture','legacy-order',legacyOrder(created.collectionId));
   const purchaseEdit=await implementation.writePurchase(db,'fixture','legacy-edit-order',
    {...legacyOrder(created.collectionId),id:purchase.id,revision:1,merchant:'Edited'});
+  if(update&&revision==='716d209')await writer.update(bgg.collectionId,
+   {displayName:'Updated fixture',acquisitionStatus:'owned',language:'en',edition:'Retail'},
+   {actor:'fixture',scope:'production',expectedRevision:1});
   return {created,bgg,copy,copyEdit,purchase,purchaseEdit};
  };
  try{
@@ -258,13 +261,14 @@ test('X07 exact 1086568 SQL, positional arguments and existing receipts',async t
     VALUES(900001,'BGG fixture',CURRENT_TIMESTAMP,?)`)
     .run(JSON.stringify({bggId:900001,name:'BGG fixture',gameType:'boardgame'}));
   }
+  t.mock.timers.enable({apis:['Date'],now:new Date('2026-12-01T00:00:00Z')});
   t.mock.method(crypto,'randomUUID',()=> 'f0000000-0000-4000-8000-'+String(++uuid).padStart(12,'0'));
   const oldTrace:unknown[]=[],newTrace:unknown[]=[];
   record(oldDb.db,oldTrace);record(newDb.db,newTrace);
   const original=await run(baseline,oldDb.db);
   assert.deepEqual(await run(current,newDb.db),original);
   assert.deepEqual(newTrace,oldTrace);
-  const replayed=await run(current,oldDb.db);
+  const replayed=await run(current,oldDb.db,false);
   for(const key of Object.keys(original) as (keyof typeof original)[]){
    assert.deepEqual(replayed[key],{...original[key],replayed:true});
   }

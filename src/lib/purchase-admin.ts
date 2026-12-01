@@ -96,6 +96,12 @@ export async function purchaseDuplicates(db:D1Database,id:number,targets:string)
    return new PurchaseDuplicateError(result.results);
 }
 
+export const purchaseUnlockedSql = `NOT EXISTS(SELECT 1 FROM v2_acquisitions WHERE purchase_order_line_id IN(SELECT id FROM v2_purchase_order_lines WHERE purchase_order_id=v2_purchase_orders.id))
+   AND NOT EXISTS(SELECT 1 FROM v2_sleeve_inventory_transactions WHERE purchase_order_line_id IN(SELECT id FROM v2_purchase_order_lines WHERE purchase_order_id=v2_purchase_orders.id))
+   AND NOT EXISTS(SELECT 1 FROM v2_purchase_allocations a LEFT JOIN v2_purchase_order_lines l ON l.id=a.purchase_order_line_id
+    WHERE a.purchase_order_id=v2_purchase_orders.id AND (a.owned_copy_id IS NOT NULL OR l.purchase_order_id IS NOT v2_purchase_orders.id OR l.collection_item_id IS NOT a.collection_item_id))
+   AND (SELECT COUNT(*) FROM v2_purchase_allocations WHERE purchase_order_id=v2_purchase_orders.id)=(SELECT COUNT(*) FROM v2_purchase_order_lines WHERE purchase_order_id=v2_purchase_orders.id)`;
+
 export async function writePurchase(db:D1Database,actor:string,key:string|null,body:Record<string,unknown>){
  fields(body,['id','revision','date','merchant','reference','currency','shipping','tax','fee','discount','refunded','status','notes','method','lines','confirmDuplicate']);
  if(body.confirmDuplicate!==undefined&&typeof body.confirmDuplicate!=='boolean')throw new HttpError(400,'INVALID_PURCHASE_INPUT');
@@ -135,11 +141,7 @@ export async function writePurchase(db:D1Database,actor:string,key:string|null,b
   if(lines.length<old.lines.length)throw new HttpError(400,'PURCHASE_LINES_RETAINED');
   // New editor-owned allocations can be replaced atomically. Historical graphs are never claimed.
   statements.push(db.prepare(`UPDATE v2_purchase_orders SET admin_revision=admin_revision+1 WHERE id=? AND admin_managed=1 AND admin_revision=?
-   AND NOT EXISTS(SELECT 1 FROM v2_acquisitions WHERE purchase_order_line_id IN(SELECT id FROM v2_purchase_order_lines WHERE purchase_order_id=v2_purchase_orders.id))
-   AND NOT EXISTS(SELECT 1 FROM v2_sleeve_inventory_transactions WHERE purchase_order_line_id IN(SELECT id FROM v2_purchase_order_lines WHERE purchase_order_id=v2_purchase_orders.id))
-   AND NOT EXISTS(SELECT 1 FROM v2_purchase_allocations a LEFT JOIN v2_purchase_order_lines l ON l.id=a.purchase_order_line_id
-    WHERE a.purchase_order_id=v2_purchase_orders.id AND (a.owned_copy_id IS NOT NULL OR l.purchase_order_id IS NOT v2_purchase_orders.id OR l.collection_item_id IS NOT a.collection_item_id))
-   AND (SELECT COUNT(*) FROM v2_purchase_allocations WHERE purchase_order_id=v2_purchase_orders.id)=(SELECT COUNT(*) FROM v2_purchase_order_lines WHERE purchase_order_id=v2_purchase_orders.id)
+   AND ${purchaseUnlockedSql}
    RETURNING id`).bind(id,revision));
 
  }else{
