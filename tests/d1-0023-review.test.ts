@@ -270,12 +270,12 @@ test('R06 and v2 service results and persisted business fields agree with 0022',
             INSERT INTO notbgg_game_revisions(seq,revision,snapshot_json,actor) VALUES(1,1,'{}','synthetic-admin');
             COMMIT`);
         const ref = { source: 'notbgg' as const, notBggId: 'NotBGG:000001' };
-        const data = { displayName: 'Managed collection', acquisitionStatus: 'owned', edition: 'Initial', priceMinor: 80 };
+        const data = { displayName: 'Managed collection', acquisitionStatus: 'owned', edition: 'Initial' };
         const createContext = { ...context, idempotencyKey: 'review-collection', createCopy: true };
         const collectionRef = { ...ref, notBggId: (await import('../src/lib/game-identity.ts')).formatNotBggId(1) };
         const collection = await writer.create(collectionRef, data, createContext);
         const collectionReplay = await writer.create(collectionRef, data, createContext);
-        await writer.update(collection.collectionId, { ...data, edition: 'Revised', priceMinor: 90 },
+        await writer.update(collection.collectionId, { ...data, edition: 'Revised' },
             { ...context, expectedRevision: 1 });
         const order = {
             id: 0, revision: 0, date: '2026-11-23', merchant: 'Synthetic merchant', reference: '', currency: 'TWD',
@@ -284,6 +284,10 @@ test('R06 and v2 service results and persisted business fields agree with 0022',
         };
         const purchase = await writePurchase(db, actor, 'review-purchase', order);
         const purchaseEdit = await writePurchase(db, actor, 'review-purchase-edit', { ...order, id: purchase.id, revision: 1, notes: 'Updated order' });
+        const managedLines = [{...order.lines[0],collectionId:collection.collectionId,price:80,allocated:80}];
+        const managedPurchase = await writePurchase(db,actor,'review-managed-purchase',{...order,lines:managedLines});
+        await writePurchase(db,actor,'review-managed-edit',{...order,id:managedPurchase.id,revision:1,
+            lines:[{...managedLines[0],price:90,allocated:90}]});
         await writer.update(1, undefined, { ...context, expectedRevision: 3 }, true);
         await assert.rejects(writer.update(1, undefined, { ...context, expectedRevision: 4 }, true), { code: 'ARCHIVED' });
 

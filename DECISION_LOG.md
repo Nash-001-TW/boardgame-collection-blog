@@ -244,3 +244,7 @@
 | 2026-11-30 | PUBLIC-READ-DEPLOY | 授權提交 `PBR-20261130-01` 並推送 `main` 部署；不需 Migration | 使用者 | Claude Code 對話「提交並推送」 | 已授權 |
 | 2026-11-30 | PUBLIC-READ-Q247 | 遊戲列表與收藏列表暫不優化，先觀察正式用量；接近每日額度時再評估選項 C／D | 使用者 | Claude Code 對話「先提交，到這裡」 | 已採納 |
 | 2026-11-30 | T35-T38-T39-CLOSE | #35、#38、#39 依正式唯讀檢查結果結案；未在正式環境操作的寫入流程（批次建立、套用扣帳、儲存後沿用目標）不另外驗收，實際使用時若有問題再處理 | 使用者 | Claude Code 對話「三項都結案」 | 已採納 |
+| 2026-11-30 | PURCHASE-ENTRY-PLAN | Claude 起草採購重複與入口整理規劃（docs/purchase-entry-plan-20261130.md），待決 Q249～Q255；未授權實作。使用者同時要求直接刪除測試採購 #2、#3，執行前依永久刪除規則確認一次 | 使用者 | Claude Code 對話「開始規劃，修正採購重複的設計缺口, 並由你直接刪除掉 2 和 3」 | 候選 |
+| 2026-11-30 | PURCHASE-TEST-DELETE | 使用者確認永久刪除測試採購 #2、#3 與附屬資料（明細 13、14，分攤 13、14，取得紀錄 1；收藏 #266 的 managed_order_id 清空）。只限這一次 | 使用者 | Claude Code 對話「確認刪除」 | 已授權（已執行，台北 16:58） |
+| 2026-11-30 | PURCHASE-ENTRY-AUTH | Q249～Q255 全採 A；批准工作命令 `PUR-20261130-01`（docs/purchase-entry-plan-20261130.md §8）交 Codex 本機實作，含收藏 API 不再接受價格、購買日期、購買來源（`PURCHASE_ENTRY_MOVED`）與採購重複確認。Q255 沿用採購頁既有狀態名稱。不含 Migration、正式 D1、提交、推送、部署 | 使用者 | Claude Code 對話「全採建議，交 Codex」 | 已授權 |
+| 2026-11-30 | PURCHASE-ENTRY-DEPLOY | 使用者在收到截圖後授權提交並推送 `main` 部署 `PUR-20261130-01`；不需 Migration | 使用者 | Claude Code 對話「提交並推送」 | 已授權 |

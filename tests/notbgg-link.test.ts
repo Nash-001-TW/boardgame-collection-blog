@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {writePurchase} from '../src/lib/purchase-admin.ts';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {readFile} from 'node:fs/promises';
@@ -22,8 +23,12 @@ test('D6 atomic commands, identity projection, reversible aliases, collection/ed
   const first=(await repo.create({name:'Synthetic source',type:'boardgame',editorNotes:'PRIVATE_D6_NOTE',mechanics:['Custom type'],yearPublished:2020},{actor:'seed',idempotencyKey:'link-source'})).game;
   const second=(await repo.create({name:'Synthetic source',type:'boardgame'},{actor:'seed',idempotencyKey:'link-other'})).game;
   const accessory=(await repo.create({name:'Unlinkable accessory',type:'boardgameaccessory',accessoryCategories:['storage'],relatedGameIds:[{source:'notbgg',notBggId:first.notBggId}]},{actor:'seed',idempotencyKey:'link-accessory'})).game;
-  const created=await collection.management.create({source:'notbgg',notBggId:first.notBggId},{displayName:'Personal label',acquisitionStatus:'owned',language:'zh-TW',priceMinor:150000,currency:'TWD',merchant:'PRIVATE_MERCHANT',comment:'PRIVATE_COMMENT'},{actor:'seed',idempotencyKey:'link-collection',scope:'test',createCopy:true});
-  const original=await collection.management.detail(created.collectionId,'test'),originalSource=await repo.getByNotBggId(first.notBggId),edgeRows=(await db.prepare('SELECT * FROM site_game_relations').all()).results;
+  const collectionScope='production';
+  const created=await collection.management.create({source:'notbgg',notBggId:first.notBggId},{displayName:'Personal label',acquisitionStatus:'owned',language:'zh-TW',comment:'PRIVATE_COMMENT'},{actor:'seed',idempotencyKey:'link-collection',scope:collectionScope,createCopy:true});
+  await writePurchase(db,'seed','link-purchase',{id:0,revision:0,date:'',merchant:'PRIVATE_MERCHANT',reference:'',currency:'TWD',
+   shipping:0,tax:0,fee:0,discount:0,refunded:0,status:'open',notes:'',method:'direct',
+   lines:[{collectionId:created.collectionId,description:'Fixture',quantity:1,price:150000,discount:0,allocated:150000}]});
+  const original=await collection.management.detail(created.collectionId,collectionScope),originalSource=await repo.getByNotBggId(first.notBggId),edgeRows=(await db.prepare('SELECT * FROM site_game_relations').all()).results;
   const command=async(id:typeof first.notBggId,action:'propose'|'confirm'|'primary'|'revoke',extra:Record<string,unknown>={})=>{const s=await links.state(id);return links.execute(id,{action,expectedProfileRevision:1,expectedEventId:s.expectedEventId,reason:'PRIVATE_AUDIT_REASON',...(s.link?{linkId:s.link.id}:{}),...extra},'verified-actor');};
   await t.test('same names never merge; invalid and absent targets reject; candidate does not deduplicate',async()=>{
    assert.equal((await loadPublicCatalog(games,db,'en')).payload.records.length,818);
@@ -50,7 +55,7 @@ test('D6 atomic commands, identity projection, reversible aliases, collection/ed
    assert.equal(card.dataset.source,'bgg');assert.equal(card.href,'/en/games/santorini');assert.equal(card.dataset.catalogKey,first.notBggId);assert.equal(catalog.payload.records.length,817);
    const details=await new PublicNotBggReader(db).detail(accessory.notBggId,games,'en');assert.equal(details!.related[0].href,'/en/games/santorini');assert.equal(details!.related[0].originalKey,first.notBggId);
    assert.deepEqual((await db.prepare('SELECT * FROM site_game_relations').all()).results,edgeRows);
-   assert.deepEqual(await collection.management.detail(created.collectionId,'test'),original);
+   assert.deepEqual(await collection.management.detail(created.collectionId,collectionScope),original);
    const state=await links.state(first.notBggId),missing=new NotBggLinkRepository(db,games.filter(g=>g.bggId!==194655));
    await missing.execute(first.notBggId,{action:'primary',expectedProfileRevision:1,expectedEventId:state.expectedEventId,linkId:state.link!.id,primarySource:'notbgg',reason:'recover missing source'},'test');
    const restored=await links.state(first.notBggId);await assert.rejects(missing.execute(first.notBggId,{action:'primary',expectedProfileRevision:1,expectedEventId:restored.expectedEventId,linkId:restored.link!.id,primarySource:'bgg',reason:'invalid source'},'test'),/TARGET_NOT_FOUND/);
@@ -75,7 +80,7 @@ test('D6 atomic commands, identity projection, reversible aliases, collection/ed
   await t.test('revoke restores independent sources and original collection/edge identities without deleting history',async()=>{
    const historyBefore=(await links.history(first.notBggId)).length;await command(first.notBggId,'revoke');assert.equal((await links.state(first.notBggId)).state,'unlinked');assert.equal((await links.history(first.notBggId)).length,historyBefore+1);
    const catalog=await loadPublicCatalog(games,db,'en');assert.equal(catalog.payload.records.length,818);assert.equal(catalog.payload.records.filter(r=>matchesCatalogSearch(r.dataset,'#194655')).length,1);assert.equal(catalog.payload.records.filter(r=>matchesCatalogSearch(r.dataset,first.notBggId)).length,1);
-   assert.deepEqual(await collection.management.detail(created.collectionId,'test'),original);assert.deepEqual((await db.prepare('SELECT * FROM site_game_relations').all()).results,edgeRows);
+   assert.deepEqual(await collection.management.detail(created.collectionId,collectionScope),original);assert.deepEqual((await db.prepare('SELECT * FROM site_game_relations').all()).results,edgeRows);
    const details=await new PublicNotBggReader(db).detail(accessory.notBggId,games,'en');assert.equal(details!.related[0].href,'/en/games/notbgg/000001');
   });
   await t.test('ACTUAL competing confirmations for same BGG have one winner and complete audit',async()=>{

@@ -1,6 +1,6 @@
 import {authorizeAdminRequest} from './auth/admin-request';
 import {HttpError,response,readJson,requireAdminWriteLimit,type NotBggAdminBindings} from './notbgg-admin-api';
-import {readPurchase,readPurchases,writePurchase} from './purchase-admin';
+import {PurchaseDuplicateError,readPurchase,readPurchases,writePurchase} from './purchase-admin';
 export async function handlePurchaseAdminRequest(request:Request,bindings:NotBggAdminBindings){
  try{
   const auth=await authorizeAdminRequest(request,bindings);if(!('admin'in auth))throw new HttpError(auth.status,auth.status===401?'UNAUTHENTICATED':'FORBIDDEN');
@@ -12,5 +12,5 @@ export async function handlePurchaseAdminRequest(request:Request,bindings:NotBgg
   await requireAdminWriteLimit(bindings,auth.admin.subject);
   const data=await writePurchase(bindings.DB,auth.admin.subject,request.headers.get('Idempotency-Key'),await readJson(request));
   return response(data.replayed?200:201,{success:true,data});
- }catch(error){if(error instanceof HttpError)return response(error.status,{success:false,error:{code:error.code}});console.error('Purchase admin failure',error);return response(503,{success:false,error:{code:'SERVICE_UNAVAILABLE'}});}
+ }catch(error){if(error instanceof PurchaseDuplicateError)return response(error.status,{success:false,error:{code:error.code,duplicates:error.duplicates}});if(error instanceof HttpError)return response(error.status,{success:false,error:{code:error.code}});console.error('Purchase admin failure',error);return response(503,{success:false,error:{code:'SERVICE_UNAVAILABLE'}});}
 }

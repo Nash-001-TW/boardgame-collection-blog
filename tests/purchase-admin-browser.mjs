@@ -26,6 +26,8 @@ try{
  const bindings={...auth.bindings,DB:f.db,PHYSICAL_COMPONENT_SIGNING_KEY:f.secret,NOTBGG_WRITE_LIMITER:{limit:async()=>({success:true})}};
  const preview=await dashboardPreview(bindings),publicPreview=await createLocalGamesPreview();
  const bundles={};for(const [name,entry]of Object.entries({'purchase':'src/lib/purchase-admin-controller.ts','copies':'src/lib/collection-copies-controller.ts'}))bundles[name]=(await build({entryPoints:[entry],bundle:true,write:false,platform:'browser',format:'iife'})).outputFiles[0].text;
+ bundles.shell=(await build({stdin:{contents:"import {connectAdminShell} from './src/lib/admin-shell-controller';connectAdminShell();",resolveDir:process.cwd()},bundle:true,write:false,platform:'browser',format:'iife'})).outputFiles[0].text;
+ bundles.collection=(await build({stdin:{contents:"import {initializeCollectionAdmin} from './src/lib/collection-admin-controller';document.querySelectorAll('[data-collection-admin]').forEach(initializeCollectionAdmin);",resolveDir:process.cwd()},bundle:true,write:false,platform:'browser',format:'iife'})).outputFiles[0].text;
  const jwt=await auth.token();
  server=createServer(async(req,res)=>{try{
   const url=new URL(req.url,'http://'+req.headers.host),chunks=[];for await(const c of req)chunks.push(c);
@@ -38,20 +40,21 @@ try{
    response=await handlePurchaseAdminRequest(request,bindings);
   }
   else if(url.pathname==='/api/admin/collection')response=failSearch?new Response('{}',{status:503}):await handleCollectionAdminRequest(request,bindings);
-  else if(url.pathname.startsWith('/api/admin/collection/'))response=await handleCollectionCopiesRequest(request,bindings);
+  else if(url.pathname.startsWith('/api/admin/collection/'))response=url.pathname.endsWith('/copies')?await handleCollectionCopiesRequest(request,bindings):await handleCollectionAdminRequest(request,bindings);
   else if(url.pathname.startsWith('/api/public/collection/'))response=await handlePublicGameCollection(request,bindings,decodeURIComponent(url.pathname.split('/').at(-1)));
-  else if(url.pathname==='/purchase.js'||url.pathname==='/copies.js')response=new Response(bundles[url.pathname.slice(1,-3)],{headers:{'Content-Type':'text/javascript'}});
+  else if(['/purchase.js','/copies.js','/shell.js','/collection.js'].includes(url.pathname))response=new Response(bundles[url.pathname.slice(1,-3)],{headers:{'Content-Type':'text/javascript'}});
   else if(url.pathname==='/preview-games.js')response=new Response(publicPreview.javascript,{headers:{'Content-Type':'text/javascript'}});
   else if(url.pathname.startsWith('/admin')){
    const rendered=await preview(request),html=await rendered.text();
-   response=new Response(html.replace('</body>',`<script src="/${url.pathname.startsWith('/admin/purchases')?'purchase':'copies'}.js"></script></body>`),{status:rendered.status,headers:rendered.headers});
+   const script=url.pathname.startsWith('/admin/purchases')?'purchase':url.pathname.endsWith('/copies')?'copies':'collection';
+   response=new Response(html.replace('</body>',`<script src="/shell.js"></script><script src="/${script}.js"></script></body>`),{status:rendered.status,headers:rendered.headers});
   }else {const html=await publicPreview.html(url);response=new Response(html??'Not found',{status:html?200:404,headers:{'Content-Type':'text/html; charset=utf-8'}});}
   const body=await response.text();assert.ok(!body.includes(f.secret),'signing key absent');
   const headers=new Headers(response.headers);headers.delete('Content-Length');
   res.writeHead(response.status,Object.fromEntries(headers));res.end(body);
  }catch(error){console.error(error);res.writeHead(500);res.end('Fixture error');}});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
- browser=spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',['--headless=new','--disable-gpu','--disable-crashpad','--no-first-run','--disable-extensions','--disable-background-networking','--disable-component-update','--disable-sync','--proxy-server=http://127.0.0.1:9','--remote-debugging-port=0','--user-data-dir='+await mkdtemp(out+'/edge-'),'about:blank'],{windowsHide:true,stdio:'ignore'});
+ browser=spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',['--headless=new','--disable-gpu','--disable-crashpad','--no-first-run','--disable-extensions','--disable-background-networking','--disable-component-update','--disable-sync','--proxy-server=http://127.0.0.1:9',...(process.env.D1_A3_EDGE_LOCAL_TEST_MODE==='1'?['--no-sandbox']:[]),'--remote-debugging-port=0','--user-data-dir='+await mkdtemp(out+'/edge-'),'about:blank'],{windowsHide:true,stdio:'ignore'});
  // The last argument before about:blank is the isolated profile.
  const profile=browser.spawnargs.find(a=>a.startsWith('--user-data-dir=')).slice('--user-data-dir='.length);
  const port=await until(async()=>Number((await readFile(profile+'/DevToolsActivePort','utf8')).split('\n')[0]),'Edge debugging');
@@ -66,6 +69,7 @@ try{
  async function fill(selector,values){await evaluate((selector,values)=>{const form=document.querySelector(selector);form.closest('details')?.setAttribute('open','');for(const [name,value]of Object.entries(values)){const input=form.querySelector('[name='+name+']');if(input.type==='checkbox')input.checked=value;else input.value=String(value);input.dispatchEvent(new Event('change',{bubbles:true}));}},selector,values);}
  async function submit(selector){const box=await evaluate(selector=>{const button=document.querySelector(selector+' button:not([type=button])');button.scrollIntoView({block:'center'});const r=button.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};},selector);await send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...box});await send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...box});}
  const line=n=>'[data-purchase-line]:nth-child('+n+')';
+ const value=selector=>evaluate(selector=>document.querySelector(selector).value,selector);
  const click=selector=>evaluate(selector=>document.querySelector(selector).click(),selector);
  const key=async key=>{for(const type of ['keyDown','keyUp'])await send('Input.dispatchKeyEvent',{type,key,windowsVirtualKeyCode:{Tab:9,ArrowDown:40,ArrowUp:38,Enter:13,Escape:27}[key]});};
  const search=(n,value)=>evaluate((selector,value)=>{
@@ -84,6 +88,14 @@ try{
  }
  await send('Page.enable');await send('Runtime.enable');await send('Network.enable');
  await send('Network.setExtraHTTPHeaders',{headers:{'Cf-Access-Jwt-Assertion':jwt}});await width(1440);
+ for(const [lang,n] of [['zh-TW',1280],['zh-TW',375],['en',1280]]){
+  await width(n);await goto('/admin/collection/1?lang='+lang);
+  await waitVisible('[data-register-purchase]');
+  assert.equal(await evaluate(()=>document.querySelector('[data-register-purchase]').getAttribute('href')), '/admin/purchases?new=1&collection=1'+(lang==='en'?'&lang=en':''));
+  assert.equal(await evaluate(()=>document.querySelectorAll('[data-collection-form] :is([name=priceMinor],[name=purchaseDate],[name=merchant],[name=currency])').length),0);
+  assert.ok(await evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
+  await capture('collection-'+lang+'-'+n,'[data-collection-form] .fields');
+ }
  await goto('/admin/purchases?lang=en');await evaluate(()=>document.querySelector('a[href*="new=1"]').click());await until(()=>evaluate(()=>!!document.querySelector('[data-purchase-form]')),'new purchase form');
  const form='[data-purchase-form]';
  await fill(form,{date:'2026-11-12',merchant:'Browser merchant',reference:'PRIVATE_BROWSER_ORDER',currency:'TWD',status:'paid',shipping:1,method:'weighted',notes:'PRIVATE_BROWSER_NOTE'});
@@ -99,11 +111,34 @@ try{
  await text('main','Allocation incomplete');
  console.log('PASS browser multi-item purchase creation, proportional rounding, edit, incomplete allocation and no automatic copies');
  await goto('/admin/purchases?new=1&lang=en');
- await fill(form,{date:'2026-11-12',merchant:'Browser merchant',currency:'USD',status:'paid',method:'direct'});await choose(1,1);await fill('[data-purchase-line]',{description:'Second purchase',price:100,allocated:100});await submit(form);await text('[data-purchase-status]','Purchase saved.');
+ await fill(form,{date:'2026-11-12',merchant:'Browser merchant',currency:'USD',status:'paid',method:'direct',shipping:12,discount:7});await choose(1,1);
+ await fill(line(1),{description:'Second purchase',price:100});
+ assert.equal(await value(line(1)+' [name=allocated]'),'105');
+ await width(1280);await capture('auto-en-1280','[data-money-preview]');
+ await fill(form,{refunded:200});assert.equal(await value(line(1)+' [name=allocated]'),'');
+ await fill(form,{refunded:0});assert.equal(await value(line(1)+' [name=allocated]'),'105');
+ await fill(line(1),{allocated:100});await fill(form,{shipping:15});assert.equal(await value(line(1)+' [name=allocated]'),'100');
+ await submit(form);await text('[data-purchase-status]','Confirm that this is a separate purchase.');
+ assert.equal(await value(line(1)+' [name=description]'),'Second purchase');
+ assert.equal(await evaluate(()=>document.querySelector('[data-save-purchase]').disabled),true);
+ await capture('duplicate-en-1280','[data-duplicate-warning]');
+ await click('[name=confirmDuplicate]');await submit(form);await text('[data-purchase-status]','Purchase saved.');
  await goto('/admin/purchases?year=2026&merchant=Browser&collection=1&lang=en');await text('main','TWD');await text('main','USD');
  console.log('PASS repeated collection purchase, independent currencies and year/merchant/collection filters');
  await goto('/admin/purchases?new=1&collection=1&lang=zh-TW');
  await text('[data-picker-label]','Synthetic collection (#1)');
+ await fill(line(1),{description:'Fixture item',price:100});await fill(form,{shipping:12,discount:7});
+ assert.equal(await value(line(1)+' [name=allocated]'),'105');
+ for(const n of [375,1280]){await width(n);await capture('auto-zh-'+n,'[data-money-preview]');}
+ await submit(form);await text('[data-purchase-status]','請確認這是另一筆採購。');
+ for(const n of [375,1280]){await width(n);await capture('duplicate-zh-'+n,'[data-duplicate-warning]');}
+ assert.ok(await evaluate(()=>document.querySelector('.duplicate-confirmation').getBoundingClientRect().height>=44));
+ assert.equal(await evaluate(()=>document.querySelector('[data-purchase-status]').getAttribute('role')),'status');
+ await goto('/admin/purchases?new=1&collection=1&lang=zh-TW');
+ await fill(line(1),{price:65});assert.equal(await value(line(1)+' [name=allocated]'),'65');
+ await fill(form,{method:'weighted'});await fill(line(1),{price:70});
+ await fill(form,{method:'manual'});assert.equal(await value(line(1)+' [name=allocated]'),'65');
+ await fill(line(1),{price:0,allocated:0});
  await click('[data-picker-change]');
  await search(1,'collection');await waitVisible(option(1,3));
  await text(option(1,3),'已封存，不能記採購');
@@ -128,13 +163,44 @@ try{
  await choose(1,2);
  assert.equal(await evaluate(()=>document.querySelector('[name=description]').value),'Custom fixture description');
  await click('[data-add-line]');await choose(2,1);
+ await fill(line(1),{price:50});assert.equal(await value(line(1)+' [name=allocated]'),'0');
+ const wheelField=line(2)+' [name=quantity]';
+ const position=await evaluate(selector=>{
+  const field=document.querySelector(selector);field.scrollIntoView({block:'center'});field.focus();
+  const rect=field.getBoundingClientRect();
+  return {x:rect.x+rect.width/2,y:rect.y+rect.height/2,scroll:window.scrollY};
+ },wheelField);
+ await key('ArrowUp');assert.equal(await value(wheelField),'2');
+ await send('Input.dispatchMouseEvent',{type:'mouseWheel',x:position.x,y:position.y,deltaX:0,deltaY:140});
+ await until(()=>evaluate(scroll=>window.scrollY>scroll,position.scroll),'number field wheel scrolls the page');
+ assert.equal(await value(wheelField),'2');
+ assert.equal(await evaluate(selector=>document.activeElement===document.querySelector(selector),wheelField),false);
+ const unfocused=await evaluate(selector=>{
+  const field=document.querySelector(selector);field.scrollIntoView({block:'center'});
+  const rect=field.getBoundingClientRect();
+  return {x:rect.x+rect.width/2,y:rect.y+rect.height/2,scroll:window.scrollY};
+ },wheelField);
+ await send('Input.dispatchMouseEvent',{type:'mouseWheel',x:unfocused.x,y:unfocused.y,deltaX:0,deltaY:140});
+ await until(()=>evaluate(scroll=>window.scrollY>scroll,unfocused.scroll),'unfocused field wheel scrolls the page');
+ assert.equal(await value(wheelField),'2');
+ const spinner=await evaluate(selector=>{
+  const field=document.querySelector(selector);field.scrollIntoView({block:'center'});field.focus();
+  const rect=field.getBoundingClientRect(),style=getComputedStyle(field);
+  return {x:rect.right-parseFloat(style.paddingRight)-7,y:rect.y+rect.height/2-5};
+ },wheelField);
+ await send('Input.dispatchMouseEvent',{type:'mouseMoved',...spinner});
+ await send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...spinner});
+ await send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...spinner});
+ assert.equal(await value(wheelField),'3');
+ await fill(line(2),{quantity:1});
  await click('[data-add-line]');await choose(3,2);
  await click('[data-add-line]');failSearch=true;
  await search(4,'1');await text(line(4)+' [data-picker-status]','暫時無法搜尋');
  await key('Enter');failSearch=false;
  await fill(line(4),{description:'Fallback fixture line'});
  await fill(form,{reference:'PICKER_FOUR_LINES',date:'2026-11-26'});
- await submit(form);await text('[data-purchase-status]','採購已儲存');
+ await submit(form);await text('[data-purchase-status]','請確認這是另一筆採購。');
+ await click('[name=confirmDuplicate]');await submit(form);await text('[data-purchase-status]','採購已儲存');
  assert.deepEqual(fourLinePayload.lines.map(row=>row.collectionId),[2,1,2,1]);
  const fourLineId=f.sqlite.prepare("SELECT id FROM v2_purchase_orders WHERE order_reference='PICKER_FOUR_LINES'").get().id;
  assert.deepEqual(f.sqlite.prepare('SELECT collection_item_id FROM v2_purchase_order_lines WHERE purchase_order_id=? ORDER BY line_number').all(fourLineId).map(row=>row.collection_item_id),[2,1,2,1]);
@@ -145,6 +211,20 @@ try{
  await click(option(1,1));await capture('selected-en-1280','[data-purchase-picker]');
  await goto('/admin/purchases?id='+fourLineId+'&lang=en');await capture('edit-en-1280','[data-purchase-lines]');
  console.log('PASS collection picker, prefill, keyboard, archived rows, custom description, fallback and four-line purchase');
+ for(let i=0;i<22;i++)f.sqlite.prepare("INSERT INTO v2_purchase_orders(status,merchant_name,ordered_at) VALUES('cancelled','Cancelled fixture','2026-11-30')").run();
+ await goto('/admin/purchases?year=2026&merchant=Cancelled&lang=zh-TW');
+ await text('main','沒有符合條件的採購');
+ for(const n of [375,1280]){await width(n);await capture('list-zh-'+n,'a[href*="showCancelled=1"]');}
+ await click('a[href*="showCancelled=1"]');
+ await text('article','取消');
+ const next=await evaluate(()=>[...document.querySelectorAll('a[href*="after="]')].map(a=>a.href).find(h=>new URL(h).searchParams.get('after')));
+ assert.ok(next);
+ const params=new URL(next).searchParams;
+ assert.equal(params.get('showCancelled'),'1');assert.equal(params.get('year'),'2026');assert.equal(params.get('merchant'),'Cancelled');
+ assert.equal(await value('form[method=get] [name=showCancelled]'),'1');
+ for(const n of [375,1280]){await width(n);await capture('list-show-zh-'+n,'article');}
+ await goto('/admin/purchases?year=2026&merchant=Cancelled&lang=en&showCancelled=1');await text('article','Cancelled');await capture('list-en-1280','a[href*="merchant=Cancelled"]:not([href*="showCancelled"])');
+ console.log('PASS cancellation visibility, retained filters and pagination, and translated status labels');
  const condition='[data-copy-id="4"] [data-copy-action=condition]';
  await goto('/admin/collection/1/copies?lang=en');await fill(condition,{seal:'sealed',inspection:'unchecked',trade:'new',details:'PRIVATE_BROWSER_CONDITION'});
  await evaluate(selector=>{document.querySelector(selector+' [name=tags][value=sealed]').checked=true;},condition);await submit(condition);await text('[data-copy-status]','Copy saved.');

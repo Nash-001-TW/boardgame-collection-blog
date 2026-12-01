@@ -123,10 +123,10 @@ test('D5 isolated V2 collection, copy/purchase preservation, independent site ed
  try{
   await migrateIsolatedD1(db);const repo=new NotBggRepository(db),collection=new CollectionV2Repository(db),writer=collection.management,relations=new SiteGameRelations(db);
   const games:NotBggGame[]=[];for(const [i,type]of (['boardgame','boardgameexpansion','boardgameaccessory'] as const).entries())games.push((await repo.create({name:`Synthetic D5 ${type}`,type,accessoryCategories:type==='boardgameaccessory'?['storage']:[]},{actor:'test',idempotencyKey:`seed-${i}`})).game);
-  const input={displayName:'My copy',acquisitionStatus:'owned',wishlist:false,personalRating:8,playCount:3,comment:'PRIVATE_COMMENT',language:'zh-TW',edition:'First',purchaseDate:'2026-11-01',priceMinor:123456,currency:'TWD',merchant:'PRIVATE_SHOP'};
+  const input={displayName:'My copy',acquisitionStatus:'owned',wishlist:false,personalRating:8,playCount:3,comment:'PRIVATE_COMMENT',language:'zh-TW',edition:'First'};
   const records:number[]=[];
-  await t.test('all three NotBGG types create independent V2 collection and physical/purchase identities',async()=>{
-   for(const [i,g]of games.entries()){const created=await writer.create({source:'notbgg',notBggId:g.notBggId},input,{actor:'test',idempotencyKey:`create-${i}`,scope:'test',createCopy:true});records.push(created.collectionId);const d=await writer.detail(created.collectionId,'test');assert.equal(d!.item.game_id,g.gameId);assert.equal(d!.copies.length,1);assert.equal(d!.copies[0].language_code,'zh-TW');assert.equal(d!.purchases[0].unit_price_minor,123456);}
+  await t.test('all three NotBGG types create independent V2 collection and physical identities',async()=>{
+   for(const [i,g]of games.entries()){const created=await writer.create({source:'notbgg',notBggId:g.notBggId},input,{actor:'test',idempotencyKey:`create-${i}`,scope:'test',createCopy:true});records.push(created.collectionId);const d=await writer.detail(created.collectionId,'test');assert.equal(d!.item.game_id,g.gameId);assert.equal(d!.copies.length,1);assert.equal(d!.copies[0].language_code,'zh-TW');assert.equal(d!.purchases.length,0);}
    assert.equal(new Set(records).size,3);assert.equal((await writer.list('test')).filter(r=>records.includes(Number(r.id))).length,3);
   });
   await t.test('same game permits separate collectionId; replay idempotent and true concurrent creates never merge',async()=>{
@@ -135,24 +135,24 @@ test('D5 isolated V2 collection, copy/purchase preservation, independent site ed
    const copies=await Promise.all([1,2].map(i=>writer.create(ref,input,{...ctx,idempotencyKey:`separate-${i}`})));assert.equal(new Set(copies.map(c=>c.collectionId)).size,2);assert.ok(copies.every(c=>c.collectionId!==records[0]));
    const same=await Promise.all([1,2,3].map(()=>writer.create(ref,input,{...ctx,idempotencyKey:'actual-concurrent-same'})));assert.equal(new Set(same.map(r=>r.collectionId)).size,1);
   });
-  await t.test('late purchase failure atomically rolls back collection, copy, order and audit',async()=>{
+  await t.test('late copy failure atomically rolls back collection, copy and audit',async()=>{
    const count=async()=>db.prepare(`SELECT (SELECT count(*) FROM v2_collection_items) items,(SELECT count(*) FROM v2_owned_copies) copies,(SELECT count(*) FROM v2_purchase_orders) orders,(SELECT count(*) FROM v2_collection_events) events`).first();const before=await count();
-   await db.prepare("CREATE TRIGGER d5_test_failure BEFORE INSERT ON v2_purchase_allocations WHEN NEW.allocated_minor=987654 BEGIN SELECT RAISE(ABORT,'synthetic failure'); END;").run();
-   await assert.rejects(writer.create({source:'notbgg',notBggId:games[0].notBggId},{...input,priceMinor:987654},{actor:'test',idempotencyKey:'injected-failure',scope:'test',createCopy:true}),/STORAGE/);
+   await db.prepare("CREATE TRIGGER d5_test_failure BEFORE INSERT ON v2_owned_copies WHEN NEW.edition='Injected failure' BEGIN SELECT RAISE(ABORT,'synthetic failure'); END;").run();
+   await assert.rejects(writer.create({source:'notbgg',notBggId:games[0].notBggId},{...input,edition:'Injected failure'},{actor:'test',idempotencyKey:'injected-failure',scope:'test',createCopy:true}),/STORAGE/);
    assert.deepEqual(await count(),before);await db.prepare('DROP TRIGGER d5_test_failure').run();
   });
   await t.test('scope controls every lookup/update; production and test never mix',async()=>{
    assert.equal(await writer.get(records[0],'production'),null);await assert.rejects(writer.update(records[0],input,{actor:'test',scope:'production',expectedRevision:1}),/NOT_FOUND/);
    assert.ok(!(await collection.getProductionItems()).some(r=>records.includes(r.id)));
   });
-  await t.test('wishlist can acquire its first copy later; purchase date never overwrites physical acquisition date',async()=>{
+  await t.test('wishlist can acquire its first copy later; full collection edit preserves physical acquisition date',async()=>{
    const created=await writer.create({source:'notbgg',notBggId:games[2].notBggId},{displayName:'Wishlist',acquisitionStatus:'wishlist',wishlist:true},{actor:'test',idempotencyKey:'wishlist-lifecycle',scope:'test',createCopy:false});
    assert.equal((await writer.detail(created.collectionId,'test'))!.copies.length,0);
    await writer.update(created.collectionId,input,{actor:'test',scope:'test',expectedRevision:1,createCopy:true});
-   let d=await writer.detail(created.collectionId,'test');assert.equal(d!.copies.length,1);assert.equal(d!.copies[0].acquisition_date,null);assert.equal(d!.purchases[0].ordered_at,'2026-11-01');
+   let d=await writer.detail(created.collectionId,'test');assert.equal(d!.copies.length,1);assert.equal(d!.copies[0].acquisition_date,null);assert.equal(d!.purchases.length,0);
    await db.prepare("UPDATE v2_owned_copies SET acquisition_date='2026-11-03' WHERE id=?").bind(d!.copies[0].id).run();
-   await writer.update(created.collectionId,{...input,purchaseDate:'2026-11-02'},{actor:'test',scope:'test',expectedRevision:2,createCopy:true});
-   d=await writer.detail(created.collectionId,'test');assert.equal(d!.copies.length,1);assert.equal(d!.copies[0].acquisition_date,'2026-11-03');assert.equal(d!.purchases[0].ordered_at,'2026-11-02');
+   await writer.update(created.collectionId,input,{actor:'test',scope:'test',expectedRevision:2,createCopy:true});
+   d=await writer.detail(created.collectionId,'test');assert.equal(d!.copies.length,1);assert.equal(d!.copies[0].acquisition_date,'2026-11-03');assert.equal(d!.purchases.length,0);
   });
   await t.test('multi-target and two relation types; nonexistent/self/duplicate rejected; no automatic collection',async()=>{
    await db.prepare("INSERT INTO v2_games(bgg_id,primary_name,catalog_source) VALUES(205637,'BGG target','bgg') ON CONFLICT(bgg_id) DO NOTHING").run();
@@ -169,11 +169,16 @@ test('D5 isolated V2 collection, copy/purchase preservation, independent site ed
    const rows=await relations.list(kit.notBggId);assert.equal(rows.filter(r=>!r.archived_at&&r.relation_type==='compatible_with').length,1);
   });
   await t.test('optimistic edit preserves IDs, copy and purchase data; stale write and archive preserve all graphs',async()=>{
-   const before=await writer.detail(records[0],'test');await writer.update(records[0],{...input,displayName:'Edited',priceMinor:120000,language:'en'},{actor:'test',scope:'test',expectedRevision:1});
+   const historical=(await db.prepare("INSERT INTO v2_purchase_orders(item_subtotal_minor) VALUES(123456) RETURNING id").first<{id:number}>())!;
+   await db.batch([
+    db.prepare("INSERT INTO v2_purchase_order_lines(purchase_order_id,line_number,description,collection_item_id,unit_price_minor) VALUES(?,1,'Historical line',?,123456)").bind(historical.id,records[0]),
+    db.prepare('UPDATE v2_collection_management SET managed_order_id=? WHERE collection_item_id=?').bind(historical.id,records[0]),
+   ]);
+   const before=await writer.detail(records[0],'test');await writer.update(records[0],{...input,displayName:'Edited',language:'en'},{actor:'test',scope:'test',expectedRevision:1});
    await assert.rejects(writer.update(records[0],input,{actor:'test',scope:'test',expectedRevision:1}),/CONFLICT/);
-   const after=await writer.detail(records[0],'test');assert.equal(after!.copies[0].id,before!.copies[0].id);assert.equal(after!.purchases[0].id,before!.purchases[0].id);assert.equal(after!.copies[0].language_code,'en');assert.equal(after!.purchases[0].unit_price_minor,120000);
+   const after=await writer.detail(records[0],'test');assert.equal(after!.copies[0].id,before!.copies[0].id);assert.equal(after!.purchases[0].id,before!.purchases[0].id);assert.equal(after!.copies[0].language_code,'en');assert.equal(after!.purchases[0].unit_price_minor,123456);
    await repo.archive(games[0].notBggId,{actor:'test',expectedRevision:1});assert.equal((await writer.detail(records[0],'test'))!.copies.length,1);assert.ok((await writer.get(records[0],'test'))!.source_archived);
-   await writer.update(records[0],{...input,priceMinor:120000},{actor:'test',scope:'test',expectedRevision:2});
+   await writer.update(records[0],input,{actor:'test',scope:'test',expectedRevision:2});
    await writer.update(records[0],undefined,{actor:'test',scope:'test',expectedRevision:3},true);assert.equal((await writer.detail(records[0],'test'))!.copies.length,1);
   });
   await t.test('production public DTO uses NotBGG routes without personal/audit data; BGG custom slug preserved',async()=>{

@@ -239,6 +239,14 @@ test('TC01–TC09 and TC12–TC14: accessory allocations, relationships and seri
     assert.deepEqual(await purchases(), before);
     assert.deepEqual((await dashboard()).purchases, dashboardBefore);
 
+    sqlite.exec("UPDATE v2_purchase_orders SET status='cancelled' WHERE id=1");
+    const cancelled = await purchases();
+    assert.ok(!cancelled.orders.some(row => row.id === 1));
+    assert.ok(!cancelled.costs.some(row => row.collection_item_id === 1 || row.collection_item_id === 2));
+    assert.deepEqual((await read()).totals, []);
+    assert.deepEqual((await dashboard()).purchases?.active, [{currency:'TWD',amount:30},{currency:'USD',amount:50}]);
+    sqlite.exec("UPDATE v2_purchase_orders SET status='paid' WHERE id=1");
+
     const batch = db.batch.bind(db);
     db.batch = async <T>(statements: D1PreparedStatement[]) => {
         const result = await batch<T>(statements);

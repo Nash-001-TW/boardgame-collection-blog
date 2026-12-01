@@ -10,14 +10,18 @@ const {chromium}=require(process.argv[2]||'playwright');
  const {NotBggRepository}=await import('../src/lib/notbgg-repository.ts');
  const {NotBggLinkRepository}=await import('../src/lib/notbgg-link-repository.ts');
  const {CollectionV2Repository}=await import('../src/lib/collection-v2-repository.ts');
+  const {writePurchase}=await import('../src/lib/purchase-admin.ts');
  const local=await isolatedNotBggD1(),auth=await accessFixture();let server,browser;
  try{
   await migrateIsolatedD1(local.db);const repo=new NotBggRepository(local.db),links=new NotBggLinkRepository(local.db),collection=new CollectionV2Repository(local.db);
   const original=(await repo.create({name:'Browser D6 original <script>safe</script>',type:'boardgame',editorNotes:'PRIVATE_D6_EDITOR',imageUrl:'https://synthetic.example/cover'},{actor:'seed',idempotencyKey:'d6-browser-source'})).game;
   const accessory=(await repo.create({name:'Browser D6 accessory',type:'boardgameaccessory',accessoryCategories:['storage'],relatedGameIds:[{source:'notbgg',notBggId:original.notBggId}]},{actor:'seed',idempotencyKey:'d6-browser-accessory'})).game;
-  const input={displayName:'Personal collection label',acquisitionStatus:'owned',language:'zh-TW',priceMinor:200000,currency:'TWD',merchant:'PRIVATE_D6_MERCHANT',comment:'PRIVATE_D6_COMMENT'};
+  const input={displayName:'Personal collection label',acquisitionStatus:'owned',language:'zh-TW',comment:'PRIVATE_D6_COMMENT'};
   const own=await collection.management.create({source:'notbgg',notBggId:original.notBggId},input,{actor:'seed',idempotencyKey:'d6-browser-own',scope:'production',createCopy:true});
   const bggOwn=await collection.management.create({source:'bgg',bggId:194655},{...input,displayName:'BGG collection original'},{actor:'seed',idempotencyKey:'d6-browser-bg-own',scope:'production',createCopy:true});
+  await writePurchase(local.db,'seed','d6-browser-purchase',{id:0,revision:0,date:'',merchant:'PRIVATE_D6_MERCHANT',reference:'',currency:'TWD',
+   shipping:0,tax:0,fee:0,discount:0,refunded:0,status:'open',notes:'',method:'direct',
+   lines:[own,bggOwn].map(({collectionId})=>({collectionId,description:'Fixture',quantity:1,price:200000,discount:0,allocated:200000}))});
   const copyBefore=await collection.management.detail(own.collectionId,'production'),edgeBefore=(await local.db.prepare('SELECT * FROM site_game_relations').all()).results;
   const preview=await adminPreview('link'),publicPreview=await createLocalGamesPreview({publicDb:local.db}),jwt=await auth.token(),bindings={...auth.bindings,DB:local.db,NOTBGG_WRITE_LIMITER:{limit:async()=>({success:true})}};
   server=http.createServer(async(req,res)=>{try{

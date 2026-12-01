@@ -54,6 +54,13 @@ export function currentAdminItem(url: URL): NavigationItem['id'] | 'requirements
 }
 
 export function connectAdminShell() {
+  document.addEventListener('wheel', event => {
+    const input = event.target;
+    if (input instanceof HTMLInputElement && input.type === 'number' && input === document.activeElement) {
+      input.blur();
+    }
+  }, { passive: true, capture: true });
+
   const open = document.querySelector<HTMLButtonElement>('[data-shell-open]');
   const close = document.querySelector<HTMLButtonElement>('[data-shell-close]');
   const drawer = document.querySelector<HTMLDialogElement>('[data-shell-drawer]');

@@ -39,7 +39,7 @@ test('purchase allocations and private copy conditions in isolated SQLite',async
  const request=(path:string,body:unknown,key:string,token:string|null,method='POST')=>new Request('http://localhost'+path,{method,headers:{'Content-Type':'application/json',Origin:'http://localhost','X-NotBGG-Request':'1','Idempotency-Key':key,...(token?{'Cf-Access-Jwt-Assertion':token}:{})},body:JSON.stringify(body)});
  const send=(body:unknown,key='purchase-test-'+(++sequence),token:string|null=jwt)=>handlePurchaseAdminRequest(request('/api/admin/purchases',body,key,token),bindings);
  const line=(collectionId=1,price=100)=>({collectionId,description:'PRIVATE_PRODUCT',quantity:1,price,discount:0,allocated:0});
- const body={id:0,revision:0,date:'2026-11-12',merchant:'PRIVATE_MERCHANT',reference:'PRIVATE_ORDER_NUMBER',currency:'TWD',shipping:1,tax:0,fee:0,discount:0,refunded:0,status:'paid',notes:'PRIVATE_ORDER_NOTE',method:'weighted',lines:[line(),line(2,200)]};
+ const body={id:0,revision:0,date:'2026-11-12',merchant:'PRIVATE_MERCHANT',reference:'PRIVATE_ORDER_NUMBER',currency:'TWD',shipping:1,tax:0,fee:0,discount:0,refunded:0,status:'paid',notes:'PRIVATE_ORDER_NOTE',method:'weighted',confirmDuplicate:true,lines:[line(),line(2,200)]};
  let id=0;
  await t.test('auth, integer precision, limits, dates and proportional remainder',async()=>{
   assert.equal((await send(body,undefined,null)).status,401);assert.equal((await send(body,undefined,await auth.token({email:'viewer@example.test'}))).status,403);
