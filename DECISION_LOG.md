@@ -248,3 +248,9 @@
 | 2026-11-30 | PURCHASE-TEST-DELETE | 使用者確認永久刪除測試採購 #2、#3 與附屬資料（明細 13、14，分攤 13、14，取得紀錄 1；收藏 #266 的 managed_order_id 清空）。只限這一次 | 使用者 | Claude Code 對話「確認刪除」 | 已授權（已執行，台北 16:58） |
 | 2026-11-30 | PURCHASE-ENTRY-AUTH | Q249～Q255 全採 A；批准工作命令 `PUR-20261130-01`（docs/purchase-entry-plan-20261130.md §8）交 Codex 本機實作，含收藏 API 不再接受價格、購買日期、購買來源（`PURCHASE_ENTRY_MOVED`）與採購重複確認。Q255 沿用採購頁既有狀態名稱。不含 Migration、正式 D1、提交、推送、部署 | 使用者 | Claude Code 對話「全採建議，交 Codex」 | 已授權 |
 | 2026-11-30 | PURCHASE-ENTRY-DEPLOY | 使用者在收到截圖後授權提交並推送 `main` 部署 `PUR-20261130-01`；不需 Migration | 使用者 | Claude Code 對話「提交並推送」 | 已授權 |
+| 2026-12-01 | TEST-CLEANUP-PLAN | Claude 完成 #43＋#15 調查與規劃，待決 Q256～Q262（docs/test-cleanup-plan-20261201.md），未授權修改 | 使用者 | Claude Code 對話「提交紀錄，然後開始規劃 #43＋#15」 | 候選 |
+| 2026-12-01 | TEST-CLEANUP-AUTH | Q256～Q262 全採 A；批准工作命令 `TEST-20261201-01`（docs/test-cleanup-plan-20261201.md §6）交 Codex 本機實作，產品程式只准兩個 controller 各加 `export {};`。不含提交、推送、部署 | 使用者 | Claude Code 對話「全採建議，交 Codex」 | 已授權 |
+| 2026-12-01 | WORKFLOW-BATCH1-PLAN | Claude 依使用者提供的兩份流程意見（其中給 Codex 的章節依使用者要求不採用）與討論，起草操作流程改善第一批規劃（docs/workflow-batch1-plan-20261201.md），待決 Q263～Q270 與三點前提；未授權實作 | 使用者 | Claude Code 對話「寫第一批規劃」 | 候選 |
+| 2026-12-01 | TEST-Q271 | 雙重編碼網址：測試改為導向 /games/santorini（英文為 /en/games/santorini）、恰轉址 1 次、每個回應 D1 讀取 ≤1，並保留循環偵測；不改公開路由 | 使用者 | Claude Code 對話「接收改斷言…」 | 已採納 |
+| 2026-12-01 | WORKFLOW-BATCH1-Q263～Q270 | 操作流程改善第一批全採 A（docs/workflow-batch1-plan-20261201.md §3），並採納三點前提：順序一→二→三→四；預購只建收藏與採購、不建副本，到貨才建；免清點只放收藏層級。實作另行授權 | 使用者 | Claude Code 對話「全採建議」 | 已採納 |
+| 2026-12-01 | WF1A-AUTH-01 | 授權本機提交測試清理與文件，並由 Codex 依 docs/workflow-batch1-plan-20261201.md §9 本機實作 WF1A-20261201-01；A1 說明為依頁面目前語言顯示中文或英文名稱（使用者提問確認）；「已售出、已送出」自動取消建立副本、「未知」不自動變更，Claude 已列出且使用者未提異議；不含推送、部署、正式資料寫入 | 使用者 | Claude Code 對話「A1 中文化這個應該是看當前選擇的語言版本吧？」「提交後交 Codex」 | 已授權 |
