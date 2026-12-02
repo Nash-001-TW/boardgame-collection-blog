@@ -271,3 +271,4 @@
 | 2026-12-02 | WF2C-REVIEW | Claude 靜態審查 `WF2C-20261201-01`，修訂寫入 docs/workflow-batch2-plan-20261201.md §14.7（格式 2～10 項、驗證讀取合併為一個 batch、每項 confirmExisting 與錯誤帶項目索引、批次內關係陳述式與存在性守衛、D1 與請求上限）。依使用者「好了再交給 Codex」交 Codex 本機實作；例外允許 `bgg-d1-catalog.ts` 只加 export、`purchase-admin-api.ts` 新增錯誤序列化。不含程式提交、推送、部署 | 使用者 | Claude Code 對話「提交後先審 WF2-C決策, 好了再交給 Codex」 | 已授權 |
 | 2026-12-02 | WF2C-CLARIFY | WF2C-20261201-01 §14.7 補第 9、10 點：既有回歸腳本的截圖照原設計輸出到 repo 外並用完即丟；Codex 沙箱無法執行 `tsx` 時照常實作，由 Claude 在本機重跑全部驗證，提交前驗收標準不變 | 使用者 | Claude Code 對話「兩點都同意」 | 已採納 |
 | 2026-12-02 | WF2C-COMMIT | 使用者確認 WF2-C 截圖，授權本機提交程式、測試、截圖與文件；不含推送、部署 | 使用者 | Claude Code 對話「可以，本機提交」 | 已授權 |
+| 2026-12-02 | WF2C-DEPLOY | 授權建置並推送 `d383fd2`；Workers Builds 未觸發後，授權以 `npx wrangler deploy` 部署同一建置產物（Worker `90a84eb3`）。不含正式資料寫入 | 使用者 | Claude Code 對話「建置並推送」「改用 wrangler 部署」 | 已授權 |
