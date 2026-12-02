@@ -299,3 +299,12 @@ Codex 執行回報：（待填）
 
 舊類型的反向對應（顯示 `component_kind` 為 NULL 的既有資料時使用）：`card`→卡牌、`token`→標記、`miniature`→模型、`tile`→板塊、`board`→圖板、`die`→骰子、`booklet`→說明書／劇本冊、`sheet`→計分紙／紀錄本、`insert`→收納內襯、`other`→其他。
 
+## 10. 範圍補充（2026-12-02，使用者同意）
+
+Codex 開工前發現：組件的一般編輯與預期量更正，都由 `src/lib/physical-component-admin-controller.ts`（約第 972～991 行）送出；預期數量有改時，會把**同一份**表單內容轉送給 `quantity-preview`。不改這支程式，就無法做到 §8.3。因此在 §7.4 的允許範圍加入這個檔案，只限以下兩項：
+
+1. 一般編輯（`action:'edit'`）送出時，多帶 `kindChanged`：分類選單的值和載入時不同，才是 true。
+2. 轉送給 `quantity-preview` 之前先檢查：分類有改時就不送出，在表單上提示「請先單獨儲存分類，再更正預期數量」（英文 `Save the kind change first, then correct the expected quantity.`），並把焦點移到分類欄。分類沒改時，照舊送出既有的 `component_type`。
+
+不得修改這支程式的其他邏輯（清點、適用性、照片、預期量更正的對話框與重送）。驗收新增 **K15**：只改分類→一般編輯成功；只改數量→照舊進入預期量更正；兩者同時改→出現提示，不送出任何請求。
+
