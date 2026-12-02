@@ -376,3 +376,87 @@
 驗證（原 tsx）：Codex 版 762／762；修正前端後 761／762（`d1-0023-review`，未變更的既有不穩定測試）。`astro check` 0 錯誤 0 警告。瀏覽器 `purchase-arrival`、`purchase-entry`、`collection-progress`、`collection-create`、`admin-collection-detail`、`purchase-admin`、`admin-shell` 通過。截圖 18 張已更新。
 
 觀察：到貨頁不在側欄（依規格），側欄因此沒有目前項目的標示。進度卡「到貨」對有採購的預購顯示為「選做」。
+
+## 13. WF2-C 補充決策（已採納，2026-12-02 全採 A）
+
+核對呼叫端的事實：
+- `writeRelation` 以編號讀取兩端類型再寫；新收藏的編號在批次前不存在，所以套組要改為**批次內條件式寫入**，規則（`isRelationDirectionAllowed`）與循環觸發器不變。
+- 方向限制：`expansion_of` 為擴充 → 本體或獨立遊戲；`accessory_for` 為配件 → 本體、獨立遊戲或擴充。
+- 部分匯入收藏的 `item_type` 是 `unknown`，`writeRelation` 會再參考遊戲快取推定；批次內不重做這段推定。
+- `handlePurchaseAdminRequest` 有請求大小上限，10 項的內容遠低於上限，但仍需實測。
+
+| 編號 | 問題 | A（已採納） | B | 理由與代價 |
+| --- | --- | --- | --- | --- |
+| Q303 | 主遊戲 | 最多指定一項，可以是新收藏或既有收藏；不指定則不建關係 | 一定要指定 | 一次買多款不相干的遊戲也常見 |
+| Q304 | 關係預設 | 依類型帶出：擴充 → 擴充、配件 → 專用配件；本體、獨立、未知一律「不建立」，可改選合法的類型 | 未知也猜 | 猜錯會影響系列花費 |
+| Q305 | 關係已存在 | 視為已滿足，不重複建立，也不算失敗 | 整批失敗 | 既有收藏之間常已建過關係 |
+| Q306 | 同一張訂單重複 | 同一收藏只能出現一次；同一遊戲的「新收藏」只能一項，不同版本請分兩次登錄 | 允許 | 避免誤加；分攤與重複提醒也較清楚 |
+| Q307 | 分攤 | 填總實付；各項分攤可空白，剩餘全歸主遊戲。沒有主遊戲時每項都要填，且合計等於總額。0 元合法 | 平均分攤 | 依已採納 Q286；平均會產生不真實的成本 |
+| Q308 | 畫面 | 每項一張可收合的卡片，一次展開一張；只有一項時與 WF2-A 現在的畫面相同 | 每項全部展開 | 10 項全部展開太長 |
+| Q309 | 登錄新購入的預購提示 | 「此收藏仍為預購」提示改為「要再多一份，請先登錄到貨；只補採購可直接登錄」 | 維持 | 補上 WF2-B 驗收的文案問題 |
+
+## 14. 工作命令 `WF2C-20261201-01`（候選，尚未授權；以 §13 全採 A 為前提）
+
+範圍：登錄新購入支援 1～10 項、主遊戲關係與分攤。執行者：Codex（本機、不連網）；Claude 審查並以原 `tsx` 重跑。不需要 Migration。
+
+### 14.1 介面契約與呼叫端
+
+| 契約 | 變更 | 呼叫端 |
+| --- | --- | --- |
+| `POST /api/admin/purchases/entry` | 既有單項格式**原樣接受**（含摘要與重播）；另接受多項格式 `items`、`main`、`amount`。兩種格式不可混用 | 登錄新購入頁 |
+| 回應 | 單項格式不變；多項回 `{orderId, items:[{collectionId, copyId}], replayed}` | 同上 |
+| `writeRelation`、`cross-layer-*`、`writePurchase` 等 | 對外不變 | — |
+
+### 14.2 規格
+
+1. **項目**：每項動作與規則同 WF2-A、WF2-B（`new`／`copy`／`only`、已到手與未到貨、封膜品況、`ARRIVAL_REQUIRED`）。到貨狀態為整張訂單一個（Q284）。1～10 項；單項走既有格式。
+2. **寫入**：一個 batch。每項以各自 token 寫入，順序：全部收藏與副本 → 關係 → 訂單、收據、明細、分攤 → 完成守衛（項數、分攤合計等於實付、關係條件）。任一不成立整批不寫。
+3. **讀取**：儲存前往返 ≤6 且與項數無關（以 `json_each` 或 batch 合併）；不得逐項讀取。
+4. **關係**：只寫 `v2_collection_relations`，來源為非主項、目標為主項；類型限 `expansion_of`、`requires_base`、`accessory_for`、`standalone_related`、`same_series`、`integrates_with`。方向檢查以批次內實際 `item_type` 判斷，與 `isRelationDirectionAllowed` 同表；既有收藏 `item_type='unknown'` 時方向受限的類型不可選並說明。已存在同一有效關係（對稱類型含反向）視為滿足。循環由既有觸發器拒絕並對應 `RELATION_STATE_CHANGED`。不寫遊戲層關係。
+5. **分攤**：整數台幣元，原樣存取。明細單價＝該項分攤、數量 1、無折扣；訂單小計＝實付。伺服器重算並驗證，不信任前端的剩餘值。
+6. **重複採購與已有收藏**：各項分別檢查；重複採購列出所有相關訂單，一次確認；`new` 的已有收藏逐項確認。
+7. **冪等**：命名空間 `purchase-entry`，多項與單項共用鍵空間但摘要不同；回覆遺失可用原鍵重送並回相同的各項編號。
+8. **畫面**：卡片標題顯示名稱、動作、分攤與尚缺；「加一項」「移除」「設為主遊戲」；總覽列顯示項數、總額、已分攤與剩餘、關係數、尚缺（指明第幾項）。移除有內容的項目要確認。只有一項時不顯示主遊戲、關係與分攤欄位，畫面與 WF2-A 一致。
+9. 遊戲選擇器每項各自獨立（BGG 重試換鍵、NotBGG、既有收藏確認規則不變），同一時間只能有一個同步。
+10. 儲存後列出每項與訂單連結，並提供「登錄到貨」（未到貨時）。
+11. Q309 文案。授權、同源、限流、請求大小、離頁保護、鍵盤、`role=status`、44px、中英、375／768／1280；文字 SSR 輸出。
+
+### 14.3 允許修改
+
+| 檔案 | 範圍 |
+| --- | --- |
+| `src/lib/purchase-entry.ts`、`src/lib/purchase-entry-controller.ts`、`src/pages/admin/purchases/entry.astro`；必要時新增 `src/lib/purchase-entry-items.ts`、`src/components/admin/PurchaseEntryItem.astro` | 第 1～11 點 |
+| `src/lib/game-picker-controller.ts`、`src/components/admin/GamePicker.astro` | 只為支援多個實例；新增收藏頁行為與畫面不變 |
+| `src/lib/relation-admin.ts`、`src/lib/purchase-admin.ts`、`src/lib/collection-v2-management.ts`、`src/lib/collection-copies.ts` | 只抽共用陳述式或常數；對外行為與既有 SQL 逐句不變 |
+| `src/styles/admin-theme.css` | 必要時 |
+| 新增 `tests/purchase-entry-items.test.ts`、`tests/purchase-entry-items-browser.mjs`、`docs/WF2C-screenshots/`、本文件 §14.6 | 測試、截圖、回報 |
+| 既有測試 | 只准因本命令改變的斷言與資料準備，逐條列出 |
+
+不得修改：`purchase-arrival*`、清點、分類、卡套、`bgg-*`、`notbgg-*`、`cross-layer-*`、`public-*`、Migration、授權／middleware、`wrangler.json`、依賴。`v2_acquisitions` 不得寫入。超出範圍停下回報。
+
+### 14.4 驗收
+
+| 編號 | 情境 |
+| --- | --- |
+| Z01 | 1、2、10 項，三種動作混合 × 已到手／未到貨；0 與 11 項、重複收藏、重複遊戲拒絕 |
+| Z02 | 每一句失敗注入整批不留任何資料（含關係、v2_games、收據） |
+| Z03 | 同鍵重送、並行雙送、回覆遺失、同鍵不同內容；單項格式與部署前收據重播不變 |
+| Z04 | 競態：任一項封存、revision、改為預購、遊戲或 NotBGG 封存、主項類型變更、關係同時被建立、重複採購在讀取後出現 |
+| Z05 | 關係：預設、改選、不建立、無主項、既有主項、方向不合法、`unknown` 類型、已存在、對稱反向、循環 |
+| Z06 | 分攤：全空、部分、全填、合計不符、超額、無主項缺填、0 元、上限；訂單淨額、明細、分攤、收藏成本與系列花費一致 |
+| Z07 | WF2-A、WF2-B 全部測試不改斷言即通過；既有四個服務 SQL 逐句比對 |
+| Z08 | 讀取往返與列數、寫入列數、陳述式數（1、3、10 項），確認不隨項數增加往返 |
+| Z09 | 請求大小上限、未登入、非管理員、跨來源、限流 |
+| Z10 | 新增收藏頁與單項登錄的畫面、BGG 重試、既有收藏確認、離頁保護回歸；多個選擇器互不干擾 |
+| Z11 | 儲存後連結、未到貨提供到貨；Q309 文案 |
+| Z12 | 中英、1280／768／375、鍵盤（含展開收合、移除後焦點）、44px、無水平溢出、焦點不被總覽列遮住 |
+
+基準：Node `--test-concurrency=4` 0 失敗（已知不穩定測試不得改斷言），`astro check` 0 錯誤。瀏覽器：新腳本、`purchase-entry`、`purchase-arrival`、`collection-create`、`collection-progress`、`purchase-admin`。截圖：單項、三項套組（主遊戲＋擴充＋配件）、十項、無主項、缺項、重複採購、失敗、成功，1280／375 與英文 1280；以整頁高度的視窗擷取，不得覆寫其他截圖目錄。
+
+### 14.5 限制
+
+不連網、不碰正式 D1、不提交、不推送、不部署；不用 worktree、`reset`、`checkout --`、`clean`、`stash`；不讀 `.env`、`.dev.vars`、`backups/`、`*.sql` 備份（`migrations/` 除外）；不跑 `npm run build`。使用者看截圖後才談提交。
+
+### 14.6 Codex 執行回報
+
+（待填）
