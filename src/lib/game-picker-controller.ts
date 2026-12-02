@@ -5,7 +5,7 @@ export function initializeGamePicker(root:HTMLElement,{en,scope,api,run,message,
  en:boolean;scope:string;
  api:(url:string,method?:string,body?:unknown,key?:string|null,timeoutMs?:number)=>Promise<any>;
  run:(action:()=>Promise<void>)=>Promise<void>;message:(text:string)=>void;onInput:()=>void;
- onSelect:(row:{ref:GameRef;name:string})=>void;setConfirmation:(required:boolean)=>void;onOverride:()=>void;
+ onSelect:(row:{ref:GameRef;name:string;type?:string})=>void;setConfirmation:(required:boolean)=>void;onOverride:()=>void;
  /** A page that can use an existing record itself handles the link instead of leaving the form. */
  onExisting?:(item:{id:number;display_name:string})=>void;existingLabel?:string;
 }){
@@ -49,8 +49,8 @@ export function initializeGamePicker(root:HTMLElement,{en,scope,api,run,message,
  async function catalogSearch(query:string):Promise<GameRow[]> {
   return api(path('/search')+'&q='+encodeURIComponent(query));
  }
- let lastRow:{ref:GameRef;name:string}|null=null;
- async function selectGame(row:{ref:GameRef;name:string}) {
+ let lastRow:{ref:GameRef;name:string;type?:string}|null=null;
+ async function selectGame(row:{ref:GameRef;name:string;type?:string}) {
   lastRow=row;
   onSelect(row);
   message(t('已選擇 ', 'Selected ')+gameCatalogKey(row.ref));
@@ -197,7 +197,7 @@ export function initializeGamePicker(root:HTMLElement,{en,scope,api,run,message,
     link.href='/admin/notbgg/'+encodeURIComponent(result.admin.notBggId.slice(7))+'?lang='+(en?'en':'zh-TW');
     link.hidden=false;
     if (duplicate) duplicate.hidden=true;
-    await selectGame({ref,name:result.admin.name});
+    await selectGame({ref,name:result.admin.name,type});
    } finally {button.disabled=false;}
   });
  });

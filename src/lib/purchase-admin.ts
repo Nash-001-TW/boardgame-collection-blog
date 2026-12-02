@@ -87,11 +87,15 @@ export function purchaseCountStatement(db:D1Database,requestKey:string,actor:str
    THEN ${target} ELSE NULL END`).bind(requestKey+':guard',actor,requestKey,count,requestKey);
 }
 
-export async function purchaseDuplicates(db:D1Database,id:number,targets:string){
+export function purchaseDuplicateStatement(db:D1Database,id:number,targets:string){
  const checkArgs=[targets];
-   const result=await db.prepare(`SELECT o.id,o.ordered_at date,o.merchant_name merchant,r.paid_minor amount,o.currency_code currency,o.status
+   return db.prepare(`SELECT o.id,o.ordered_at date,o.merchant_name merchant,r.paid_minor amount,o.currency_code currency,o.status
     FROM v2_purchase_orders o JOIN v2_purchase_order_reconciliation r ON r.purchase_order_id=o.id
-    WHERE ${duplicateFilter} ORDER BY o.id`).bind(id,...checkArgs).all<DuplicatePurchase>();
+    WHERE ${duplicateFilter} ORDER BY o.id`).bind(id,...checkArgs);
+}
+
+export async function purchaseDuplicates(db:D1Database,id:number,targets:string){
+   const result=await purchaseDuplicateStatement(db,id,targets).all<DuplicatePurchase>();
    if(!result.success)throw new HttpError(503,'DATABASE_UNAVAILABLE');
    return new PurchaseDuplicateError(result.results);
 }

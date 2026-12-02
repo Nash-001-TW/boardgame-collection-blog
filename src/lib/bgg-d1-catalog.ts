@@ -5,7 +5,7 @@ type CacheRow = { bgg_id: number; cache_json: string };
 
 // Use the last successful cache even if a later sync failed.
 // CASE prevents SQLite from evaluating JSON functions on corrupt cache entries.
-const eligibleCache = `last_success_at IS NOT NULL AND cache_json IS NOT NULL
+export const eligibleCache = `last_success_at IS NOT NULL AND cache_json IS NOT NULL
  AND CASE WHEN json_valid(cache_json) THEN
    json_type(cache_json, '$.bggId') = 'integer'
    AND json_extract(cache_json, '$.bggId') = bgg_id
@@ -14,7 +14,7 @@ const eligibleCache = `last_success_at IS NOT NULL AND cache_json IS NOT NULL
    AND json_extract(cache_json, '$.gameType') IN ('boardgame','boardgameexpansion','boardgameaccessory')
  ELSE 0 END`;
 
-function gameFromCache(row: CacheRow) {
+export function gameFromCache(row: CacheRow) {
     const bgg = publicBggMetadata(JSON.parse(row.cache_json), row.bgg_id);
     return { bggId: row.bgg_id, name: bgg.name, slug: `bgg-${row.bgg_id}`, bgg };
 }

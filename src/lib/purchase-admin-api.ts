@@ -1,3 +1,4 @@
+import { ExistingPurchaseCollectionsError } from './purchase-entry-items';
 import {authorizeAdminRequest} from './auth/admin-request';
 import {HttpError,response,readJson,requireAdminWriteLimit,type NotBggAdminBindings} from './notbgg-admin-api';
 import {PurchaseDuplicateError,readPurchase,readPurchases,writePurchase} from './purchase-admin';
@@ -17,5 +18,5 @@ export async function handlePurchaseAdminRequest(request:Request,bindings:NotBgg
   if(entry&&url.searchParams.has('scope')&&url.searchParams.get('scope')!=='production')throw new HttpError(404,'NOT_FOUND');
   const data=await (entry??writePurchase)(bindings.DB,auth.admin.subject,request.headers.get('Idempotency-Key'),await readJson(request));
   return response(data.replayed?200:201,{success:true,data});
- }catch(error){if(error instanceof PurchaseDuplicateError)return response(error.status,{success:false,error:{code:error.code,duplicates:error.duplicates}});if(error instanceof HttpError)return response(error.status,{success:false,error:{code:error.code}});console.error('Purchase admin failure',error);return response(503,{success:false,error:{code:'SERVICE_UNAVAILABLE'}});}
+ }catch(error){if(error instanceof ExistingPurchaseCollectionsError)return response(error.status,{success:false,error:{code:error.code,items:error.items}});if(error instanceof PurchaseDuplicateError)return response(error.status,{success:false,error:{code:error.code,duplicates:error.duplicates}});if(error instanceof HttpError)return response(error.status,{success:false,error:{code:error.code}});console.error('Purchase admin failure',error);return response(503,{success:false,error:{code:'SERVICE_UNAVAILABLE'}});}
 }

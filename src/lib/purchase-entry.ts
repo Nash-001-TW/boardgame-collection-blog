@@ -1,3 +1,4 @@
+import { writePurchaseEntryItems } from './purchase-entry-items';
 import { getGames } from './games';
 import { getCatalogGameType } from './game-content';
 import { parseGameRef } from './game-identity';
@@ -9,7 +10,13 @@ import { HttpError } from './notbgg-admin-api';
 import { fields, text, receipt, purchaseDate, purchaseInteger, purchaseOrderStatement, purchaseReceiptStatement,
  purchaseLineStatements, purchaseCountStatement, purchaseDuplicates } from './purchase-admin';
 
+type SingleEntryResult={orderId:number;collectionId:number;copyId:number|null;replayed:boolean};
+type MultiEntryResult=Awaited<ReturnType<typeof writePurchaseEntryItems>>;
+export function writePurchaseEntry(db:D1Database,actor:string,key:string|null,body:Record<string,unknown>&{items:unknown[]}):Promise<MultiEntryResult>;
+export function writePurchaseEntry(db:D1Database,actor:string,key:string|null,body:Record<string,unknown>&{action:unknown}):Promise<SingleEntryResult>;
+export function writePurchaseEntry(db:D1Database,actor:string,key:string|null,body:Record<string,unknown>):Promise<SingleEntryResult|MultiEntryResult>;
 export async function writePurchaseEntry(db:D1Database,actor:string,key:string|null,body:Record<string,unknown>){
+ if ('items' in body || 'main' in body) return writePurchaseEntryItems(db,actor,key,body);
  fields(body,['action','received','ref','displayName','collectionId','revision','createCopy','seal','trade',
   'language','edition','comment','currency','amount','status','date','merchant','reference','notes','confirmExisting','confirmDuplicate']);
  const {action,received,seal,trade}=body;

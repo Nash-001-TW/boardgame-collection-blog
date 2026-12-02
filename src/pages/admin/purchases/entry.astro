@@ -32,7 +32,7 @@ const statuses=[
  data-use-existing={t('以這筆收藏登錄','Use this collection')} data-separator={t('、',', ')}
  data-error-existing={t('此遊戲已有收藏，請在上方確認是否另建。','This game already has a collection record. Confirm above whether to create another.')}
  data-error-changed={t('資料已被更改，請重新選擇收藏或遊戲後再儲存。輸入內容已保留。','The record changed. Select the collection or game again, then save. Your input is kept.')}
- data-error-arrival={t('此收藏仍為預購，請先登錄到貨。','This collection is preordered. Record its arrival first.')}
+ data-error-arrival={t('此收藏仍為預購。要再多一份，請先登錄到貨；只補採購可直接登錄。','This collection is preordered. Record its arrival before adding a copy. You can record the purchase now.')}
  data-error-archived={t('此收藏已封存，無法登錄。','This collection is archived.')}
  data-error-reference={t('找不到可用的遊戲或收藏，請重新選擇。','The game or collection is unavailable. Select it again.')}
  data-error-duplicate={t('同一收藏已有採購，請勾選確認後再儲存。','This collection already has a purchase. Confirm it, then save.')}
@@ -45,18 +45,49 @@ const statuses=[
  <p tabindex="-1" role="status" aria-live="polite" data-entry-status></p>
  <div data-entry-result hidden tabindex="-1">
   <a data-entry-collection>{t('查看收藏進度','View collection progress')}</a>
+  <ul data-entry-result-items hidden></ul>
+  <a data-entry-result-arrival hidden>{t("登錄到貨","Record arrival")}</a>
   <a data-entry-order>{t('查看採購','View purchase')}</a>
   <a href={'?lang='+lang}>{t('再登錄一筆','Record another purchase')}</a>
  </div>
+ <template data-entry-card-template>
+  <section class="purchase-panel" data-entry-card>
+   <button type="button" data-card-toggle aria-expanded="false"></button>
+   <div data-card-body hidden>
+    <div data-card-picker></div>
+    <p role="status" tabindex="-1" data-card-status></p>
+    <form data-card-form>
+     <div data-card-fields></div>
+     <label>{t('分攤（台幣元）','Allocation (TWD)')}<input data-card-allocation type="number" min="0" max="1000000000000" step="1"/></label>
+     <label data-card-relation-field>{t('與主遊戲的關係','Relation to main game')}
+      <select data-card-relation>
+       <option value="">{t('不建立','No relation')}</option>
+       <option value="expansion_of">{t('擴充','Expansion of')}</option>
+       <option value="requires_base">{t('需要本體','Requires base game')}</option>
+       <option value="accessory_for">{t('專用配件','Accessory for')}</option>
+       <option value="standalone_related">{t('相關獨立遊戲','Related standalone game')}</option>
+       <option value="same_series">{t('同系列','Same series')}</option>
+       <option value="integrates_with">{t('可整合','Integrates with')}</option>
+      </select>
+     </label>
+     <p data-card-unknown hidden>{t('類型未知時只能建立無方向限制的關係。','An unknown type only supports relations without direction restrictions.')}</p>
+    </form>
+    <button type="button" data-card-main>{t('設為主遊戲','Set as main game')}</button>
+    <button type="button" data-card-remove>{t('移除','Remove')}</button>
+   </div>
+  </section>
+ </template>
  <div data-entry-work>
  <div class="entry-content">
+ <div data-entry-cards hidden></div>
+ <button type="button" data-entry-add>{t("加一項","Add an item")}</button>
  <div data-entry-game hidden={!!collection}>
   <GamePicker {lang} create/>
   <p data-entry-picked hidden><strong>{t('已選擇遊戲','Selected game')}</strong> · <span></span></p>
   <p>{t('同步 BGG 或建立 NotBGG 是獨立操作。取消登錄後，已建立的遊戲資料仍會保留。','Syncing BGG or creating a NotBGG game is a separate action. Saved game data remains if you cancel this purchase.')}</p>
  </div>
  <form id="purchase-entry-form" data-entry-form>
-  <section class="purchase-panel">
+  <section class="purchase-panel" data-entry-action>
    <h2>{t('這次買的是','What did you buy?')}</h2>
    <fieldset class="entry-choices" aria-label={t('品項動作','Item action')}>
     <label><input type="radio" name="action" value="new" checked={!collection}/><span>{t('新的收藏','New collection record')}<small>{t('第一次登錄這款，或不同版本','First record of this game, or a different edition')}</small></span></label>
@@ -69,7 +100,7 @@ const statuses=[
     <button type="button" data-entry-search>{t('搜尋收藏','Search collections')}</button>
     <div data-entry-matches></div>
     <p role="status" data-entry-selection></p>
-    <a data-entry-arrival hidden>{t('此收藏仍為預購，請先登錄到貨','This collection is preordered. Record its arrival first')}</a>
+    <a data-entry-arrival hidden>{t('要再多一份，請先登錄到貨；只補採購可直接登錄','Record arrival before adding a copy. You can record the purchase now')}</a>
    </fieldset>
   </section>
   <section class="purchase-panel">
@@ -132,7 +163,11 @@ const statuses=[
 <style>
  [data-purchase-entry] [hidden]{display:none}
  [data-purchase-entry] :is(button,summary,a,select,input:not([type=radio],[type=checkbox])){min-block-size:44px;max-inline-size:100%}
+ [data-entry-add]{margin-block-end:1rem}
+ [data-entry-card] button{white-space:normal;overflow-wrap:anywhere}
  [data-entry-result]{display:flex;flex-wrap:wrap;gap:.5rem 1.5rem}
+ /* Multi-item results list each collection on its own row; order-level links follow below. */
+ [data-entry-result-items]{flex-basis:100%;margin:0}
  [data-purchase-entry] a{display:inline-flex;align-items:center}
  [data-purchase-entry] fieldset{min-inline-size:0}
  [data-purchase-entry] .fields{grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))}

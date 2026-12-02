@@ -459,7 +459,53 @@
 
 ### 14.6 Codex 執行回報
 
-（待填）
+**2026-12-02（Asia/Taipei）｜WF2C-20261201-01｜已實作、部分驗收待主機重跑**。基準為 `main` 的 `f526362`。
+
+#### 檔案與介面
+
+| 異動 | 檔案 | 摘要 |
+| --- | --- | --- |
+| 新增 | `src/lib/purchase-entry-items.ts` | 多項驗證、分攤、同批關係及資料守衛、重播。 |
+| 修改 | `src/lib/purchase-entry.ts` | 分派多項格式。單項維持原序列化摘要、資料庫查詢、寫入陳述式及回應形狀。 |
+| 修改 | `src/lib/purchase-admin.ts`、`src/lib/purchase-admin-api.ts` | 共用重複採購 SELECT。多項已有收藏錯誤提供需確認的索引。 |
+| 修改 | `src/lib/bgg-d1-catalog.ts`、`src/lib/relation-admin.ts` | 匯出 `eligibleCache`、`gameFromCache` 和 `symmetric` 供同批驗證使用。 |
+| 修改 | `src/lib/purchase-entry-controller.ts`、`src/lib/game-picker-controller.ts`、`src/pages/admin/purchases/entry.astro` | 多項卡片、各項選擇器、關係與分攤總覽、結果連結及 Q309 中英文案。 |
+| 新增 | `tests/purchase-entry-items.test.ts`、`tests/purchase-entry-items-browser.mjs`、[WF2C 截圖](WF2C-screenshots/) | 隔離 SQLite、Miniflare、Edge 驗收與 24 張合成資料截圖。 |
+| 修改 | 本節 | 驗收、量測與遺留項目。 |
+
+刪除檔案為零。既有測試無異動。多項以 `main` 傳入從 0 起算的主項索引或 `null`，各項以 `allocation` 傳整數或 `null`，`relation: null` 表示不建立，省略 `relation` 時套用類型預設。多項摘要帶有 `format: 'multi'`，單項使用部署前的既有摘要。
+
+#### 驗證命令與結果
+
+| 命令 | 結果 |
+| --- | --- |
+| `node --import tsx --test --test-concurrency=4` | 起始基準 0 通過、86 個測試檔案載入失敗。重試 `node --import tsx -e "console.log('ready')"` 仍遇到 `uv_os_get_passwd returned ENOMEM`，原版 `tsx` 全量套件尚未執行測試驗證。 |
+| `node -e …` 以 esbuild 在記憶體打包後交給 Node 測試執行器 | `purchase-entry-items` 7 通過、0 失敗。 `purchase-entry-create` 8、`purchase-arrival` 8、`purchase-entry` 1、`purchase-admin` 10，共 27 通過、0 失敗。 |
+| `npm run astro -- check`，停用遙測及啟用 npm 離線模式 | 0 錯誤、0 警告、30 則提示。 |
+| `node tests/<名稱>-browser.mjs <新暫存目錄>`，`D1_A3_EDGE_LOCAL_TEST_MODE=1` | `purchase-entry-items`、`purchase-entry`、`purchase-arrival`、`collection-create`、`collection-progress` 通過。 `purchase-admin` 使用 Node 內建 TypeScript 轉換與暫時的副檔名解析掛鉤，6 組通過。既有腳本的暫存截圖留在 repo 外。 |
+| `git diff --check` | 通過。 |
+
+- Z01–Z03 涵蓋混合動作、已到手與未到貨、1／2／10 項、格式界線、重複項及已連結的 BGG／NotBGG 同款、各陳述式失敗回滾、並行及跨格式同鍵、提交後回覆遺失。既有單項收據重播由 `purchase-entry-create` 驗證。
+- Z04–Z06 驗證封存、revision、預購、BGG 快照、NotBGG 封存、主項類型競態、關係並行建立與對稱反向、循環錯誤、分攤邊界、訂單／收藏／系列成本。
+- Z07 的 WF2-A 與 WF2-B 指定服務測試以同一批既有斷言通過。既有採購、收藏與副本 SQL 比對通過。關係服務的 diff 只有匯出常數，既有 SQL 與綁定未異動。
+- Z08 在隔離 Miniflare 的實測如下。單項沿用同步 BGG 路徑。三項有兩條關係，十項有九條關係。每組使用合成快取，計時涵蓋本機 binding 的整個寫入 batch 呼叫。
+- Z09 核對 10 項各文字欄位達上限的有效請求回 201，超過請求上限回 413。使用隔離的合成簽章驗證未登入、非管理員、跨來源、限流及逐項確認索引。
+- Z10–Z12 以六支瀏覽器腳本驗證單項與新增收藏回歸、選擇器隔離、儲存與到貨連結、Q309、中英、1280／768／375、鍵盤、移除確認及焦點、44px 和水平溢出。截圖以整頁高度擷取。
+
+#### 隔離 D1 實測
+
+| 項數 | 儲存前讀取往返 | 儲存前陳述式／讀列 | 寫入 batch 陳述式／讀列／寫列 | 結果讀取往返／陳述式／讀列 | 單句最大綁定參數 | 寫入 batch 時間 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 3 | 3／3 | 12／95／34 | 1／1／2 | 12 | 12.13 ms |
+| 3 | 2 | 6／17 | 34／355／100 | 1／1／10 | 14 | 12.14 ms |
+| 10 | 2 | 13／81 | 104／1431／324 | 1／1／31 | 56 | 20.84 ms |
+
+多項成功路徑共 4 次 D1 往返，依序為收據讀取、驗證批次、寫入批次與結果讀取。D1 metadata 的列數包含批次觸發器及 SQL 子查詢，正式資料規模尚未量測。
+
+#### 規格偏差與未決項目
+
+- 已知驗收環境偏差為替代測試載入器。依 §14.7 第 10 點，原版 `tsx` 的全量測試尚未執行測試驗證，待 Claude 在主機重跑。提交前仍須取得全量零失敗結果及使用者截圖審閱。
+- 範圍與格式依 §14.7。未執行建置、正式 D1 作業、對外請求、部署、提交或推送。交接記錄保存在本節。
 
 ### 14.7 Claude 審查修訂（2026-12-02，靜態閱讀，優先於上文）
 
@@ -473,3 +519,15 @@
 6. **D1 限制**（Cloudflare D1 Limits 頁，2026-12-02 查閱）：一次 `db.batch()` 對「每次呼叫的查詢數」只算 1 次，免費方案的 50 次不會因項數而超過。但批次內**每一句**仍受 100 個綁定參數、100 KB、整批 30 秒的限制。Z08 須另外記錄 1、3、10 項時單句最多的綁定參數數與整批執行時間。
 7. **請求上限**（`adminRequestLimits`）：每個物件最多 32 個欄位、全部節點 5,000 個、深度 8、256 KB。Z09 須以 10 項、每個文字欄位都填到上限的請求實測通過，另以超過上限的請求確認回 413 或 400。
 8. **允許修改清單補充**：`src/lib/bgg-d1-catalog.ts`（第 2 點，只加 export）、`src/lib/purchase-admin-api.ts`（第 3 點）。§14.3 的「不得修改 `bgg-*`」除這一點外仍然有效。
+9. **截圖路徑澄清**（2026-12-02，使用者同意）：既有回歸腳本（`purchase-entry`、`purchase-arrival`、`collection-create` 等）照原設計輸出到 repo 外的新暫存目錄，使用各自固定的子目錄；這些截圖是用完即丟的證據，不複製進 repo，也不改腳本。「只能寫入 `docs/WF2C-screenshots/`」只適用於新腳本 `purchase-entry-items-browser.mjs` 要交給使用者看的截圖，可以先輸出到 repo 外再複製進去。
+10. **測試環境**（2026-12-02，使用者同意）：`uv_os_get_passwd returned ENOMEM` 是 Codex 沙箱的環境問題，Claude 在本機以相同的 `tsx` 跑 `tests/purchase-entry.test.ts` 可以通過。遇到時先重試；仍失敗就照常實作，在 §14.6 註明「尚未執行測試驗證」，由 Claude 在本機用原 `tsx` 重跑全部驗證。提交前的驗收標準不變。
+
+### 14.8 Claude 審查結果（2026-12-02，本機）
+
+- **程式**：`purchase-entry-items.ts` 依 §14.7 實作。驗證讀取合併為 1 個 batch；既有收藏依項目索引回報；關係以 token 子查詢寫入，並有存在性守衛；同鍵跨格式衝突以第一項沿用單項 token 偵測。共用模組只有加 `export`、抽出重複採購的 SELECT，以及新增錯誤序列化。審查沒有發現需要退回的問題。
+- **修正**：多項儲存後，「登錄到貨／查看採購／再登錄一筆」原本擠在第 2 項旁邊。在 `entry.astro` 讓項目清單獨占一列，截圖已更新。
+- **原 `tsx` 全量測試**（`node --import tsx --test --test-concurrency=4`）：771 項，770 通過，1 失敗。失敗的是 `tests/p3-stage1/stage1.test.ts`：它需要 `P3_RUN_ROOT`，屬暫緩的 P3 隔離環境，與本命令無關，本命令也未修改該處。`d1-0023-review` 這次通過。
+- **`astro check`**：0 錯誤、0 警告。
+- **瀏覽器**：`purchase-entry-items`（修正前後各跑一次）、`purchase-entry` 通過。其他回歸腳本採用 Codex 的結果，Claude 沒有重跑。
+- **觀察，不擋提交**：主遊戲有填分攤、其他項留空時，剩餘仍會加到主遊戲，所以實際分攤可能高於畫面上填的數字（符合 Q307，總覽列會顯示剩餘）。錯誤訊息後面附有錯誤碼，這和 WF2-A 相同。
+

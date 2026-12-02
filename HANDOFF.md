@@ -550,3 +550,5 @@ node --import tsx --test tests/public-site-data.test.ts tests/public-site-sqlite
 - **2026-12-01（Asia/Taipei）**：起草 WF2-C 補充決策 Q303～Q309 與工作命令（docs/workflow-batch2-plan-20261201.md §13～§14），以及收藏封面備援 Q299～Q302（docs/collection-cover-plan-20261201.md），皆為候選、尚未授權。只做靜態閱讀。此紀錄尚未提交。
 - **2026-12-02（Asia/Taipei）**：使用者採納 Q299～Q309（全採 A），授權本機提交文件，並在 Claude 審查 WF2-C 工作命令後交 Codex（DECISION_LOG COVER-Q299～Q302、WF2C-Q303～Q309）。收藏封面備援實作另行授權。未推送、未部署。
 - **2026-12-02（Asia/Taipei）｜WF2C-20261201-01 審查**：Claude 靜態審查後把 8 項修訂寫入 docs/workflow-batch2-plan-20261201.md §14.7，交 Codex 本機實作。D1 批次上限已查 Cloudflare 文件。未執行測試。
+- **2026-12-02（Asia/Taipei）｜WF2C-20261201-01 審查（本機，未提交、未部署）**：Codex 已實作；Claude 修正成功頁版面後重跑，結論見 docs/workflow-batch2-plan-20261201.md §14.8（原 tsx 770／771，唯一失敗為與本命令無關的 p3-stage1；astro check 0 錯誤）。截圖 24 張，待使用者確認。
+- **2026-12-02（Asia/Taipei）｜WF2C-20261201-01**：使用者確認截圖並授權本機提交（「可以，本機提交」）；未推送、未部署，未跑 `npm run build`。

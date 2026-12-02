@@ -5,7 +5,7 @@ import {publicIdentityIndex} from './identity-resolution';
 import {bggGameRelations,effectiveGameRelations,readBggRelationCaches,readRelationCaches,readStoredGameRelations,type GameRelationEdge} from './effective-game-relations';
 export const gameRelationTypes=['requires_base','expansion_of','standalone_related','same_series','integrates_with','compilation_of','accessory_for','other'] as const;
 export const collectionRelationTypes=['requires_base','expansion_of','standalone_related','same_series','integrates_with','bundle_contains','accessory_for','other'] as const;
-const symmetric=['standalone_related','same_series','integrates_with'];
+export const symmetric=['standalone_related','same_series','integrates_with'];
 function integer(value:unknown){if(typeof value!=='number'||!Number.isSafeInteger(value)||value<0)throw new HttpError(400,'INVALID_RELATION');return value;}
 export async function digest(value:unknown){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value))))].map(n=>n.toString(16).padStart(2,'0')).join('');}
 function model(domain:unknown){if(domain==='game')return {table:'v2_game_relations',source:'source_game_id',target:'target_game_id',types:gameRelationTypes};if(domain==='collection')return {table:'v2_collection_relations',source:'source_item_id',target:'target_item_id',types:collectionRelationTypes};throw new HttpError(400,'INVALID_RELATION');}
