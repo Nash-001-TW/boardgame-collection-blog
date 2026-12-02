@@ -274,3 +274,4 @@
 | 2026-12-02 | WF2C-DEPLOY | 授權建置並推送 `d383fd2`；Workers Builds 未觸發後，授權以 `npx wrangler deploy` 部署同一建置產物（Worker `90a84eb3`）。不含正式資料寫入 | 使用者 | Claude Code 對話「建置並推送」「改用 wrangler 部署」 | 已授權 |
 | 2026-12-02 | COVER-AUTH-01 | 批准工作命令 `COVER-20261202-01`（docs/collection-cover-plan-20261201.md §4，含 §4.6a 外部審查補充；審查第五節不採用），授權本機提交文件並交 Codex 本機實作；不含程式提交、推送、部署、正式資料寫入 | 使用者 | Claude Code 對話「請忽略第五點」「批准，交 Codex」 | 已授權 |
 | 2026-12-02 | COVER-COMMIT | 使用者確認封面備援截圖，授權本機提交程式、測試、截圖與文件；不含推送、部署 | 使用者 | Claude Code 對話「可以，本機提交」 | 已授權 |
+| 2026-12-02 | FIX-Q310～Q312 | 小修正全採 A（docs/small-fixes-20261202.md §2）：10 項上限說明、只設主遊戲不算內容、計數載入中與失敗分開說明；授權本機提交文件並由 Codex 依 §3 本機實作 `FIX-20261202-01`；不含程式提交、推送、部署 | 使用者 | Claude Code 對話「全採，交 Codex」 | 已授權 |
