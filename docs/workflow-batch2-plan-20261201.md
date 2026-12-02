@@ -395,7 +395,7 @@
 | Q308 | 畫面 | 每項一張可收合的卡片，一次展開一張；只有一項時與 WF2-A 現在的畫面相同 | 每項全部展開 | 10 項全部展開太長 |
 | Q309 | 登錄新購入的預購提示 | 「此收藏仍為預購」提示改為「要再多一份，請先登錄到貨；只補採購可直接登錄」 | 維持 | 補上 WF2-B 驗收的文案問題 |
 
-## 14. 工作命令 `WF2C-20261201-01`（候選，尚未授權；以 §13 全採 A 為前提）
+## 14. 工作命令 `WF2C-20261201-01`（已授權本機實作，2026-12-02；§14.7 審查修訂優先於 §14.1～§14.5）
 
 範圍：登錄新購入支援 1～10 項、主遊戲關係與分攤。執行者：Codex（本機、不連網）；Claude 審查並以原 `tsx` 重跑。不需要 Migration。
 
@@ -460,3 +460,16 @@
 ### 14.6 Codex 執行回報
 
 （待填）
+
+### 14.7 Claude 審查修訂（2026-12-02，靜態閱讀，優先於上文）
+
+對照 `purchase-entry.ts`、`relation-admin.ts`、`purchase-admin.ts`、`purchase-admin-api.ts`、`notbgg-admin-api.ts`、`bgg-d1-catalog.ts` 與 Migration 0008、0022 後的修訂：
+
+1. **格式界線**：多項格式 `items` 必須 2～10 項；1 項或 11 項以上回 400 `INVALID_PURCHASE_INPUT`。單項一律走既有格式，雜湊內容須帶格式標記，兩種格式的同一冪等鍵視為不同內容（409 `IDEMPOTENCY_CONFLICT`）。
+2. **讀取往返**：儲存前的驗證讀取全部放進**一個** `db.batch([...SELECT])`：每項遊戲解析（BGG 快取快照與可用條件、NotBGG）、既有收藏的範圍、封存、revision、`item_type`、預購狀態、`new` 項的既有收藏比對、重複採購、主項與各項間已存在的關係。成功路徑往返上限：冪等重播讀取 1＋驗證 batch 1＋寫入 batch 1＋結果讀取 1；失敗後分類可再多 1 次。`readSyncedBggGame` 無法併入 batch，因此**例外允許**在 `src/lib/bgg-d1-catalog.ts` 只為 `eligibleCache`、`gameFromCache` 加上 `export`，不得改其他內容。
+3. **錯誤要能指出第幾項**：既有收藏與重複採購在批次寫入裡都是以 `request_hash` 為 NULL 的失敗呈現，多項混合時無法分辨。因此驗證讀取要先偵測兩者，並在寫入前直接回錯；batch 內的守衛保留，用來擋讀取後才發生的競態。守衛失敗時重跑一次驗證讀取來分類。`confirmExisting` 改為**每項各自一個**；`confirmDuplicate` 仍為整張訂單一個，錯誤沿用 `PurchaseDuplicateError` 並列出全部相關訂單。`EXISTING_COLLECTION_CONFIRM_REQUIRED` 要帶 `items`（從 0 起算的項目索引陣列）。為此**例外允許**在 `src/lib/purchase-admin-api.ts` 新增一個錯誤子類別的序列化，比照 `PurchaseDuplicateError`；其他回應逐字不變（介面契約：新增欄位，呼叫端只有登錄新購入頁）。
+4. **關係寫入**：`relationInsert` 綁的是數字編號，不能直接重用。改在 `purchase-entry-items.ts` 新增陳述式，兩端都用本批各項的 token 子查詢（`v2_purchase_admin_commands.result_id`）解析。守衛要釘住兩端：`production`、未封存、`item_type` 與驗證讀取時相同。方向只看 `item_type`，用 `isRelationDirectionAllowed` 判斷，**不使用** `effectiveType` 的遊戲快取推定。`item_type` 為 `unknown` 的一端（新或既有）只能選沒有方向限制的類型：`standalone_related`、`same_series`、`integrates_with`。允許從 `relation-admin.ts` 匯出 `symmetric`（只加 `export`）。完成守衛不以「插入了幾列」判斷，而是檢查每一條要求的關係是否確實存在：有效、類型相同；對稱類型的反向也算。這是為了符合 Q305 的「已存在視為滿足」。`RELATION_CYCLE` 對應 409 `RELATION_STATE_CHANGED`。
+5. **採購明細**：行號依畫面順序 1～n；`purchaseLineStatements` 以各項的收藏 token 為 `collectionKey`；`purchaseCountStatement` 數量為 n；重複採購的 `targets` 為全部非 `new` 項的收藏編號（訂單取消或已確認時為空）。0 元分攤合法（Migration 0008 `allocated_minor >= 0`、`unit_price_minor >= 0`）。
+6. **D1 限制**（Cloudflare D1 Limits 頁，2026-12-02 查閱）：一次 `db.batch()` 對「每次呼叫的查詢數」只算 1 次，免費方案的 50 次不會因項數而超過。但批次內**每一句**仍受 100 個綁定參數、100 KB、整批 30 秒的限制。Z08 須另外記錄 1、3、10 項時單句最多的綁定參數數與整批執行時間。
+7. **請求上限**（`adminRequestLimits`）：每個物件最多 32 個欄位、全部節點 5,000 個、深度 8、256 KB。Z09 須以 10 項、每個文字欄位都填到上限的請求實測通過，另以超過上限的請求確認回 413 或 400。
+8. **允許修改清單補充**：`src/lib/bgg-d1-catalog.ts`（第 2 點，只加 export）、`src/lib/purchase-admin-api.ts`（第 3 點）。§14.3 的「不得修改 `bgg-*`」除這一點外仍然有效。
