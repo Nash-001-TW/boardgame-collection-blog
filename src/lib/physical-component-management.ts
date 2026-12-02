@@ -36,7 +36,9 @@ function editAttributes(body: Record<string, unknown>) {
     const type = body.type as typeof componentTypes[number];
     const unit = body.unit as typeof componentUnits[number];
     if (!name || name.length > 160 || !componentTypes.includes(type) || !componentUnits.includes(unit)
-        || (type === 'card') !== (unit === 'card')) throw new HttpError(400, 'INVALID_COMPONENT_INPUT');
+        // Q337: cards must be counted in cards, but mats and maps may also be counted in sheets ("張").
+        // Card-only logic (classifier, sleeves, public counts) checks type AND unit, so this stays safe.
+        || (type === 'card' && unit !== 'card')) throw new HttpError(400, 'INVALID_COMPONENT_INPUT');
     return { name, type, unit };
 }
 

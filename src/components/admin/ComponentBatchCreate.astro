@@ -1,0 +1,96 @@
+---
+interface Props { collectionId: number; en: boolean; existingNames: string[] }
+const { collectionId, en, existingNames } = Astro.props;
+const t = (zh: string, english: string) => en ? english : zh;
+const fields = [
+    ['name', t('名稱', 'Name')],
+    ['type', t('類型', 'Type')],
+    ['expected', t('預期數量（選填）', 'Expected quantity (optional)')],
+    ['unit', t('單位', 'Unit')],
+];
+---
+<details data-component-batch data-collection-id={collectionId} data-en={String(en)}
+    data-existing-names={JSON.stringify(existingNames)}>
+    <summary>{t('批次新增組件', 'Add components in bulk')}</summary>
+    <fieldset data-batch-editor disabled>
+        <legend>{t('批次輸入（最多 50 列）', 'Batch input (up to 50 rows)')}</legend>
+        <div class="batch-controls">
+            <label>{t('預設類型', 'Default type')} <select data-default="type"></select></label>
+            <label>{t('預設單位', 'Default unit')} <select data-default="unit"></select></label>
+        </div>
+        <p data-default-error></p>
+        <label>{t('從試算表貼上', 'Paste from a spreadsheet')}
+            <textarea data-paste rows="3" aria-describedby={`batch-paste-${collectionId}`}></textarea>
+        </label>
+        <small id={`batch-paste-${collectionId}`}>{t(
+            '每列用 Tab 分隔：名稱、預期數量、類型（選填）、單位（選填）。類型與單位可用選項名稱或代碼。',
+            'Separate cells with tabs: name, expected quantity, optional type, optional unit. Use option labels or codes for type and unit.',
+        )}</small>
+        <div class="batch-controls">
+            <button class="admin-button" type="button" data-import>{t('加入貼上的列', 'Add pasted rows')}</button>
+            <button class="admin-button" type="button" data-add>{t('新增一列', 'Add row')}</button>
+        </div>
+        <p data-input-status role="status"></p>
+        <table role="table">
+            <thead role="rowgroup"><tr role="row">
+                {fields.map(([, label]) => <th role="columnheader" scope="col">{label}</th>)}
+                <th role="columnheader" scope="col">{t('結果', 'Result')}</th>
+            </tr></thead>
+            <tbody data-rows role="rowgroup"></tbody>
+        </table>
+        <template data-row-template>
+            <tr role="row">
+                {fields.map(([field, label]) => <td role="cell"><label>
+                    <span>{label}</span>
+                    {field === 'type' || field === 'unit'
+                        ? <select data-field={field}></select>
+                        : <input data-field={field} inputmode={field === 'expected' ? 'numeric' : 'text'} />}
+                </label></td>)}
+                <td role="cell">
+                    <span data-row-status></span>
+                    <small data-row-feedback></small>
+                    <button class="admin-button" type="button" data-remove>{t('刪除列', 'Remove row')}</button>
+                </td>
+            </tr>
+        </template>
+        <div class="batch-controls">
+            <button class="admin-button primary" type="button" data-start>{t('檢查並送出', 'Review and submit')}</button>
+        </div>
+    </fieldset>
+    <div data-progress role="status" aria-live="polite" aria-atomic="true"></div>
+    <div class="batch-controls">
+        <button class="admin-button" type="button" data-stop hidden>{t('停止批次', 'Stop batch')}</button>
+        <button class="admin-button" type="button" data-reload hidden>{t('重新整理組件列表', 'Reload component list')}</button>
+    </div>
+</details>
+
+<script>
+    import { mountComponentBatch } from '../../lib/component-batch-controller';
+    document.querySelectorAll<HTMLDetailsElement>('[data-component-batch]').forEach(root => mountComponentBatch(root));
+</script>
+
+<style>
+    details { margin-block: 1rem; min-width: 0; }
+    summary { min-height: 44px; align-content: center; cursor: pointer; }
+    fieldset { min-inline-size: 0; padding: 0; margin: 0; border: 0; }
+    label, small { display: block; }
+    :is(input, select, textarea) { box-sizing: border-box; width: 100%; min-width: 0; }
+    :is(input, select, textarea, button) { min-height: 44px; max-width: 100%; }
+    button { white-space: normal; }
+    button[hidden] { display: none; }
+    .batch-controls { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .5rem; }
+    table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+    :is(th, td) { padding: .25rem; text-align: start; vertical-align: top; }
+    :is(th, td, [data-progress]) { overflow-wrap: anywhere; }
+    tr { border-bottom: 1px solid currentColor; }
+    td label span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    [aria-invalid="true"] { outline: 2px solid currentColor; outline-offset: -2px; }
+    [data-progress] { margin-block: .75rem; }
+    @media (max-width: 900px) {
+        table, tbody { display: block; }
+        thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+        tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding-block: .5rem; }
+        td:first-child, td:last-child { grid-column: 1 / -1; }
+        td label span { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+    }
+</style>

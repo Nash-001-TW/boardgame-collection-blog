@@ -10,6 +10,7 @@ import { earliestCountDate, maxComponentQuantity, todayInTaipei } from '../../li
 import { readApplicabilityHistory } from '../../lib/component-applicability';
 import AdminIcon from './AdminIcon.astro';
 import ComponentPhotoDialog from './ComponentPhotoDialog.astro';
+import ComponentBatchCreate from './ComponentBatchCreate.astro';
 import { adminScopeLabel } from '../../lib/admin-labels';
 import type { CollectionProgressData } from '../../lib/collection-progress';
 
@@ -44,6 +45,7 @@ interface Requirement {
 }
 interface Count { owned_copy_id: number; component_definition_id: number; actual_quantity: number | null; count_revision: number; counted_on: string | null; }
 let definitions: Definition[] = [];
+let existingComponentNames: string[] = [];
 let copies: Copy[] = [];
 let requirements: Requirement[] = [];
 let counts: Count[] = [];
@@ -81,6 +83,7 @@ try {
                           AND d.physical_creation_token IS NOT NULL`).bind(collectionId).all<Count>(),
         ]);
         if (![list, copyList, sleeveList, countList].every(result => result.success)) throw new Error('Read failed');
+        existingComponentNames = list.results.map(row => row.component_name);
         definitions = list.results.filter(row => row.managed === 1);
         copies = copyList.results;
         requirements = sleeveList.results;
@@ -352,6 +355,7 @@ const eventDate = new Intl.DateTimeFormat(en ? 'en' : 'zh-TW', {
                     <button type="submit" class="admin-button primary">{t('新增', 'Add')}</button>
                 </form>
             </section>}
+            {canWrite && <ComponentBatchCreate collectionId={collectionId} en={en} existingNames={existingComponentNames} />}
             <section data-physical-component-list>
                 <h3>{t('實體組件清單', 'Physical component list')}</h3>
                 {!definitions.length && <p>{t('尚無由受控流程建立的組件。', 'No components have been created through the managed workflow.')}</p>}

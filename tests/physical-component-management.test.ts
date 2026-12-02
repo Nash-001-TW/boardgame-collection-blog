@@ -133,6 +133,13 @@ test('physical component workflow through Admin API, real SQLite and Astro rende
             cardId = await resultId(created);
             assert.equal(await resultId(await send(create)), cardId);
             assert.equal((await send({ ...create, name: 'Other' })).status, 409);
+            // Q337: cards still require the card unit; other types may be counted in sheets ("張").
+            assert.equal((await send({ ...create, unit: 'piece' }, 'test-q337-card-piece')).status, 400);
+            const mat = await send({ ...create, name: 'Player mats', type: 'board', unit: 'card', expected: 4 }, 'test-q337-board-card');
+            assert.equal(mat.status, 201);
+            const matId = await resultId(mat);
+            assert.deepEqual({ ...sqlite.prepare('SELECT component_type, quantity_unit FROM v2_component_definitions WHERE id=?').get(matId) },
+                { component_type: 'board', quantity_unit: 'card' });
             const token = await send({ ...create, name: 'Tokens', type: 'token', unit: 'piece' }, 'test-command-002');
             assert.equal(token.status, 201);
             tokenId = await resultId(token);
