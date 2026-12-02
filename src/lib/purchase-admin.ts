@@ -203,13 +203,18 @@ export async function readPurchases(db:D1Database,params:URLSearchParams){
  const showCancelled=params.get('showCancelled')==='1';
  const [orders,totals,costs]=await Promise.all([
   db.prepare(`SELECT o.*,r.paid_minor,r.allocated_minor,r.unallocated_minor FROM v2_purchase_orders o JOIN v2_purchase_order_reconciliation r ON r.purchase_order_id=o.id WHERE ${filter} AND o.id>? AND (?=1 OR o.status<>'cancelled') ORDER BY o.id LIMIT 21`).bind(...args,after,Number(showCancelled)).all<Record<string,unknown>>(),
-  db.prepare(`SELECT o.currency_code,o.status,SUM(r.paid_minor) net_minor FROM v2_purchase_orders o JOIN v2_purchase_order_reconciliation r ON r.purchase_order_id=o.id WHERE ${filter} GROUP BY o.currency_code,o.status`).bind(...args).all<Record<string,unknown>>(),
-  db.prepare(`SELECT COALESCE(a.collection_item_id,c.collection_item_id) collection_item_id,o.currency_code,SUM(a.allocated_minor) allocated_minor
+  db.prepare(`SELECT o.currency_code,o.status,SUM(r.paid_minor) net_minor,SUM(r.unallocated_minor) unallocated_minor,COUNT(*) order_count
+   FROM v2_purchase_orders o JOIN v2_purchase_order_reconciliation r ON r.purchase_order_id=o.id WHERE ${filter} GROUP BY o.currency_code,o.status`).bind(...args)
+   .all<{currency_code:string;status:string;net_minor:number;unallocated_minor:number;order_count:number}>(),
+  db.prepare(`SELECT COALESCE(a.collection_item_id,c.collection_item_id) collection_item_id,o.currency_code,SUM(a.allocated_minor) allocated_minor,i.display_name collection_name
    FROM v2_purchase_allocations a JOIN v2_purchase_orders o ON o.id=a.purchase_order_id LEFT JOIN v2_owned_copies c ON c.id=a.owned_copy_id
+   LEFT JOIN v2_collection_items i ON i.id=COALESCE(a.collection_item_id,c.collection_item_id)
    WHERE ${filter} AND (?=0 OR COALESCE(a.collection_item_id,c.collection_item_id)=?) AND o.status IN ${purchaseCostStatusSql}
-   GROUP BY COALESCE(a.collection_item_id,c.collection_item_id),o.currency_code`).bind(...args,collection,collection).all<Record<string,unknown>>()]);
+   GROUP BY COALESCE(a.collection_item_id,c.collection_item_id),o.currency_code`).bind(...args,collection,collection)
+   .all<{collection_item_id:number|null;currency_code:string;allocated_minor:number;collection_name:string|null}>()]);
  if(!orders.success||!totals.success||!costs.success)throw new HttpError(503,'DATABASE_UNAVAILABLE');
- // SQLite integer SUM may exceed JavaScript exactness. Never return an approximate monetary value.
+ // SQLite aggregates may exceed JavaScript exactness. Reject inexact money and counts.
+ if(totals.results.some(row=>!Number.isSafeInteger(row.unallocated_minor)||!Number.isSafeInteger(row.order_count)))throw new HttpError(503,'AMOUNT_OUT_OF_RANGE');
  for(const row of [...orders.results,...totals.results,...costs.results])for(const [name,value]of Object.entries(row))if(name.endsWith('_minor')&&value!==null&&!Number.isSafeInteger(value))throw new HttpError(503,'AMOUNT_OUT_OF_RANGE');
  return {orders:orders.results.slice(0,20),totals:totals.results,costs:costs.results,nextCursor:orders.results.length>20?Number(orders.results[19].id):null};
 }

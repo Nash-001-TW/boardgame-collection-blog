@@ -88,6 +88,91 @@ try{
  }
  await send('Page.enable');await send('Runtime.enable');await send('Network.enable');
  await send('Network.setExtraHTTPHeaders',{headers:{'Cf-Access-Jwt-Assertion':jwt}});await width(1440);
+ // PURCHASE-UI fixture uses the same query and rows at every viewport.
+ f.sqlite.exec(`
+  INSERT INTO v2_purchase_orders(id,currency_code,item_subtotal_minor,refunded_minor,status,merchant_name,ordered_at) VALUES
+   (101,'TWD',12500,500,'paid','Local game shop','2026-12-01'),
+   (102,'USD',2500,0,'completed','Game publisher','2026-12-01'),
+   (103,'TWD',3000,0,'open','Local game shop','2026-12-02'),
+   (104,'USD',1100,0,'cancelled','Game publisher','2026-12-02');
+  -- Model a historical allocation with a missing collection and a legacy negative reconciliation.
+  PRAGMA ignore_check_constraints=ON;
+  INSERT INTO v2_purchase_orders(id,currency_code,item_subtotal_minor,refunded_minor,status,merchant_name,ordered_at)
+   VALUES (105,'TWD',0,250,'paid','Local game shop','2026-12-02');
+  PRAGMA ignore_check_constraints=OFF;
+  PRAGMA foreign_keys=OFF;
+  INSERT INTO v2_purchase_allocations(purchase_order_id,collection_item_id,owned_copy_id,allocated_minor,allocation_method) VALUES
+   (101,1,NULL,7500,'manual'),(101,2,NULL,0,'manual'),(102,NULL,1,2500,'direct'),(101,999,NULL,0,'manual');
+  PRAGMA foreign_keys=ON;
+ `);
+ const listHeights={};
+ for(const [lang,n] of [['zh-TW',1280],['zh-TW',768],['zh-TW',375],['en',1280]]){
+  await width(n);await goto('/admin/purchases?year=2026&lang='+lang);
+  await waitVisible('main form[method=get]');
+  const state=await evaluate(()=>({
+   height:document.documentElement.scrollHeight,
+   fits:document.documentElement.scrollWidth<=document.documentElement.clientWidth,
+   table:!!document.querySelector('.purchase-orders-table')?.getClientRects().length,
+   cards:!!document.querySelector('.purchase-order-cards')?.getClientRects().length,
+   summaries:[...document.querySelectorAll('.purchase-currency')].map(row=>[
+    row.querySelector('h3').textContent,[...row.querySelectorAll('dd')].map(cell=>cell.textContent)
+   ]),
+   tags:[...document.querySelectorAll('.purchase-incomplete')].filter(tag=>tag.getClientRects().length).length
+  }));
+  listHeights[lang+'-'+n]=state.height;
+  assert.ok(state.fits);
+  assert.equal(state.table,n>=768);assert.equal(state.cards,n<768);
+  assert.deepEqual(state.summaries,[['TWD',['11,750','7,500','4,250','2']],['USD',['2,500','2,500','0','1']]]);
+  assert.equal(state.tags,3);
+  assert.ok(await evaluate(selector=>[...document.querySelectorAll(selector)].some(row=>
+   row.innerText.includes('#105')&&row.innerText.match(/-250/g)?.length===2&&row.querySelector('.purchase-incomplete')
+  ),n<768?'.purchase-order-card':'.purchase-orders-table tbody tr'));
+  assert.equal(await evaluate(()=>document.querySelector('.purchase-allocations').open),false);
+  const shot=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width:n,height:await evaluate(()=>document.documentElement.scrollHeight),scale:1}});
+  await writeFile(out+'/purchase-ui-'+lang+'-'+n+'.png',Buffer.from(shot.data,'base64'));
+ }
+ await width(1280);await goto('/admin/purchases?year=2026&lang=zh-TW');
+ await evaluate(()=>document.querySelector('.purchase-allocations summary').focus());
+ for(const type of ['keyDown','keyUp'])await send('Input.dispatchKeyEvent',{
+  type,key:' ',code:'Space',windowsVirtualKeyCode:32,...(type==='keyDown'?{text:' '}:{}),
+ });
+ await until(()=>evaluate(()=>document.querySelector('.purchase-allocations').open),'keyboard opens collection allocations');
+ assert.deepEqual(await evaluate(()=>[...document.querySelectorAll('.purchase-allocations tbody tr')].map(row=>[...row.cells].map(cell=>cell.textContent))),[
+  ['#1','Synthetic collection','TWD','7,500'],['#1','Synthetic collection','USD','2,500'],['#2','Other collection','TWD','0'],['#999','—','TWD','0']
+ ]);
+ assert.equal(await evaluate(()=>document.querySelector('.purchase-allocations .purchase-muted').textContent),'0');
+ const contrast=await evaluate(()=>{
+  function luminance(color){
+   return color.match(/\d+/g).slice(0,3).map(Number).map(channel=>{
+    const value=channel/255;
+    return value<=.04045?value/12.92:((value+.055)/1.055)**2.4;
+   }).reduce((sum,value,index)=>sum+value*[.2126,.7152,.0722][index],0);
+  }
+  return ['.purchase-excluded','.purchase-muted','.purchase-orders-table .purchase-incomplete'].map(selector=>{
+   const element=document.querySelector(selector);
+   const foreground=luminance(getComputedStyle(element).color);
+   const background=luminance(getComputedStyle(element.matches('.purchase-incomplete')?element:element.closest('.purchase-list-box')).backgroundColor);
+   return (Math.max(foreground,background)+.05)/(Math.min(foreground,background)+.05);
+  });
+ });
+ assert.ok(contrast.every(ratio=>ratio>=4.5));
+ await evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+ assert.ok(await evaluate(()=>document.querySelector('.purchase-allocations tbody').getBoundingClientRect().height>0));
+ const expanded=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width:1280,height:await evaluate(()=>document.documentElement.scrollHeight),scale:1}});
+ await writeFile(out+'/purchase-ui-zh-TW-1280-expanded.png',Buffer.from(expanded.data,'base64'));
+ assert.equal(await evaluate(()=>document.querySelector('.purchase-allocations tbody a').getAttribute('href')),'/admin/collection/1?lang=zh-TW');
+ await width(375);
+ assert.ok(await evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
+ await goto('/admin/purchases?year=2026&collection=2&lang=zh-TW');
+ assert.deepEqual(await evaluate(()=>[...document.querySelectorAll('.purchase-currency dd')].map(cell=>cell.textContent)),['12,000','0','4,500','1']);
+ await click('.purchase-list details:last-of-type summary');
+ assert.ok(await evaluate(()=>document.querySelector('.purchase-list details[open]').innerText.includes('整筆訂單金額')));
+ assert.equal(await evaluate(()=>document.querySelector('main nav a').getAttribute('href')),'/admin/purchases/entry?lang=zh-TW');
+ await click('.purchase-order-card h3 a');
+ await text('.purchase-panel h2','#101');
+ await writeFile(out+'/purchase-ui-heights.json',JSON.stringify(listHeights,null,2));
+ console.log('PASS purchase list summary, responsive layout and keyboard allocation disclosure',listHeights,contrast.map(ratio=>ratio.toFixed(2)));
+ f.sqlite.exec('DELETE FROM v2_purchase_allocations WHERE purchase_order_id BETWEEN 101 AND 105; DELETE FROM v2_purchase_orders WHERE id BETWEEN 101 AND 105;');
  for(const [lang,n] of [['zh-TW',1280],['zh-TW',375],['en',1280]]){
   await width(n);await goto('/admin/collection/1?lang='+lang);
   await waitVisible('[data-register-purchase]');
@@ -216,14 +301,14 @@ try{
  await text('main','沒有符合條件的採購');
  for(const n of [375,1280]){await width(n);await capture('list-zh-'+n,'a[href*="showCancelled=1"]');}
  await click('a[href*="showCancelled=1"]');
- await text('article','取消');
+ await text('.purchase-orders-table tbody tr, .purchase-order-card','取消');
  const next=await evaluate(()=>[...document.querySelectorAll('a[href*="after="]')].map(a=>a.href).find(h=>new URL(h).searchParams.get('after')));
  assert.ok(next);
  const params=new URL(next).searchParams;
  assert.equal(params.get('showCancelled'),'1');assert.equal(params.get('year'),'2026');assert.equal(params.get('merchant'),'Cancelled');
  assert.equal(await value('form[method=get] [name=showCancelled]'),'1');
- for(const n of [375,1280]){await width(n);await capture('list-show-zh-'+n,'article');}
- await goto('/admin/purchases?year=2026&merchant=Cancelled&lang=en&showCancelled=1');await text('article','Cancelled');await capture('list-en-1280','a[href*="merchant=Cancelled"]:not([href*="showCancelled"])');
+ for(const n of [375,1280]){await width(n);await capture('list-show-zh-'+n,n<768?'.purchase-order-card':'.purchase-orders-table');}
+ await goto('/admin/purchases?year=2026&merchant=Cancelled&lang=en&showCancelled=1');await text('.purchase-orders-table tbody tr, .purchase-order-card','Cancelled');await capture('list-en-1280','a[href*="merchant=Cancelled"]:not([href*="showCancelled"])');
  console.log('PASS cancellation visibility, retained filters and pagination, and translated status labels');
  const condition='[data-copy-id="4"] [data-copy-action=condition]';
  await goto('/admin/collection/1/copies?lang=en');await fill(condition,{seal:'sealed',inspection:'unchecked',trade:'new',details:'PRIVATE_BROWSER_CONDITION'});

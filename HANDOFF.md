@@ -565,3 +565,4 @@ node --import tsx --test tests/public-site-data.test.ts tests/public-site-sqlite
 - **2026-12-02（Asia/Taipei）｜FIX-20261202-01**：使用者確認截圖並授權本機提交（「可以，本機提交」）；未推送、未部署，未跑 `npm run build`。
 - **2026-12-02（Asia/Taipei）｜FIX-20261202-01 部署**：使用者授權「建置並推送」，`npm run build` 通過，推送 `71018a3`→`1da45fd`；Workers Builds 自動部署成功，Worker `f97e9c96`（台北 14:24，100%）。首頁 200、後台 302 至 Access。登入驗收尚未進行。此紀錄尚未提交。
 - **2026-12-02（Asia/Taipei）**：Q313～Q319 全採 A，`PURCHASE-UI-20261202-01`（採購管理頁精簡化）已授權本機實作，交 Codex。程式提交、推送、部署均未授權。FIX-20261202-01 的正式登入驗收尚未進行。
+- **2026-12-02（Asia/Taipei）｜PURCHASE-UI-20261202-01 審查與本機提交**：Codex 已實作；Claude 修正摘要「訂單數」改為只計入成本的訂單後重跑，結論見 docs/purchase-admin-ui-plan-20261202.md §4.6（原 tsx 773／774，唯一失敗為 p3-stage1；astro check 0 錯誤；purchase-admin 瀏覽器通過）。依使用者「改好之後一起提交與驗收」本機提交；未推送、未部署。

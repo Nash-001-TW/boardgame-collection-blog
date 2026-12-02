@@ -85,4 +85,60 @@
 
 ### 4.5 Codex 執行回報
 
-（待填）
+2026-12-02（Asia/Taipei）｜`PURCHASE-UI-20261202-01` 已實作於本機工作樹，基準為 `main` 的 `f2c8ef4`。
+
+**檔案**
+
+- 修改 `src/lib/purchase-admin.ts`。合計查詢新增尚未分攤合計與訂單數，分攤查詢透過 `LEFT JOIN` 帶出收藏名稱。新增的兩項整數納入安全整數檢查。
+- 修改 `src/pages/admin/purchases/index.astro`。清單新增幣別摘要、可展開的收藏分攤和計算方式、桌面表格與手機卡片。清單摘要的訂單數涵蓋篩選命中的所有狀態，淨額和尚未分攤合計只計入成本狀態。收藏篩選沿用整筆訂單的淨額和尚未分攤額，以及該收藏的實際分攤。
+- 修改 `tests/purchase-admin.test.ts` 與 `tests/purchase-admin-browser.mjs`。新增金額、查詢數、API、響應式布局、鍵盤、對比與連結斷言。既有斷言的修改有兩處，分別將取消狀態中文「取消」和英文「Cancelled」的查找目標從 `article` 改為新版表格列或卡片。既有的「顯示已取消」截圖亦依寬度改用對應的容器。其餘既有斷言沿用。
+- 修改本文件 §4.5。新增 5 張合成資料截圖至 `docs/PURCHASE-UI-screenshots/`。刪除檔案 0 個。
+
+**驗證**
+
+- 原版 `tsx` 尚未執行測試驗證。初次及重試均在載入階段發生 `uv_os_get_passwd returned ENOMEM`，未進入測試案例。另用 Node 24 的 TypeScript 轉換與暫時的模組解析器執行，解析器未寫入工作樹。
+- 替代執行器以 `--test-concurrency=4` 跑本機 Node 回歸，依基準排除 `p3-stage1`。結果為 768 項中 766 通過、2 失敗。採購測試單獨重跑 10 項全通過。兩項回歸失敗原因與後續結果如下。
+  - `game-detail-v2.test.ts` 的 JSON 匯入在替代執行器缺少 import attribute。用暫時解析器載入該 JSON 後單獨重跑，5 項通過、0 失敗。
+  - `relation-import-plan.test.ts` 的 B1 11 案例啟動原版 `tsx` 子程序，遇到同一個 ENOMEM。另以替代執行器執行相同 dry-run 命令兩次，輸出一致、快取雜湊相同，API、下載、快取寫入、收藏寫入、資料庫操作均為 0。原案例待主機重跑。
+- `astro check --noSync` 已驗證 439 個檔案，0 errors、0 warnings、30 hints。停用遙測並略過 Astro 同步。
+- 三個本機瀏覽器腳本已通過。`purchase-admin` 輸出 7 組通過，`admin-shell` 輸出 9 組通過，`collection-progress` 輸出 `WF1-B browser assertions passed`。既有腳本產物留在 repo 外。
+- P01、P06 已驗證。以 `git show f2c8ef4` 取得原本的 `readPurchases`，與新版函式讀同一個記憶體 SQLite fixture。五組查詢都逐列比對了幣別×狀態淨額、收藏分攤、訂單淨額／已分攤／尚未分攤，以及其餘原欄位、順序與游標。新舊每次呼叫各記錄 3 句 SELECT。新增的尚未分攤合計與訂單數另在單元測試按幣別×狀態與逐筆加總對照。以本機替身對這兩個欄位各注入 `null` 與越界整數，4 項拒絕斷言通過。
+
+  | 查詢 | 合計列 | 收藏分攤列 | 訂單列 |
+  | --- | ---: | ---: | ---: |
+  | 無篩選 | 4 | 4 | 4 |
+  | 收藏 1 | 2 | 2 | 2 |
+  | 年份 2026、商店 Local | 2 | 3 | 3 |
+  | 顯示已取消 | 4 | 4 | 5 |
+  | 顯示已取消、游標 101 | 4 | 4 | 4 |
+
+- P02–P05、P07 已在本機瀏覽器驗證。合成資料包含 TWD、USD、待處理與取消、0 元分攤、名稱缺漏、退款與負值。收藏篩選顯示整單淨額 12,000、該收藏分攤 0、整單尚未分攤 4,500。收藏分攤預設收合，鍵盤開啟後顯示 4 列。375px 收合與展開均無水平溢出。摘要小字、0 元與未完成標籤的文字對比分別為 5.93、5.93、8.79 比 1。
+- P08 已在本機以採購 GET 回應斷言與收藏進度瀏覽器回歸驗證。GET 沿用原欄位並依 §4.1 增列欄位。
+
+**整頁高度**
+
+以同一組合成資料、相同年份篩選、預設隱藏取消訂單與收合分攤，在 Edge 量測 `document.documentElement.scrollHeight`。基準畫面直接用 `git show f2c8ef4` 取得的 Astro 原始碼渲染。
+
+| 語言／寬度 | 改版前 | 改版後 | 減少 |
+| --- | ---: | ---: | ---: |
+| 中文 1280px | 2,019px | 1,186px | 833px |
+| 中文 768px | 2,096px | 1,239px | 857px |
+| 中文 375px | 2,397px | 1,833px | 564px |
+| 英文 1280px | 2,067px | 1,186px | 881px |
+
+截圖供使用者確認。[中文 1280](PURCHASE-UI-screenshots/purchase-ui-zh-TW-1280.png)、[中文 768](PURCHASE-UI-screenshots/purchase-ui-zh-TW-768.png)、[中文 375](PURCHASE-UI-screenshots/purchase-ui-zh-TW-375.png)、[英文 1280](PURCHASE-UI-screenshots/purchase-ui-en-1280.png)、[中文 1280 展開分攤](PURCHASE-UI-screenshots/purchase-ui-zh-TW-1280-expanded.png)。
+
+**偏離與未決**
+
+- §4.3 的「1 個批次」在基準程式中是一次 `Promise.all` 內的 3 次 `.all()`。保留原有並行方式及讀取數量。
+- 待使用者確認截圖、Claude 在主機使用原版 `tsx` 重跑。本工作單未提交、未推送、未部署。
+
+### 4.6 Claude 審查結果（2026-12-02，本機）
+
+- **程式**：`readPurchases` 只在原本的兩句 SQL 新增 `unallocated_minor`、`order_count`、`collection_name`。查詢句數、篩選、分組、排序與游標都沒有變動；新欄位也做了安全整數檢查。版面只改清單模式；新增與檢視單筆的面板維持原樣。審查沒有發現需要退回的問題。
+- **修正**：摘要的「訂單數」原本把未付款與已取消也算進去，但同一列的淨額與尚未分攤只計入成本狀態，而未付款與已取消又在下方小字各列了一次筆數，造成重複計算。Claude 改為只計入成本的訂單，標籤改為「計入成本的訂單數」，並把瀏覽器斷言從 3／2 改為 2／1。截圖已用修正後的版本重拍。
+- **原 `tsx` 全量測試**：774 項，773 通過，1 失敗，失敗的是 `p3-stage1`（需要 P3 環境，照舊排除）。Codex 在替代執行器上的 2 項失敗（`game-detail-v2`、`relation-import-plan`），在主機上都通過了。
+- **`astro check`**：0 錯誤、0 警告（以修正後的版本重跑）。
+- **瀏覽器**：`purchase-admin` 在修正後以 `node --import tsx` 重跑，6 組都通過（高度：中文 1280 2,019→1,186px、768 2,096→1,239px、375 2,397→1,833px、英文 1280 2,067→1,186px）。`admin-shell` 與 `collection-progress` 採用 Codex 的結果。
+- 依使用者「改好之後一起提交與驗收」，審查通過後在本機提交。
+

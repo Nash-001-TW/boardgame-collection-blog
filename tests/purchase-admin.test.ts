@@ -67,6 +67,31 @@ test('purchase allocations and private copy conditions in isolated SQLite',async
   assert.equal((await send({...body,currency:'USD',shipping:0,lines:[line()]})).status,201);
   assert.equal((await send({...body,status:'open',lines:[line()]})).status,201);
   const data=await readPurchases(f.db,new URLSearchParams({collection:'1'}));
+  const reads:string[]=[];
+  const recordedDb={
+   prepare(sql:string){
+    return {bind(...args:unknown[]){
+     const statement=f.db.prepare(sql).bind(...args);
+     return {all:()=>{reads.push(sql);return statement.all();}};
+    }};
+   }
+  } as unknown as D1Database;
+  const filtered=await readPurchases(recordedDb,new URLSearchParams({collection:'1'}));
+  assert.deepEqual(filtered,data);
+  assert.equal(reads.length,3);
+  for(const row of data.totals){
+   const matched=data.orders.filter(order=>order.status===row.status&&order.currency_code===row.currency_code);
+   assert.deepEqual([row.net_minor,row.unallocated_minor,row.order_count],[
+    matched.reduce((sum,order)=>sum+Number(order.paid_minor),0),
+    matched.reduce((sum,order)=>sum+Number(order.unallocated_minor),0),matched.length
+   ]);
+  }
+  assert.deepEqual(data.costs.map(row=>row.collection_name),['Synthetic collection','Synthetic collection']);
+  const response=await handlePurchaseAdminRequest(new Request('http://localhost/api/admin/purchases?collection=1',{
+   headers:{'Cf-Access-Jwt-Assertion':jwt}
+  }),bindings);
+  assert.equal(response.status,200);
+  assert.deepEqual(await response.json(),{success:true,data:JSON.parse(JSON.stringify(data))});
   assert.deepEqual(data.costs.map(r=>[r.currency_code,r.allocated_minor]).sort(),[['TWD',150],['USD',100]]);
   assert.ok(!JSON.stringify(data.costs).includes('999999'));
   const year=await readPurchases(f.db,new URLSearchParams({year:'2026',merchant:'PRIVATE_MERCHANT'}));assert.equal(year.orders.length,3);
