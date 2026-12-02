@@ -4,6 +4,7 @@ import { deserializeGameRef,type GameRef } from './game-identity';
 import type { NumberedCollectionList } from './collection-v2-management';
 import { adminStatusLabel } from './admin-labels';
 import { collectionItemTypeLabel } from './collection-item-types';
+import { collectionCover, renderCollectionCover } from './collection-cover';
 
 function initializeCollectionList(root: HTMLElement) {
  const en = root.dataset.lang === 'en';
@@ -101,18 +102,7 @@ function initializeCollectionList(root: HTMLElement) {
     // The fallback text exists only when no picture is shown, so screen readers never
     // announce "no cover" for a row whose (decorative, alt="") cover image loaded.
     const noCover = () => { cover.textContent = t('無封面', 'No cover'); };
-    if (item.image) {
-     const image = document.createElement('img');
-     image.width = 56;
-     image.height = 74;
-     image.loading = 'lazy';
-     image.alt = '';
-     image.addEventListener('error', () => { image.remove(); noCover(); }, {once: true});
-     image.src = item.image;
-     cover.appendChild(image);
-    } else {
-     noCover();
-    }
+    renderCollectionCover(cover, collectionCover(item, en), {lazy: true, onError: noCover});
     addCell(row, 0).appendChild(cover);
     const name = document.createElement('div');
     const title = document.createElement('strong');

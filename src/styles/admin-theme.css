@@ -438,6 +438,25 @@ html:has(.shell-drawer[open]) { overflow: hidden; }
 /* Qualified with .admin-page so the later global `.admin-page img { height: auto }` cannot shrink the cover;
    the background hides the placeholder icon behind a letterboxed image. */
 .admin-page .admin-detail-cover img, .admin-detail-cover img { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: contain; background: var(--wood-soft); }
+.admin-collection-cover-media { position: absolute; inset: 0; }
+.admin-collection-cover-media:has(.admin-collection-cover-label) {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.admin-page .admin-collection-cover-media:has(.admin-collection-cover-label) img,
+.admin-collection-cover-media:has(.admin-collection-cover-label) img { position: static; min-height: 0; }
+.admin-collection-cover-label {
+  display: block;
+  padding: 2px 0;
+  background: var(--ink);
+  color: var(--bg-surface);
+  font-size: .625rem;
+  line-height: 1.15;
+  text-align: center;
+  /* Wrap only between words: "Component photo" must not split as "Compone / nt". */
+  overflow-wrap: normal;
+  word-break: normal;
+}
 .admin-page .admin-detail-tabs {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));

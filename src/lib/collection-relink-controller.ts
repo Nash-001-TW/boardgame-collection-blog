@@ -1,5 +1,6 @@
 import { deserializeGameRef, gameCatalogKey } from './game-identity';
 import { collectionItemTypeLabel } from './collection-item-types';
+import { collectionCover, renderCollectionCover } from './collection-cover';
 import type { CollectionV2Writer } from './collection-v2-management';
 
 type Preview = Awaited<ReturnType<CollectionV2Writer['previewRelink']>>;
@@ -237,17 +238,7 @@ export function initializeCollectionRelink(root: HTMLElement, editor?: BasicEdit
    }
    if (type) type.textContent = typeLabel(header?.item_type ?? data.target.itemType);
    const cover = find<HTMLElement>('.admin-detail-cover');
-   if (cover) {
-    cover.querySelector('img')?.remove();
-    if (header?.image) {
-     const image = document.createElement('img');
-     image.alt = '';
-     image.referrerPolicy = 'no-referrer';
-     image.addEventListener('error', () => {image.hidden = true;}, {once:true});
-     image.src = header.image;
-     cover.appendChild(image);
-    }
-   }
+   if (cover) renderCollectionCover(cover, collectionCover(header, en));
    editor?.onSuccess(result, displayName, body.renameToGame, sourceId);
    relinkSearch.reset();
    clearPreview();

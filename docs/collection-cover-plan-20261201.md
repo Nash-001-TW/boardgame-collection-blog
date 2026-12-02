@@ -129,4 +129,68 @@
 
 ### 4.7 Codex 執行回報
 
-（待填）
+2026-12-02（Asia/Taipei），基準 `main`／`c213c6d`。**已實作**後台收藏封面備援。**已驗證**的範圍見下列本機證據。完整 `tsx` 測試尚未執行測試驗證，待 Claude 在主機重跑。
+
+#### 檔案
+
+- 修改 `src/lib/collection-v2-management.ts`。清單在選定分頁後求值，與頁首共用唯讀 SQL 投影。結果使用既有照片路由的 UUID v4 規則驗證。
+- 修改 `src/lib/collection-admin-controller.ts`、`src/lib/collection-relink-controller.ts`、`src/components/admin/CollectionDetailHeader.astro`、`src/styles/admin-theme.css`。套用共用封面判定，標示使用固定封面框內的獨立一列，載入失敗同步移除縮圖與標示。
+- 新增 `src/lib/collection-cover.ts`、`tests/collection-cover-fallback.test.ts`、`tests/collection-cover-fallback-browser.mjs` 及 [9 張整頁截圖](COVER-screenshots/)。截圖各包含混合清單、詳細頁首與頁首載入失敗三種情境，尺寸為中文 1280／375 與英文 1280。
+- 修改本節。既有測試檔案修改 0、刪除檔案 0。交接紀錄放在本節，符合 §4.4 的檔案範圍。
+
+#### 驗收與指令
+
+| 項目 | 本機證據 |
+| --- | --- |
+| C01–C05、C12–C14、C18 | 新增測試確認遊戲圖片優先、有效及無效鍵、穩定排序、同遊戲各收藏獨立、測試範圍、換照片／刪照片／刪組件／補遊戲圖後的查詢結果，以及 11 張相關資料表的完整列快照。瀏覽器另確認私有照片需管理員驗證。 |
+| C06、C07、C11 | 新瀏覽器腳本使用實際後台讀取與改綁 API 及隔離資料。驗證 404／503、遊戲圖失敗後的清單與頁首、無第二次圖片請求、五個頁首，以及在同一文件內改綁成遊戲圖片再改回組件照片。 |
+| C08、C16、C17 | 隔離 D1 與 Edge 量測見下表。100 筆初次載入時，第 100 筆的照片仍待載入。 |
+| C09 | 既有三個公開測試檔的回歸案例通過。隔離副本以 `c213c6d` 為基準，比對 9 個公開頁回應本體的 SHA-256、狀態碼、轉址及公開客戶端 JS，結果一致。公開 catalog、collection、relations 三個 API 的樣本回應本體及狀態也一致。公開頁測試工具平行收集樣式及腳本時順序偶有變動，比對時在隔離副本固定收集順序。 |
+| C10、C15 | Edge 中英各 1280／768／375、鍵盤可見焦點、無頁面水平溢出、三種照片比例及相同列高已驗證。中英文標示對比均為 16.27:1。 |
+
+- `node --import tsx --test --test-concurrency=4` 及 `tsx` 啟動探測共兩次，均在載入器遇到 `uv_os_get_passwd returned ENOMEM`。**尚未執行測試驗證**指完整 `tsx` 測試。替代執行使用既有 esbuild 將 TypeScript 測試打包到記憶體，再交 Node 測試執行器。新增測試、`admin-collection-list`、`admin-collection-detail`、`public-site-data`、`public-site-sqlite-runtime`、`public-game-collection` 共 **31 通過、0 失敗**。其後擴充同遊戲照片歸屬、快照及量測診斷，單獨重跑新增測試 **3 通過、0 失敗**。
+- `npm run astro -- check` 在根目錄遇到 Windows 沙箱的 Astro 設定目錄寫入限制。以只複製所需檔案至暫存副本、沿用本機依賴、關閉遙測的方式重跑，**265 檔、0 錯誤、0 警告、4 個既有提示**。
+- `node tests/collection-cover-fallback-browser.mjs` 通過中英六個尺寸組合、兩種清單檢視、五個頁首、404／503 及兩次改綁，產出 9 張截圖。
+- 以 `D1_A3_EDGE_LOCAL_TEST_MODE=1` 執行 `node tests/admin-collection-detail-browser.mjs <暫存輸出>`（**74 項通過**）、`node tests/collection-progress-browser.mjs <暫存輸出>`（**全部斷言通過**）及 `node tests/admin-shell-browser.mjs <暫存輸出>`（**9 項通過**）。既有腳本的輸出留在 repo 外。
+
+#### C17 量測
+
+使用 120 筆合成收藏的隔離 Miniflare D1，其中一半有一張照片。以移除新增投影的同一 SQL 及同一組綁定參數為基準。時間是本次單次 D1 `meta.duration` 樣本，毫秒級差異會隨環境波動。
+
+| 查詢 | D1 讀取列數（前 → 後） | D1 時間 ms（前 → 後） | 往返（前 → 後） |
+| --- | ---: | ---: | ---: |
+| 20 筆清單資料 | 1165 → 1185 | 6 → 6 | 1 → 1 |
+| 100 筆清單資料 | 1484 → 1584 | 7 → 6 | 1 → 1 |
+| 清單筆數統計（兩種頁長皆同） | 120 → 120 | 0 → 0 | 1 → 1 |
+| 詳細頁首（有組件縮圖） | 4 → 6 | 2 → 3 | 1 → 1 |
+
+`EXPLAIN QUERY PLAN` 在 20、100 和頁首均包含下列步驟。D1 寫入列數為 0。
+
+```text
+SEARCH d USING COVERING INDEX idx_v2_component_definitions_item (collection_item_id=?)
+SEARCH photo USING INDEX idx_v2_component_photo_language (definition_id=? AND <expr>=?)
+```
+
+Edge 量測使用不同的混合資料集，視窗 1280×820，記錄初次載入、未捲動及截圖前的請求。基準停用合成照片的備援鍵，重現原清單圖像行為。傳輸量為圖片回應本體位元組，不含 HTTP 標頭。照片路由以獨立的 D1 查詢計數及 R2 替身計數呈現。
+
+| 每頁收藏 | 圖片請求總數（前 → 後） | 組件縮圖請求（前 → 後） | 照片路由 D1 查詢（前 → 後） | R2 讀取（前 → 後） | 圖片本體 bytes（前 → 後） |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 20 | 2 → 10 | 0 → 8 | 0 → 8 | 0 → 8 | 21,836 → 47,484 |
+| 100 | 2 → 10 | 0 → 8 | 0 → 8 | 0 → 8 | 21,836 → 47,484 |
+
+#### 偏差與待辦
+
+- C16 採既有瀏覽器原生 lazy-loading 行為。瀏覽器可能預抓視窗下方鄰近列，初次載入距離較遠的列仍會延後讀取。照片傳輸量以本機合成縮圖為準。
+- 待 Claude 在主機依工作單重跑完整 `tsx` 測試，照原規則排除需 P3 環境的案例。截圖待使用者審閱。
+
+### 4.8 Claude 審查結果（2026-12-02，本機）
+
+- **程式**：組件照片的子查詢放在清單「選定分頁之後」的外層 SELECT，只對該頁的列計算；有遊戲圖片時，CASE 會直接跳過子查詢。鍵在伺服器端驗證，前端也只組固定的照片路徑。清單、頁首與改綁重畫共用 `collection-cover.ts`。遊戲圖片載入失敗時照舊退回，不會改抓組件照片。沒有寫入任何資料表。審查沒有發現需要退回的問題。
+- **修正**：英文標示原本會從字中間斷成「Compone／nt photo」。改為只在字與字之間換行、字級改為 10px、左右內距改為 0，截圖已重拍。
+- **原 `tsx` 全量測試**：774 項，772 通過，2 失敗。
+  - `p3-stage1`：需要 P3 環境，照舊排除。
+  - `d1-0023-review`：已知的時好時壞測試，兩個 `confirmedAt` 時間戳差 1 秒。單獨重跑 4 次中 3 次通過。這兩項都與本命令無關。
+- **`astro check`**：0 錯誤、0 警告。
+- **瀏覽器**：`collection-cover-fallback` 在修正前後共跑了 2 次，都通過；中英文標示對比 16.27:1。其他回歸腳本採用 Codex 的結果，Claude 沒有重跑。
+- **觀察**：清單最後一列（#24）在整頁截圖時，照片還在延遲載入，所以只看得到標示。這是 C16 的預期行為，不是錯誤。
+

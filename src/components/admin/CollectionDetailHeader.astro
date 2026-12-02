@@ -2,6 +2,7 @@
 import AdminIcon from './AdminIcon.astro';
 import type { CollectionHeader } from '../../lib/collection-v2-management';
 import { adminGameTypeLabel, adminStatusLabel } from '../../lib/admin-labels';
+import { collectionCover } from '../../lib/collection-cover';
 
 interface Props {
   header?: CollectionHeader | null;
@@ -11,6 +12,7 @@ interface Props {
   error?: string;
 }
 const {header, scope, lang, fallback, error} = Astro.props;
+const cover = collectionCover(header, lang === 'en');
 const t = (zh: string, en: string) => lang === 'en' ? en : zh;
 const tones: Record<string,string> = {owned:'success', wishlist:'wish', preordered:'preorder'};
 const symbols: Record<string,string> = {owned:'✓', wishlist:'♡', preordered:'◷'};
@@ -35,7 +37,10 @@ const sourceHref = source ? prefix + (source[1] === 'BGG' ? '/games/bgg-' : '/ga
     <div class="admin-detail-identity">
       <div class="admin-detail-cover">
         <span aria-hidden="true"><AdminIcon name="box" size={28} /></span>
-        {header.image && <img src={header.image} alt="" width="72" height="96" referrerpolicy="no-referrer" />}
+        {cover && <span class="admin-collection-cover-media">
+          <img src={cover.src} alt="" width="72" height="96" referrerpolicy="no-referrer" />
+          {cover.label && <span class="admin-collection-cover-label">{cover.label}</span>}
+        </span>}
       </div>
       <div>
         <h1>{header.display_name}</h1>
@@ -105,14 +110,14 @@ const sourceHref = source ? prefix + (source[1] === 'BGG' ? '/games/bgg-' : '/ga
 </header>
 <script>
   import { initializeCollectionRelink } from '../../lib/collection-relink-controller';
+  import { watchCollectionCover } from '../../lib/collection-cover';
 
   // The basic editor supplies its current revision and updates its local form after a relink.
   for (const header of document.querySelectorAll<HTMLElement>('[data-relink-id]')) {
     if (!header.closest('[data-collection-admin]')) initializeCollectionRelink(header);
   }
   for (const image of document.querySelectorAll<HTMLImageElement>('.admin-detail-cover img')) {
-    image.addEventListener('error', () => { image.hidden = true; }, {once:true});
-    if (image.complete && !image.naturalWidth) image.hidden = true;
+    watchCollectionCover(image, () => image.parentElement?.remove());
   }
 </script>
 <style is:global>

@@ -5,6 +5,7 @@ import type { GameRef } from './game-identity';
 import { adminOwnedSql } from './admin-dashboard-summary';
 import { publicMetadataRegistry, publicStaticMetadataSql, publicBggMetadataSql, publicBggPresentationSql, publicNotBggPresentationSql } from './public-site-data';
 import { safeImage } from './notbgg-public';
+import { componentPhotoKey } from './collection-cover';
 import { readSyncedBggGame, searchSyncedBggGames } from './bgg-d1-catalog';
 export class CollectionWriteError extends Error { constructor(public code:string){super(code);} }
 export type CollectionScope='production'|'test';
@@ -130,6 +131,7 @@ interface CollectionListOptions {
 
 interface NumberedCollectionItem extends CollectionListItem {
  image: string | null;
+ component_photo: string | null;
  min_players: number | null;
  max_players: number | null;
  owned: number;
@@ -171,16 +173,28 @@ export interface CollectionHeader {
  archived_at: string | null;
  copies: number;
  image: string | null;
+ component_photo: string | null;
  /** Rendered on the server so the header's "History N" button appears without a client round trip. */
  relink_count: number;
  relink_revision: number | null;
 }
+
+// CASE short-circuits the correlated lookup for rows with a game image.
+const componentPhotoSql = (id: string, image: string) => `CASE WHEN ${id} IS NOT NULL AND NULLIF(${image}, '') IS NULL THEN (
+ SELECT photo.thumb_key
+ FROM v2_component_definitions d
+ JOIN v2_component_photos photo ON photo.definition_id = d.id AND COALESCE(photo.language_code, '') = ''
+ WHERE d.collection_item_id = ${id}
+ ORDER BY d.id LIMIT 1
+) END AS component_photo`;
 
 /** A missing row and an unavailable header have different HTTP and UI outcomes. */
 export async function readCollectionHeader(db: D1Database, id: number, scope: CollectionScope) {
  positive(id);
  scopeCheck(scope);
  const result = await readCollectionSection('header', async () => {
+  const image = `CASE WHEN n.seq IS NOT NULL THEN ${publicNotBggPresentationSql.image}
+         ELSE ${publicBggPresentationSql.image} END`;
   const row = await db.prepare(`WITH ${publicStaticMetadataSql},
    bgg AS (
     SELECT ${publicBggMetadataSql} AS meta
@@ -196,15 +210,14 @@ export async function readCollectionHeader(db: D1Database, id: number, scope: Co
        AND copy.inventory_status IN ('in_collection','loaned')) AS copies,
     (SELECT COUNT(*) FROM v2_collection_game_changes gc WHERE gc.collection_item_id=c.id) AS relink_count,
     (SELECT MAX(gc.revision) FROM v2_collection_game_changes gc WHERE gc.collection_item_id=c.id) AS relink_revision,
-    CASE WHEN n.seq IS NOT NULL THEN ${publicNotBggPresentationSql.image}
-         ELSE ${publicBggPresentationSql.image} END AS image
+    ${image} AS image, ${componentPhotoSql('c.id', image)}
    FROM (SELECT *, ${adminOwnedSql} AS owned FROM v2_collection_items WHERE id=? AND record_scope=?) c
    LEFT JOIN v2_collection_management m ON m.collection_item_id=c.id
    LEFT JOIN v2_games g ON g.id=c.game_id
    LEFT JOIN notbgg_games n ON n.game_id=g.id
    LEFT JOIN bgg b ON n.seq IS NULL`)
    .bind(publicMetadataRegistry,id,scope,id,scope).first<CollectionHeader>();
-  return {row: row && {...row, image: safeImage(row.image)}};
+  return {row: row && {...row, image: safeImage(row.image), component_photo: componentPhotoKey(row.component_photo)}};
  });
  return result?.row;
 }
@@ -405,7 +418,7 @@ export class CollectionV2Writer {
     SELECT * FROM grouped ORDER BY ${ordering}
     LIMIT ? OFFSET (SELECT (page - 1) * ? FROM bounds)
    )
-   SELECT bounds.total, bounds.page, f.*
+   SELECT bounds.total, bounds.page, f.*, ${componentPhotoSql('f.id', 'f.image')}
    FROM bounds LEFT JOIN selected p ON 1 LEFT JOIN filtered f ON f.group_key = p.group_key
    ORDER BY ${ordering.replace(/\b(updated_at|id|name|copies)\b/g, 'p.$1')}, f.id`;
   const [counts, list] = await Promise.all([
@@ -431,7 +444,7 @@ export class CollectionV2Writer {
     const groups = new Map<string, NumberedCollectionGroup>();
     for (const row of result.results) {
      const {id, group_key, display_name, item_type, acquisition_status, wishlist, archived_at, owned,
-      updated_at, copies, image, min_players, max_players, total, page, ...identity} = row;
+      updated_at, copies, image, component_photo, min_players, max_players, total, page, ...identity} = row;
      if (id === null) continue; // The totals row also represents an empty page.
      let group = groups.get(group_key);
      if (!group) {
@@ -440,6 +453,7 @@ export class CollectionV2Writer {
      }
      group.items.push({id, display_name, item_type, acquisition_status, wishlist, archived_at, owned, updated_at,
       copies, image: safeImage(typeof image === 'string' ? image : null),
+      component_photo: componentPhotoKey(component_photo),
       min_players: typeof min_players === 'number' && min_players > 0 ? min_players : null,
       max_players: typeof max_players === 'number' && max_players > 0 ? max_players : null});
     }
