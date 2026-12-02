@@ -22,6 +22,7 @@ export function initializePurchaseEntry(root:HTMLElement){
  const feedback=page('[data-entry-feedback]'), pickerStatus=page('[data-entry-status]');
  const duplicate=page('[data-entry-duplicate]'), confirmDuplicate=orderField('confirmDuplicate');
  const save=page<HTMLButtonElement>('[data-entry-save]'), add=page<HTMLButtonElement>('[data-entry-add]');
+ const itemLimit=page('#purchase-entry-item-limit');
  const container=page('[data-entry-cards]'), template=page<HTMLTemplateElement>('[data-entry-card-template]');
  const lang=root.dataset.lang==='en'?'en':'zh-TW', strings=root.dataset;
  const t=(zh:string,en:string)=>lang==='en'?en:zh;
@@ -209,7 +210,7 @@ export function initializePurchaseEntry(root:HTMLElement){
   relation.addEventListener('change',()=>{relationEdited=true;mark();refresh();});
   control<HTMLFormElement>('[data-card-form]').onsubmit=event=>event.preventDefault();
   toggle.onclick=()=>{active=active===item?null:item;refresh();};
-  mainButton.onclick=()=>{if(busy)return;main=main===item?null:item;mark();refresh();};
+  mainButton.onclick=()=>{if(busy)return;main=main===item?null:item;dirty=true;refresh();};
   remove.onclick=()=>{
    if(busy)return;
    if((touched||game||target)&&!window.confirm(t('移除此項目及其輸入？','Remove this item and its entered values?')))return;
@@ -291,7 +292,11 @@ export function initializePurchaseEntry(root:HTMLElement){
   const amount=orderField('amount'), entered=cards.reduce((sum,card)=>sum+Number(card.allocation.value),0);
   const remaining=Number(amount.value)-entered;
   duplicate.hidden=duplicate.dataset.active!=='true'||!views.some(view=>!view.isNew)||(multi&&orderField('status').value==='cancelled');
-  container.hidden=!multi;add.disabled=busy||cards.length>=10;
+  const atItemLimit=cards.length>=10;
+  container.hidden=!multi;add.disabled=busy||atItemLimit;
+  itemLimit.hidden=!atItemLimit;
+  if(atItemLimit)add.setAttribute('aria-describedby',itemLimit.id);
+  else add.removeAttribute('aria-describedby');
   const missing=views.flatMap((view,index)=>{
    const needsAllocation=multi&&cards[index].allocationMissing();
    const list=[...view.missing,...(needsAllocation?[t('分攤','allocation')]:[])];

@@ -39,7 +39,7 @@ const base = '/admin/collection?lang=' + lang;
   </PageHeader>
   <nav class="admin-kit-row admin-r02-tabs" aria-label={t('收藏狀態', 'Collection status')}>
     {tabs.map(([key, label, icon]) => <a class="admin-kit-button" data-tab={key} href={base + '&tab=' + key}>
-      <AdminIcon name={icon} size={20} />{label}<span class="admin-r02-count" data-count><span aria-hidden="true">—</span><span class="admin-kit-sr">{unavailable}</span></span>
+      <AdminIcon name={icon} size={20} />{label}<span class="admin-r02-count" data-count><span aria-hidden="true">—</span><span class="admin-kit-sr">{t('載入中', 'Loading')}</span></span>
     </a>)}
   </nav>
   <form data-list-filters class="admin-r02-filters">

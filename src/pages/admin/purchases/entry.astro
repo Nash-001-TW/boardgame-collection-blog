@@ -81,6 +81,7 @@ const statuses=[
  <div class="entry-content">
  <div data-entry-cards hidden></div>
  <button type="button" data-entry-add>{t("加一項","Add an item")}</button>
+ <span id="purchase-entry-item-limit" hidden>{t('最多 10 項；大型套組請分兩次登錄','Up to 10 items. Record a larger bundle in two saves.')}</span>
  <div data-entry-game hidden={!!collection}>
   <GamePicker {lang} create/>
   <p data-entry-picked hidden><strong>{t('已選擇遊戲','Selected game')}</strong> · <span></span></p>

@@ -220,6 +220,21 @@ function initializeCollectionList(root: HTMLElement) {
   }
  }
 
+ function renderCount(link: HTMLElement, value?: number) {
+  const count = link.querySelector('[data-count]')!;
+  if (value !== undefined) {
+   count.textContent = number.format(value);
+   return;
+  }
+  const dash = document.createElement('span');
+  dash.setAttribute('aria-hidden', 'true');
+  dash.textContent = '—';
+  const description = document.createElement('span');
+  description.className = 'admin-kit-sr';
+  description.textContent = t('無法取得', 'Unavailable');
+  count.replaceChildren(dash, description);
+ }
+
  async function load() {
   const params = new URLSearchParams();
   params.set('page', url.searchParams.get('page') ?? '1');
@@ -231,24 +246,17 @@ function initializeCollectionList(root: HTMLElement) {
   results.hidden = false;
   results.setAttribute('aria-busy', 'true');
   status.textContent = t('載入中…', 'Loading…');
+  let countsRendered = false;
   try {
    const response = await fetch('/api/admin/collection?' + params, {signal: AbortSignal.timeout(12000)});
    const json = await response.json() as {data?: NumberedCollectionList};
    if (!response.ok || !json.data) throw new Error('Collection response unavailable');
    for (const link of tabs) {
     const value = json.data.counts?.[link.dataset.tab as keyof NonNullable<NumberedCollectionList['counts']>];
-    const count = link.querySelector('[data-count]')!;
-    if (value !== undefined) count.textContent = number.format(value);
-    else {
-     const dash = document.createElement('span');
-     dash.setAttribute('aria-hidden', 'true');
-     dash.textContent = '—';
-     const description = document.createElement('span');
-     description.className = 'admin-kit-sr';
-     description.textContent = t('無法取得', 'Unavailable');
-     count.replaceChildren(dash, description);
-    }
+    renderCount(link, value);
    }
+   // Counts that loaded stay visible even if the list part of the same response failed.
+   countsRendered = true;
    if (!json.data.list) throw new Error('Collection list unavailable');
    if (json.data.list.page !== Number(params.get('page'))) {
     url.searchParams.set('page', String(json.data.list.page));
@@ -257,6 +265,7 @@ function initializeCollectionList(root: HTMLElement) {
    render(json.data.list);
    status.textContent = '';
   } catch {
+   if (!countsRendered) for (const link of tabs) renderCount(link);
    results.hidden = true;
    status.textContent = '';
    error.hidden = false;

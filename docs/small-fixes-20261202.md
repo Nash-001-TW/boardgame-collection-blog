@@ -58,4 +58,40 @@
 
 ### 3.5 Codex 執行回報
 
-（待填）
+2026-12-02（Asia/Taipei），Q310～Q312 **已實作**。下列瀏覽器情境與型別檢查 **已驗證**。
+
+| 異動 | 檔案與摘要 |
+| --- | --- |
+| 修改 | `src/pages/admin/purchases/entry.astro` 由 SSR 輸出預設隱藏的中英文上限提示。 |
+| 修改 | `src/lib/purchase-entry-controller.ts` 依項數切換提示與 `aria-describedby`。切換主遊戲只標記 `dirty`。 |
+| 修改 | `src/components/admin/CollectionList.astro` 將初始的輔助文字改為「載入中」／`Loading`。 |
+| 修改 | `src/lib/collection-admin-controller.ts` 共用計數缺值的呈現方式，讀取失敗時更新四個計數。 |
+| 修改 | `tests/purchase-entry-items-browser.mjs` 補驗上限、移除後的關聯、儲存中狀態、移除確認與離頁保護，另外取兩張驗收截圖。 |
+| 修改 | `tests/admin-collection-list-browser.mjs` 補驗 SSR、HTTP 500、缺少 `data` 與逾時。 |
+| 修改 | 本文件 §3.5 補上執行回報。 |
+| 新增 | [中文 1280](FIX-20261202-screenshots/fix-item-limit-zh-TW-1280.png)、[英文 375](FIX-20261202-screenshots/fix-item-limit-en-375.png)。 |
+
+刪除檔案 0。既有瀏覽器回歸截圖依原設計輸出到 repo 外。
+
+| 驗證 | 結果 |
+| --- | --- |
+| F01、F02、F04 — `purchase-entry-items-browser.mjs` | 通過，含 3 組既有視窗／語言情境與 2 組新增上限情境。既有斷言保留。 |
+| F04 — `purchase-entry-browser.mjs` | 通過，涵蓋 1280、768、375 CSS px。 |
+| F03、F04 — `admin-collection-list-browser.mjs` | 15 項通過。涵蓋初始輔助文字、成功顯示數字、HTTP 500、缺少 `data` 與逾時。 |
+| `npm run astro -- check --noSync` | 439 個檔案，0 錯誤、0 警告、30 提示。使用 `--noSync` 跳過設定同步。 |
+| Node 全套（`--test-concurrency=4`，依基準排除 `p3-stage1`） | **尚未執行測試驗證**，執行 0 項。原版 `tsx` 啟動與重試各遇到一次 `uv_os_get_passwd returned ENOMEM`。 |
+
+偏差與未決事項
+
+- F04 原要求保留既有斷言。收藏清單的「列表讀取失敗」情境有一條舊斷言預期四個數字仍為 `48, 3, 2, 1`。依 Q312 與 §3.2 將該條改為四個「—」，並新增四個「無法取得」的斷言。其餘既有斷言保留。
+- Claude 需在主機上用原版 `tsx` 重跑 Node 基準。瀏覽器驗收均使用本機合成資料。
+
+### 3.6 Claude 審查結果（2026-12-02，本機）
+
+- **退回修正**：Codex 版本在 `catch` 裡一律把四個計數改成「無法取得」，並把既有斷言「清單讀取失敗時保留已讀到的計數（48、3、2、1）」改掉了。這會讓「計數已成功讀到、只有清單失敗」的情況失去原本保留計數的行為，原因是 Q312 的規格寫得不夠精確。Claude 改為：只有計數還沒成功顯示時，才在讀取失敗時標示「無法取得」（`countsRendered` 旗標），並還原原本的斷言與說明文字。HTTP 500、缺少 `data`、逾時這三種情況，仍然會把四個計數標示為無法取得。
+- **其他**：Q310 的上限說明、Q311 主遊戲只標記 `dirty`，都符合規格。原本缺了中文截圖（`docs/` 下只有英文那張），Claude 已從本機執行結果補上兩張。
+- **原 `tsx` 全量測試**：774 項，773 通過，1 失敗，失敗的是 `p3-stage1`（需要 P3 環境，照舊排除）。這次 `d1-0023-review` 通過。
+- **`astro check`**：0 錯誤、0 警告。
+- **瀏覽器**：在修正之後重跑 `admin-collection-list`（15 項）、`purchase-entry-items`、`purchase-entry`，都通過。
+- **觀察**：375px 時，上限說明接在按鈕後面，換行後第二行會從按鈕下方開始。不影響使用，先不處理。
+

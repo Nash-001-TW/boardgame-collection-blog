@@ -230,7 +230,11 @@ try{
   await evaluate('document.activeElement.blur()');
   await capture('bundle-'+suffix,width);
   failSave=true;
-  await click('[data-entry-save]');
+  assert.deepEqual(await evaluate(`(()=>{
+   document.querySelector('[data-entry-save]').click();
+   const add=document.querySelector('[data-entry-add]');
+   return [add.disabled,document.getElementById('purchase-entry-item-limit').hidden,add.hasAttribute('aria-describedby')];
+  })()`),[true,true,false]);
   await wait('document.querySelector("[data-entry-feedback]").textContent.includes("'+(language==='en'?'outcome':'無法確認')+'")','save failure');
   await capture('failure-'+suffix,width);
   failSave=false;
@@ -269,6 +273,33 @@ try{
   assert.equal(await evaluate('document.querySelector("[data-entry-add]").disabled'),true);
   assert.equal(await evaluate('document.querySelectorAll("[data-entry-card]").length'),10);
   await capture('ten-'+suffix,width);
+ }
+ for(const [width,language,hint] of [
+  [1280,'zh-TW','最多 10 項；大型套組請分兩次登錄'],
+  [375,'en','Up to 10 items. Record a larger bundle in two saves.'],
+ ]){
+  await openAt(width,url(language));
+  const limitState=()=>evaluate(`(()=>{
+   const button=document.querySelector('[data-entry-add]');
+   const hint=document.getElementById('purchase-entry-item-limit');
+   return [button.disabled,hint.hidden,button.getAttribute('aria-describedby'),hint.textContent];
+  })()`);
+  assert.deepEqual(await limitState(),[false,true,null,hint]);
+  await addItems(10);
+  assert.deepEqual(await limitState(),[true,false,'purchase-entry-item-limit',hint]);
+  assert.equal(await evaluate('document.documentElement.scrollWidth'),width);
+  await capture('fix-item-limit-'+language+'-'+width,width);
+  await click(card(9)+' [data-card-main]');
+  assert(await evaluate('!window.dispatchEvent(new Event("beforeunload",{cancelable:true}))'));
+  const beforeRemoval=dialogCount;
+  await click(card(9)+' [data-card-remove]');
+  assert.equal(dialogCount,beforeRemoval);
+  assert.equal(await evaluate('document.querySelectorAll("[data-card-main][aria-pressed=true]").length'),0);
+  assert.deepEqual(await limitState(),[false,true,null,hint]);
+  await input(card(8)+' [data-card-allocation]','1');
+  await click(card(8)+' [data-card-main]');
+  await click(card(8)+' [data-card-remove]');
+  assert.equal(dialogCount,beforeRemoval+1);
  }
  await openAt(768,url('en'));
  await addItems(2);

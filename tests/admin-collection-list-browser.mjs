@@ -71,6 +71,12 @@ try {
                 return;
             }
             if (url.pathname === '/api/admin/collection') {
+                const failure = url.searchParams.get('q');
+                if (failure === 'fixture-http-500' || failure === 'fixture-missing-data') {
+                    res.writeHead(failure === 'fixture-http-500' ? 500 : 200, {'Content-Type':'application/json'}).end('{}');
+                    return;
+                }
+                if (failure === 'fixture-timeout') return;
                 const response = await handleCollectionAdminRequest(request, bindings);
                 res.writeHead(response.status, {'Content-Type':'application/json'}).end(await response.text());
                 return;
@@ -90,7 +96,9 @@ try {
     }
     const documentResponse = await fetch(origin + '/admin/collection?status=owned');
     assert.equal(documentResponse.status, 200);
-    assert.match(await documentResponse.text(), /data-r02-results/);
+    const initialHtml = await documentResponse.text();
+    assert.match(initialHtml, /data-r02-results/);
+    assert.equal([...initialHtml.matchAll(/data-count[^>]*><span aria-hidden="true">—<\/span><span class="admin-kit-sr">載入中<\/span>/g)].length, 4);
     const apiResponse = await fetch(origin + '/api/admin/collection?page=1&tab=owned');
     assert.equal(apiResponse.status, 200);
     assert.equal((await apiResponse.json()).data.list.total, 3);
@@ -268,6 +276,19 @@ try {
     await ready();
     assert.equal((await rows()).length, 20);
     pass('unavailable list preserves counts and can be retried');
+
+    for (const [failure, query, description] of [
+        ['http-500', '', '無法取得'],
+        ['missing-data', '&lang=en', 'Unavailable'],
+        ['timeout', '', '無法取得'],
+    ]) {
+        await open('?q=fixture-' + failure + query);
+        assert.equal(await evaluate(() => document.querySelector('[data-r02-error]').hidden), false);
+        assert.deepEqual(await counts(), Array(4).fill('—'));
+        assert.deepEqual(await evaluate(() => [...document.querySelectorAll('[data-count] .admin-kit-sr')]
+            .map(label => label.textContent)), Array(4).fill(description));
+        pass('unavailable counts after ' + failure);
+    }
 
     await open('?q=zz-no-results');
     assert.ok(await evaluate(() => !document.querySelector('[data-r02-empty]').hidden && document.querySelector('[data-r02-error]').hidden));
