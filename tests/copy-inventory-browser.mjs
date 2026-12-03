@@ -194,7 +194,8 @@ try {
         const count = messages.length;
         await evaluate(() => {window.inventoryPageMarker = true;});
         await click(form + ' button[type=submit]');
-        await until(() => messages.length > count && evaluate(() =>
+        // Wait for the reloaded document: the previous page can still show the last save's success message.
+        await until(() => messages.length > count && evaluate(() => window.inventoryPageMarker === undefined &&
             document.querySelector('#copy-31 [data-copy-status]')?.dataset.tone === 'success'), target);
         assert.equal(messages.at(-1).data.status, target);
         assert(await evaluate(() => window.inventoryPageMarker === undefined &&

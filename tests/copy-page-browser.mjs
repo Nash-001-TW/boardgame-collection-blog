@@ -19,8 +19,6 @@ const output = resolve(process.argv[2]);
 await mkdir(output, {recursive: true});
 const profileRoot = await realpath(output);
 const profile = await mkdtemp(join(profileRoot, 'copyui-edge-'));
-const stage = process.argv[3] ?? 'after';
-assert(['before','after'].includes(stage), 'Capture stage must be before or after');
 const screenshots = resolve('docs/COPYUI-screenshots');
 await mkdir(screenshots, {recursive: true});
 
@@ -32,8 +30,8 @@ let failure;
 let confirmAnswer = false;
 const confirmations = [];
 
-async function until(read, label) {
-    const deadline = Date.now() + 18000;
+async function until(read, label, timeout = 18000) {
+    const deadline = Date.now() + timeout;
     do {
         const value = await read();
         if (value) return value;
@@ -138,8 +136,8 @@ try {
         if (launchError) throw launchError;
         if (browser.exitCode !== null) throw new Error('Edge exited: ' + diagnostics);
         try { return Number((await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0]); }
-        catch (error) { if (error.code !== 'ENOENT') throw error; return 0; }
-    }, 'Edge debugging port');
+        catch (error) { if (!['ENOENT','EBUSY','EPERM'].includes(error.code)) throw error; return 0; }
+    }, 'Edge debugging port', 60000);
     const tabs = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
     ws = new WebSocket(tabs.find(tab => tab.type === 'page').webSocketDebuggerUrl);
     await new Promise((done, reject) => {
@@ -364,9 +362,9 @@ try {
         await open(path(4,lang));
         const fields=await cardFields(41);
         assert.deepEqual(fields.slice(0,4),lang==='en' ? [
-            ['Language','en',true],['Edition','Retail',true],['Condition at acquisition','Unknown',true],['Copy inspection','Unchecked',true],
+            ['Language','en',width>540],['Edition','Retail',width>540],['Condition at acquisition','Unknown',true],['Copy inspection','Unchecked',true],
         ] : [
-            ['語言','en',true],['版本','Retail',true],['取得時品況','未知',true],['副本檢查','未檢查',true],
+            ['語言','en',width>540],['版本','Retail',width>540],['取得時品況','未知',true],['副本檢查','未檢查',true],
         ]);
         assert.equal(fields[4][0],lang==='en' ? 'Inventory summary' : '清點摘要');
         assert.equal(fields[4][2],true);
@@ -381,7 +379,7 @@ try {
         const check = async () => {
             const result=await layout();
             assert(result.fits, JSON.stringify({width, lang, result}));
-            assert.equal(result.columns,stage==='before' && width===375 ? 1 : 2);
+            assert.equal(result.columns,2);
             assert(result.heights.every(height => height>=44),JSON.stringify(result));
         };
         await check();
@@ -402,31 +400,95 @@ try {
     await writeCopyInventory(f.db,4,'production','fixture',crypto.randomUUID(),
         {action:'inventory',copyId:44,expectedRevision:0,to:'loaned',occurredOn:'2026-11-01'},f.secret);
 
+    f.sqlite.exec(`UPDATE v2_owned_copies SET language_code='繁體中文' WHERE id=91;
+        UPDATE v2_owned_copies SET edition='2024' WHERE id=92;
+        INSERT INTO v2_owned_copies(id,collection_item_id,inventory_status) VALUES
+        (94,7,'gifted_away'),(95,7,'lost'),(96,7,'unknown')`);
+    const contrasts = {};
     const scenarios = [
         {name:'single',collection:2,ids:[3]},
         {name:'multiple',collection:4,ids:[41,42,43,44]},
         {name:'exempt',collection:6,ids:[61]},
         {name:'archived',collection:5,ids:[51]},
+        {name:'status',collection:7,ids:[91,92,94,95,96]},
     ];
     const measurements = [];
     for (const width of [320,375,390,430,1280]) for (const lang of ['zh-TW','en']) {
         await viewport(width);
         for (const scenario of scenarios) {
-            await open(path(scenario.collection,lang));
+            if (width===1280 && scenario.name==='status') continue;
+            await open(path(scenario.collection,lang)+(scenario.name==='status' ? '&after=90' : ''));
             await evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
             const result = await evaluate(() => {
                 const box = el => el.getBoundingClientRect();
                 const cards = [...document.querySelectorAll('.copy-card')];
                 const visible = el => el.checkVisibility({visibilityProperty:true,opacityProperty:true}) &&
                     box(el).width>0 && box(el).height>0 && el.textContent.trim().length>0;
+                const rgb = value => value.match(/[\d.]+/g).map(Number);
+                const luminance = channels => channels.slice(0,3).reduce((sum, channel, index) => {
+                    const s=channel/255;
+                    return sum+[0.2126,0.7152,0.0722][index]*(s<=0.04045 ? s/12.92 : ((s+0.055)/1.055)**2.4);
+                },0);
+                const contrast = el => {
+                    let bg=el;
+                    while (rgb(getComputedStyle(bg).backgroundColor)[3]===0) bg=bg.parentElement;
+                    const values=[luminance(rgb(getComputedStyle(el).color)),luminance(rgb(getComputedStyle(bg).backgroundColor))];
+                    return (Math.max(...values)+.05)/(Math.min(...values)+.05);
+                };
+                const within = (el,bounds) => {
+                    const range=document.createRange();
+                    range.selectNodeContents(el);
+                    return [...range.getClientRects()].filter(rect => rect.width>1)
+                        .every(rect => rect.left>=bounds.left-1 && rect.right<=bounds.right+1);
+                };
+                const samples={};
                 const data = cards.map(card => {
                     const bounds = box(card);
                     const actions = [...card.querySelectorAll('.copy-actions button')].map(button => {
                         const {left,top,width,height}=box(button);
                         return {left,top,width,height,variant:button.dataset.variant,action:button.dataset.openCopy.split('-').at(-1)};
                     });
+                    const subtitle=card.querySelector('.copy-subtitle');
+                    const title=card.querySelector('h3');
+                    const badge=card.querySelector('[data-inventory-label]');
+                    const inspection=card.querySelector('[data-inspection-state]');
+                    const scheme = (el, name, soft) => {
+                        const css=getComputedStyle(el);
+                        const probe=document.createElement('span');
+                        probe.style.color='var(--'+name+(soft ? '-soft' : '')+')';
+                        el.append(probe);
+                        const matches=(soft ? css.backgroundColor : css.color)===getComputedStyle(probe).color;
+                        probe.remove();
+                        return matches;
+                    };
+                    const statusColor={in_collection:'success', loaned:'info'}[badge.dataset.inventoryState] ?? 'neutral';
+                    const inspectionColor={checked:'success', needs_review:'warning', unchecked:'wood'}[inspection.dataset.inspectionState];
+                    const textRoles=[
+                        ['title',title],['inventory-'+badge.dataset.inventoryState,badge],['seal',badge.nextElementSibling],
+                        ['inspection-'+inspection.dataset.inspectionState,inspection],['subtitle',subtitle],
+                        ...[...card.querySelectorAll('.copy-info dt, .copy-info dd, .copy-actions button, .copy-count a')]
+                            .filter(el => el!==inspection).map(el => [el.tagName.toLowerCase()+(el.dataset.variant ? '-'+el.dataset.variant : ''),el]),
+                    ];
+                    for (const [role,el] of textRoles) if (el && visible(el)) samples[role]=Math.min(samples[role]??Infinity,contrast(el));
                     return {
                         id:Number(card.dataset.copyId), height:bounds.height,
+                        subtitle:subtitle && {
+                            visible:visible(subtitle),
+                            visual:subtitle.textContent.replace(/\s+/g,' ').trim(),
+                            labels:[...subtitle.querySelectorAll('.copy-subtitle-label')].map(el=>el.textContent.trim()),
+                            clip:[...subtitle.querySelectorAll('.copy-subtitle-label')].every(el=>getComputedStyle(el).clipPath==='inset(50%)'),
+                            inside:within(subtitle,bounds),
+                            wrapped:box(subtitle).height>parseFloat(getComputedStyle(subtitle).lineHeight),
+                        },
+                        titleInside:within(title,bounds),
+                        statusPalette:scheme(badge,statusColor,false) && scheme(badge,statusColor,true),
+                        inspectionPalette:scheme(inspection,inspectionColor,false),
+                        sealNeutral:rgb(getComputedStyle(badge.nextElementSibling).backgroundColor)[3]===0,
+                        dividers:['.copy-info','.copy-actions'].every(selector=>{
+                            const style=getComputedStyle(card.querySelector(selector));
+                            return style.borderTopWidth==='1px' && style.borderTopColor===style.getPropertyValue('--border-soft').trim()
+                                .replace(/^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i,(_,r,g,b)=>'rgb('+[r,g,b].map(v=>parseInt(v,16)).join(', ')+')');
+                        }),
                         padding:parseFloat(getComputedStyle(card).paddingTop),
                         titleLeft:box(card.querySelector('h3')).left-bounds.left,
                         badgesRight:bounds.right-box(card.querySelector('.copy-labels')).right,
@@ -441,6 +503,8 @@ try {
                                 label:label.textContent.trim(), value:value.textContent.trim(),
                                 visible:visible(label) && visible(value),
                                 sideBySide:box(label).right<=box(value).left,
+                                aligned:['end','right'].includes(getComputedStyle(value).textAlign) &&
+                                    getComputedStyle(label).fontWeight==='400',
                                 inside:[...range.getClientRects()].every(rect => rect.left>=bounds.left-1 && rect.right<=bounds.right+1),
                             };
                         }),
@@ -448,13 +512,20 @@ try {
                         links:[...card.querySelectorAll('.copy-count a')].map(link => box(link).height),
                     };
                 });
-                const first=box(cards[0]),last=box(cards.at(-1));
-                return {cards:data, fits:document.documentElement.scrollWidth<=innerWidth,
+                const loan=cards.find(card=>card.dataset.copyId==='91');
+                const first=box(loan ?? cards[0]),last=box(loan ?? cards.at(-1));
+                return {cards:data, samples, description:visible(document.querySelector('.copy-page-description')),
+                    fits:document.documentElement.scrollWidth<=innerWidth,
                     clip:{x:0,y:Math.max(0,Math.floor(first.top+scrollY)-4),width:innerWidth,
                         height:Math.ceil(last.bottom-first.top)+8,scale:1}};
             });
             assert.deepEqual(result.cards.map(card => card.id),scenario.ids);
-            if (stage === 'after' && width <= 540) {
+            if (width <= 540) {
+                assert.equal(result.description,false);
+                for (const [role,ratio] of Object.entries(result.samples)) {
+                    assert(ratio>=4.5,JSON.stringify({role,ratio,width,lang}));
+                    contrasts[role]=Math.min(contrasts[role]??Infinity,ratio);
+                }
                 assert(result.fits,JSON.stringify({width,lang,scenario:scenario.name}));
                 for (const card of result.cards) {
                     assert(card.padding>=12 && card.padding<=16,JSON.stringify({width,lang,card}));
@@ -462,7 +533,11 @@ try {
                         JSON.stringify({width,lang,card}));
                     if (width===430 && card.id===41) assert(card.titleSharesRow,JSON.stringify({width,lang,card}));
                     assert(card.rowGap>=4 && card.rowGap<=8,JSON.stringify({width,lang,card}));
-                    assert(card.fields.every(field => field.visible && field.sideBySide && field.inside),JSON.stringify({width,lang,card}));
+                    assert(card.fields.slice(0,2).every(field=>!field.visible));
+                    assert(card.fields.slice(2).every(field => field.visible && field.sideBySide && field.inside && field.aligned),JSON.stringify({width,lang,card}));
+                    assert(card.statusPalette && card.inspectionPalette && card.sealNeutral && card.dividers && card.titleInside,
+                        JSON.stringify({width,lang,card}));
+                    if (card.subtitle) assert(card.subtitle.visible && card.subtitle.clip && card.subtitle.inside,JSON.stringify({width,lang,card}));
                     assert([...card.actions.map(action => action.height),...card.links].every(height => height>=44),JSON.stringify({width,lang,card}));
                     const [first,second,third,fourth] = card.actions;
                     if (card.id === 51) {
@@ -476,20 +551,36 @@ try {
                     }
                 }
             }
+            if (width>540) assert(result.description && result.cards.every(card => !card.subtitle?.visible));
+            if (width<=540 && scenario.name==='status') {
+                const [language,edition,...empty]=result.cards.map(card=>card.subtitle);
+                assert.deepEqual([language.visual,edition.visual],lang==='en' ? ['Language 繁體中文','Edition 2024'] : ['語言 繁體中文','版本 2024']);
+                assert(empty.every(value=>value===null));
+                assert.deepEqual(await Promise.all(scenario.ids.map(async id => (await cardBadges(id))[0])),lang==='en'
+                    ? ['Loaned','Sold','Gifted away','Lost','Unknown'] : ['借出','已出售','已送出','遺失','未知']);
+            }
             if (scenario.name==='multiple') {
                 assert.deepEqual(result.cards[1].fields.slice(0,2).map(field => field.value),[longLanguage,longEdition]);
                 assert.equal(await text('#copy-42 h3'),'#42 '+longLabel);
                 assert.deepEqual(result.cards.slice(0,3).map(card => card.fields[3].value),
                     lang==='en' ? ['Checked','Needs review','Unchecked'] : ['已檢查確認','待複查','未檢查']);
                 assert.equal(result.cards[3].fields.length,4);
+                if (width<=540) {
+                    const subtitle=result.cards[1].subtitle;
+                    assert.deepEqual(subtitle.labels,lang==='en' ? ['Language','Edition'] : ['語言','版本']);
+                    assert.equal(subtitle.visual,[subtitle.labels[0],longLanguage,'·',subtitle.labels[1],longEdition].join(' '));
+                    assert(subtitle.wrapped);
+                }
             }
+            const capture=width===1280 || (scenario.name!=='exempt' && (width===375 || (width===320 && lang==='zh-TW')));
+            if (!capture) continue;
             const {data} = await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:result.clip});
             const png = Buffer.from(data,'base64');
             assert.equal(png.readUInt32BE(16),width);
-            const filename = scenario.name+'-'+lang+'-'+width+'.png';
-            await writeFile(join(screenshots,'mobile-'+stage+'-'+filename),png);
-            if (stage==='after' && width===1280) {
-                const before=await readFile(join(screenshots,'mobile-before-'+filename));
+            const filename = (scenario.name==='status' ? 'loaned' : scenario.name)+'-'+lang+'-'+width+'.png';
+            if (width<1280) await writeFile(join(screenshots,'mobile-v3-'+filename),png);
+            if (width===1280) {
+                const before=await readFile(join(screenshots,'mobile-after-'+filename));
                 if (!png.equals(before)) {
                     // The sticky sidebar can be repainted at a different scroll position during capture.
                     const sameContent=await evaluate(async (before,after) => {
@@ -515,9 +606,10 @@ try {
             measurements.push({width,lang,scenario:scenario.name,cards:result.cards.map(({id,height}) => ({id,height}))});
         }
     }
-    await writeFile(join(output,'mobile-'+stage+'-heights.json'),JSON.stringify(measurements,null,2)+'\n');
+    await writeFile(join(output,'mobile-v3-contrast.json'),JSON.stringify(contrasts,null,2)+'\n');
+    assert.equal(measurements.length,20);
     assert.deepEqual(jsErrors,[]);
-    console.log('PASS '+stage+' measurements: '+measurements.length+' captures and '+measurements.reduce((sum,row)=>sum+row.cards.length,0)+' card heights');
+    console.log('PASS V01–V04 with 12 mobile captures and 8 desktop comparisons',contrasts);
 } finally {
     ws?.close();
     if (browser?.pid && browser.exitCode === null) {

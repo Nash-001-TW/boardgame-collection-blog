@@ -89,7 +89,7 @@ const componentsHref = '/admin/collection/'+collectionId+'/components?scope='+sc
             {!data.collection.archived && <button id="add-copy" type="button" class="admin-kit-button" data-variant="primary" data-open-copy="copy-create">{t('新增副本','Add copy')}</button>}
         </div>
         {progress && <p data-copy-totals>{t(`在藏 ${inCollection} · 借出 ${loaned} · 其他 ${copyProgress.length-inCollection-loaned}`,`In collection ${inCollection} · Loaned ${loaned} · Other ${copyProgress.length-inCollection-loaned}`)}</p>}
-        <p>{t('每份實際收藏可分別記錄語言與版本。','Each copy can have its own language and edition.')}</p>
+        <p class="copy-page-description">{t('每份實際收藏可分別記錄語言與版本。','Each copy can have its own language and edition.')}</p>
         {data.collection.archived && <p>{t('收藏已封存，目前為唯讀。','This collection is archived and read only.')}</p>}
         {data.copies.length === 0 && <p>{t('此頁沒有副本資料。','There are no copies on this page.')}</p>}
         {!data.collection.archived && <dialog id="copy-create" aria-labelledby="copy-create-title">
@@ -109,6 +109,10 @@ const componentsHref = '/admin/collection/'+collectionId+'/components?scope='+sc
             const id = Number(copy.id);
             const copyTitle = `#${id} ${copy.copy_label || t('未命名','Unnamed')}`;
             const currentStatus = statusNames[String(copy.inventory_status)];
+            const subtitle = [
+                { label: t('語言','Language'), value: String(copy.language_code ?? '').trim() },
+                { label: t('版本','Edition'), value: String(copy.edition ?? '').trim() },
+            ].filter(({value}) => value);
             const counts = progressById.get(id);
             const sealBlocked = counts && (counts.counted > 0 || counts.used > 0 || counts.legacy);
             const box = boxStatuses.get(id);
@@ -120,22 +124,26 @@ const componentsHref = '/admin/collection/'+collectionId+'/components?scope='+sc
                 <div class="copy-heading">
                     <h3>{copyTitle}</h3>
                     <ul class="copy-labels" aria-label={t('副本狀態','Copy status')}>
-                        <li data-inventory-label>{currentStatus}</li>
+                        <li data-inventory-label data-inventory-state={copy.inventory_status}>{currentStatus}</li>
                         <li>{!copy.seal_status || copy.seal_status === 'unknown'
                             ? t('封裝狀態未知','Seal status unknown')
                             : adminSealLabel(String(copy.seal_status),en)}</li>
                     </ul>
                 </div>
+                {subtitle.length > 0 && <p class="copy-subtitle">{subtitle.map(({label,value}, index) => <>
+                    {index > 0 && <span aria-hidden="true"> · </span>}
+                    <span class="copy-subtitle-label">{label}{' '}</span>{value}
+                </>)}</p>}
                 <dl class="copy-info">
-                    <div><dt>{t('語言','Language')}</dt><dd>{String(copy.language_code || '—')}</dd></div>
-                    <div><dt>{t('版本','Edition')}</dt><dd>{String(copy.edition || '—')}</dd></div>
+                    <div class="copy-desktop-field"><dt>{t('語言','Language')}</dt><dd>{String(copy.language_code || '—')}</dd></div>
+                    <div class="copy-desktop-field"><dt>{t('版本','Edition')}</dt><dd>{String(copy.edition || '—')}</dd></div>
                     <div>
                         <dt>{t('取得時品況','Condition at acquisition')}</dt>
                         <dd>{adminTradeLabel(String(copy.trade_condition || 'unknown'),en)}</dd>
                     </div>
                     <div>
                         <dt>{t('副本檢查','Copy inspection')}</dt>
-                        <dd>{inspectionNames[String(copy.inspection_status)] ?? t('未知','Unknown')}</dd>
+                        <dd data-inspection-state={copy.inspection_status}>{inspectionNames[String(copy.inspection_status)] ?? t('未知','Unknown')}</dd>
                     </div>
                     {copy.inventory_status === 'in_collection' && <div class="copy-count" data-copy-count>
                         <dt>{t('清點摘要','Inventory summary')}</dt>
@@ -269,7 +277,21 @@ const componentsHref = '/admin/collection/'+collectionId+'/components?scope='+sc
     dialog [hidden], .copy-feedback:empty { display: none; }
     dialog ol { padding-inline-start: 1.5rem; }
     .inventory-warning { padding: .75rem; border: 1px solid currentColor; border-radius: .5rem; }
+    .copy-subtitle { display: none; }
+
     @media (max-width: 540px) {
+        .copy-page-description, .copy-card .copy-info > .copy-desktop-field { display: none; }
+        .copy-card .copy-subtitle { display: block; margin: 4px 0 0; color: var(--ink-muted); }
+        .copy-subtitle-label {
+            position: absolute; inline-size: 1px; block-size: 1px;
+            overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+        }
+        .copy-card [data-inventory-label] { color: var(--neutral); background: var(--neutral-soft); }
+        .copy-card [data-inventory-state="in_collection"] { color: var(--success); background: var(--success-soft); }
+        .copy-card [data-inventory-state="loaned"] { color: var(--info); background: var(--info-soft); }
+        .copy-card [data-inspection-state="checked"] { color: var(--success); }
+        .copy-card [data-inspection-state="needs_review"] { color: var(--warning); }
+        .copy-card [data-inspection-state="unchecked"] { color: var(--wood); }
         .admin-detail .copy-card { padding: 14px; }
         .copy-card > .copy-heading { flex-direction: row; align-items: baseline; gap: 4px 6px; }
         .copy-card .copy-heading h3 { flex: 1 1 7rem; min-inline-size: 0; margin: 0; }
@@ -282,7 +304,9 @@ const componentsHref = '/admin/collection/'+collectionId+'/components?scope='+sc
             grid-template-columns: subgrid;
             align-items: baseline;
         }
-        .copy-card .copy-info dd { min-inline-size: 0; margin: 0; }
+        .copy-card .copy-info, .copy-card .copy-actions { border-block-start: 1px solid var(--border-soft); padding-block-start: 8px; }
+        .copy-card .copy-info dt { font-weight: 400; color: var(--ink-muted); }
+        .copy-card .copy-info dd { min-inline-size: 0; margin: 0; text-align: end; }
         .copy-card .copy-count a { margin-inline-start: 0; padding-inline: 6px; }
 
         .copy-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
