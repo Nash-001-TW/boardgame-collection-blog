@@ -19,6 +19,8 @@ const output = resolve(process.argv[2]);
 await mkdir(output, {recursive: true});
 const profileRoot = await realpath(output);
 const profile = await mkdtemp(join(profileRoot, 'copyui-edge-'));
+const stage = process.argv[3] ?? 'after';
+assert(['before','after'].includes(stage), 'Capture stage must be before or after');
 const screenshots = resolve('docs/COPYUI-screenshots');
 await mkdir(screenshots, {recursive: true});
 
@@ -29,7 +31,6 @@ const writes = [];
 let failure;
 let confirmAnswer = false;
 const confirmations = [];
-let captures = 0;
 
 async function until(read, label) {
     const deadline = Date.now() + 18000;
@@ -74,6 +75,19 @@ try {
         NOTBGG_WRITE_LIMITER: {limit: async () => ({success: true})}};
     const jwt = await auth.token();
     const admin = await dashboardPreview(bindings);
+    const [themeCss, uiCss] = await Promise.all([
+        readFile('src/styles/admin-theme.css','utf8'),
+        readFile('src/styles/admin-ui.css','utf8'),
+    ]);
+    // The preview bundles CSS with asynchronous loads. Preserve the layout's declared
+    // theme-before-UI import order so measurements use the same cascade in both runs.
+    function withLayoutStyleOrder(html) {
+        const themeAt=html.indexOf(themeCss);
+        const uiAt=html.indexOf(uiCss);
+        assert(themeAt>=0 && uiAt>=0,'Shared admin styles missing from preview');
+        if (themeAt<uiAt) return html;
+        return html.slice(0,uiAt)+themeCss+html.slice(uiAt+uiCss.length,themeAt)+uiCss+html.slice(themeAt+themeCss.length);
+    }
     const [client] = (await build({entryPoints: ['src/lib/collection-copies-controller.ts'],
         bundle: true, write: false, platform: 'browser', format: 'iife'})).outputFiles;
 
@@ -96,7 +110,7 @@ try {
                     : await handleCollectionCopiesRequest(request, bindings);
             } else if (url.pathname.startsWith('/admin/collection/')) {
                 const page = await admin(request);
-                response = new Response((await page.text()).replace('</body>', '<script src="/copies.js"></script></body>'),
+                response = new Response(withLayoutStyleOrder(await page.text()).replace('</body>', '<script src="/copies.js"></script></body>'),
                     {status: page.status, headers: page.headers});
             } else {
                 response = new Response(null, {status: 404});
@@ -201,19 +215,6 @@ try {
     const submit = () => click('dialog[open] button[type=submit]');
     const report = async message => until(async () => (await text('dialog[open] [data-dialog-status]'))?.includes(message), message);
     const viewport = width => call('Emulation.setDeviceMetricsOverride',{width,height:1000,deviceScaleFactor:1,mobile:false});
-    const capture = async (name, lang, width) => {
-        await evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-        const layout = await call('Page.getLayoutMetrics');
-        const fullPage = ['single','three','archived'].includes(name);
-        const {data} = await call('Page.captureScreenshot',{format:'png', ...(fullPage ? {
-            captureBeyondViewport:true, clip:{x:0,y:0,width,height:layout.cssContentSize.height,scale:1},
-        } : {})});
-        const png = Buffer.from(data,'base64');
-        assert.equal(png.readUInt32BE(16),width);
-        await writeFile(join(screenshots,name+'-'+lang+'-'+width+'.png'),png);
-        captures++;
-    };
-
     await call('Page.enable');
     await call('Page.bringToFront');
     await call('Runtime.enable');
@@ -357,9 +358,6 @@ try {
 
     for (const width of [1280,768,375]) for (const lang of ['zh-TW','en']) {
         await viewport(width);
-        const take = width===1280 || (width===375 && lang==='zh-TW');
-        await open(path(2,lang));
-        if (take) await capture('single',lang,width);
         await open(path(7,lang)+'&after=90');
         assert.deepEqual(await cardBadges(91),lang==='en'
             ? ['Loaned','Seal status unknown'] : ['借出','封裝狀態未知']);
@@ -379,30 +377,147 @@ try {
             columns:getComputedStyle(document.querySelector('.copy-info')).gridTemplateColumns.split(' ').length,
             heights:[...document.querySelectorAll('[data-open-copy], [data-copy-count] a, dialog[open] :is(input:not([type=hidden]),select,textarea,button)')]
                 .filter(el => el.getClientRects().length).map(el => el.getBoundingClientRect().height),
-            primary:document.querySelector('[data-open-copy$="-inventory"]').getBoundingClientRect().width,
-            actions:document.querySelector('.copy-actions').getBoundingClientRect().width,
         }));
         const check = async () => {
             const result=await layout();
             assert(result.fits, JSON.stringify({width, lang, result}));
-            assert.equal(result.columns,width===375 ? 1 : 2);
+            assert.equal(result.columns,stage==='before' && width===375 ? 1 : 2);
             assert(result.heights.every(height => height>=44),JSON.stringify(result));
-            if (width===375) assert.equal(result.primary,result.actions);
         };
         await check();
-        if (take) await capture('three',lang,width);
-        for (const [name,id] of [['create','copy-create'],['edit','copy-41-edit'],['inventory','copy-41-inventory'],['condition','copy-41-condition'],['history','copy-43-history']]) {
+        for (const id of ['copy-create','copy-41-edit','copy-41-inventory','copy-41-condition','copy-43-history']) {
             await openDialog(id);
             await check();
-            if (take) await capture(name,lang,width);
             await closeDialog();
         }
-        await open(path(5,lang));
-        if (take) await capture('archived',lang,width);
     }
+    // These fixture variations are shared by the before and after runs.
+    const longLabel='長版測試副本'.repeat(7)+'ExtraLongCopyLabel';
+    const longLanguage='繁體中文與多語言 '.repeat(3).trim();
+    const longEdition='多語言特別收藏版本 '.repeat(5).trim();
+    f.sqlite.prepare(`UPDATE v2_owned_copies SET copy_label=?,language_code=?,edition=?,
+        inspection_status='needs_review' WHERE id=42`).run(longLabel,longLanguage,longEdition);
+    f.sqlite.exec(`UPDATE v2_owned_copies SET inspection_status='checked' WHERE id=41;
+        INSERT INTO v2_owned_copies(id,collection_item_id,copy_label) VALUES(44,4,'Loan fixture')`);
+    await writeCopyInventory(f.db,4,'production','fixture',crypto.randomUUID(),
+        {action:'inventory',copyId:44,expectedRevision:0,to:'loaned',occurredOn:'2026-11-01'},f.secret);
+
+    const scenarios = [
+        {name:'single',collection:2,ids:[3]},
+        {name:'multiple',collection:4,ids:[41,42,43,44]},
+        {name:'exempt',collection:6,ids:[61]},
+        {name:'archived',collection:5,ids:[51]},
+    ];
+    const measurements = [];
+    for (const width of [320,375,390,430,1280]) for (const lang of ['zh-TW','en']) {
+        await viewport(width);
+        for (const scenario of scenarios) {
+            await open(path(scenario.collection,lang));
+            await evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+            const result = await evaluate(() => {
+                const box = el => el.getBoundingClientRect();
+                const cards = [...document.querySelectorAll('.copy-card')];
+                const visible = el => el.checkVisibility({visibilityProperty:true,opacityProperty:true}) &&
+                    box(el).width>0 && box(el).height>0 && el.textContent.trim().length>0;
+                const data = cards.map(card => {
+                    const bounds = box(card);
+                    const actions = [...card.querySelectorAll('.copy-actions button')].map(button => {
+                        const {left,top,width,height}=box(button);
+                        return {left,top,width,height,variant:button.dataset.variant,action:button.dataset.openCopy.split('-').at(-1)};
+                    });
+                    return {
+                        id:Number(card.dataset.copyId), height:bounds.height,
+                        padding:parseFloat(getComputedStyle(card).paddingTop),
+                        titleLeft:box(card.querySelector('h3')).left-bounds.left,
+                        badgesRight:bounds.right-box(card.querySelector('.copy-labels')).right,
+                        titleSharesRow:box(card.querySelector('h3')).bottom>box(card.querySelector('.copy-labels')).top,
+                        rowGap:parseFloat(getComputedStyle(card.querySelector('.copy-info')).rowGap),
+                        fields:[...card.querySelectorAll('.copy-info > div')].map(row => {
+                            const label=row.querySelector('dt');
+                            const value=row.querySelector('dd');
+                            const range=document.createRange();
+                            range.selectNodeContents(value);
+                            return {
+                                label:label.textContent.trim(), value:value.textContent.trim(),
+                                visible:visible(label) && visible(value),
+                                sideBySide:box(label).right<=box(value).left,
+                                inside:[...range.getClientRects()].every(rect => rect.left>=bounds.left-1 && rect.right<=bounds.right+1),
+                            };
+                        }),
+                        actions,
+                        links:[...card.querySelectorAll('.copy-count a')].map(link => box(link).height),
+                    };
+                });
+                const first=box(cards[0]),last=box(cards.at(-1));
+                return {cards:data, fits:document.documentElement.scrollWidth<=innerWidth,
+                    clip:{x:0,y:Math.max(0,Math.floor(first.top+scrollY)-4),width:innerWidth,
+                        height:Math.ceil(last.bottom-first.top)+8,scale:1}};
+            });
+            assert.deepEqual(result.cards.map(card => card.id),scenario.ids);
+            if (stage === 'after' && width <= 540) {
+                assert(result.fits,JSON.stringify({width,lang,scenario:scenario.name}));
+                for (const card of result.cards) {
+                    assert(card.padding>=12 && card.padding<=16,JSON.stringify({width,lang,card}));
+                    assert(Math.abs(card.titleLeft-card.padding)<=1 && Math.abs(card.badgesRight-card.padding)<=1,
+                        JSON.stringify({width,lang,card}));
+                    if (width===430 && card.id===41) assert(card.titleSharesRow,JSON.stringify({width,lang,card}));
+                    assert(card.rowGap>=4 && card.rowGap<=8,JSON.stringify({width,lang,card}));
+                    assert(card.fields.every(field => field.visible && field.sideBySide && field.inside),JSON.stringify({width,lang,card}));
+                    assert([...card.actions.map(action => action.height),...card.links].every(height => height>=44),JSON.stringify({width,lang,card}));
+                    const [first,second,third,fourth] = card.actions;
+                    if (card.id === 51) {
+                        assert.deepEqual(card.actions.map(action => action.action),['history']);
+                    } else {
+                        assert.deepEqual(card.actions.map(action => action.action),['inventory','edit','condition','history']);
+                        assert.equal(first.variant,'primary');
+                        assert(first.top===second.top && third.top===fourth.top && third.top>first.top,JSON.stringify({width,lang,card}));
+                        assert(first.left===third.left && second.left===fourth.left && second.left>first.left,JSON.stringify({width,lang,card}));
+                        assert(card.actions.every(action => Math.abs(action.width-first.width)<=1),JSON.stringify({width,lang,card}));
+                    }
+                }
+            }
+            if (scenario.name==='multiple') {
+                assert.deepEqual(result.cards[1].fields.slice(0,2).map(field => field.value),[longLanguage,longEdition]);
+                assert.equal(await text('#copy-42 h3'),'#42 '+longLabel);
+                assert.deepEqual(result.cards.slice(0,3).map(card => card.fields[3].value),
+                    lang==='en' ? ['Checked','Needs review','Unchecked'] : ['已檢查確認','待複查','未檢查']);
+                assert.equal(result.cards[3].fields.length,4);
+            }
+            const {data} = await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:result.clip});
+            const png = Buffer.from(data,'base64');
+            assert.equal(png.readUInt32BE(16),width);
+            const filename = scenario.name+'-'+lang+'-'+width+'.png';
+            await writeFile(join(screenshots,'mobile-'+stage+'-'+filename),png);
+            if (stage==='after' && width===1280) {
+                const before=await readFile(join(screenshots,'mobile-before-'+filename));
+                if (!png.equals(before)) {
+                    // The sticky sidebar can be repainted at a different scroll position during capture.
+                    const sameContent=await evaluate(async (before,after) => {
+                        const decode = base64 => createImageBitmap(new Blob(
+                            [Uint8Array.from(atob(base64), char => char.charCodeAt(0))],{type:'image/png'}));
+                        const [baseline,candidate]=await Promise.all([decode(before),decode(after)]);
+                        if (baseline.width!==candidate.width || baseline.height!==candidate.height) return false;
+                        const left=Math.ceil(document.querySelector('.shell-sidebar').getBoundingClientRect().right);
+                        const canvas=document.createElement('canvas');
+                        canvas.width=baseline.width-left;
+                        canvas.height=baseline.height;
+                        const ctx=canvas.getContext('2d',{willReadFrequently:true});
+                        const content = image => {
+                            ctx.drawImage(image,-left,0);
+                            return ctx.getImageData(0,0,canvas.width,canvas.height).data;
+                        };
+                        const expected=content(baseline), actual=content(candidate);
+                        return expected.every((byte,index) => byte===actual[index]);
+                    },before.toString('base64'),data);
+                    assert(sameContent,'Desktop content pixels changed: '+filename);
+                }
+            }
+            measurements.push({width,lang,scenario:scenario.name,cards:result.cards.map(({id,height}) => ({id,height}))});
+        }
+    }
+    await writeFile(join(output,'mobile-'+stage+'-heights.json'),JSON.stringify(measurements,null,2)+'\n');
     assert.deepEqual(jsErrors,[]);
-    assert.equal(captures,24);
-    console.log('PASS U09 two languages, three widths, control sizes and overflow; '+captures+' screenshots');
+    console.log('PASS '+stage+' measurements: '+measurements.length+' captures and '+measurements.reduce((sum,row)=>sum+row.cards.length,0)+' card heights');
 } finally {
     ws?.close();
     if (browser?.pid && browser.exitCode === null) {

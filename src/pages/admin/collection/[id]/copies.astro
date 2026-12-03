@@ -116,13 +116,16 @@ const componentsHref = '/admin/collection/'+collectionId+'/components?scope='+sc
                 : box === 'incomplete' ? t('未完成','Incomplete') : t('尚未判定','Not evaluated');
             return <>
             <article id={'copy-'+id} tabindex="-1" class="admin-kit-panel admin-detail-panel copy-card" data-copy-id={id}>
-                <h3>{copyTitle}</h3>
-                <ul class="copy-labels" aria-label={t('副本狀態','Copy status')}>
-                    <li data-inventory-label>{currentStatus}</li>
-                    <li>{!copy.seal_status || copy.seal_status === 'unknown'
-                        ? t('封裝狀態未知','Seal status unknown')
-                        : adminSealLabel(String(copy.seal_status),en)}</li>
-                </ul>
+                {/* Title first in source order so reading and heading navigation match the visual order. */}
+                <div class="copy-heading">
+                    <h3>{copyTitle}</h3>
+                    <ul class="copy-labels" aria-label={t('副本狀態','Copy status')}>
+                        <li data-inventory-label>{currentStatus}</li>
+                        <li>{!copy.seal_status || copy.seal_status === 'unknown'
+                            ? t('封裝狀態未知','Seal status unknown')
+                            : adminSealLabel(String(copy.seal_status),en)}</li>
+                    </ul>
+                </div>
                 <dl class="copy-info">
                     <div><dt>{t('語言','Language')}</dt><dd>{String(copy.language_code || '—')}</dd></div>
                     <div><dt>{t('版本','Edition')}</dt><dd>{String(copy.edition || '—')}</dd></div>
@@ -230,6 +233,8 @@ const componentsHref = '/admin/collection/'+collectionId+'/components?scope='+sc
 <style>
     .copy-heading, .copy-labels, .copy-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
     .copy-heading { justify-content: space-between; }
+    .copy-card > .copy-heading { flex-direction: column; align-items: stretch; gap: 0; }
+    .copy-card > .copy-heading .copy-labels { margin-block-end: 0; }
     .copy-labels { list-style: none; padding: 0; }
     .copy-labels li { padding: .25rem .6rem; border: 1px solid var(--admin-border, #767676); border-radius: 1rem; }
     .copy-card, dialog { overflow-wrap: anywhere; }
@@ -265,9 +270,22 @@ const componentsHref = '/admin/collection/'+collectionId+'/components?scope='+sc
     dialog ol { padding-inline-start: 1.5rem; }
     .inventory-warning { padding: .75rem; border: 1px solid currentColor; border-radius: .5rem; }
     @media (max-width: 540px) {
-        .copy-info { grid-template-columns: minmax(0, 1fr); }
+        .admin-detail .copy-card { padding: 14px; }
+        .copy-card > .copy-heading { flex-direction: row; align-items: baseline; gap: 4px 6px; }
+        .copy-card .copy-heading h3 { flex: 1 1 7rem; min-inline-size: 0; margin: 0; }
+        .copy-card .copy-labels { justify-content: flex-end; gap: 4px; margin: 0 0 0 auto; }
+
+        .copy-card .copy-info { grid-template-columns: max-content minmax(0, 1fr); gap: 6px 8px; margin-block: 8px; }
+        .copy-info > div {
+            display: grid;
+            grid-column: 1 / -1;
+            grid-template-columns: subgrid;
+            align-items: baseline;
+        }
+        .copy-card .copy-info dd { min-inline-size: 0; margin: 0; }
+        .copy-card .copy-count a { margin-inline-start: 0; padding-inline: 6px; }
+
         .copy-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-        .copy-actions button { inline-size: 100%; }
-        .copy-actions [data-variant="primary"] { grid-column: 1 / -1; }
+        .copy-card .copy-actions button { inline-size: 100%; align-self: stretch; padding-inline: 6px; }
     }
 </style>

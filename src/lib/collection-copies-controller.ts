@@ -15,7 +15,8 @@ if(root){
             root.querySelector<HTMLElement>('[data-inventory-warning]')!.hidden=!noHeld;
             const card=document.getElementById('copy-'+copyId);
             if (card) {
-                card.insertBefore(status,card.querySelector('h3')!.nextSibling);
+                const heading=card.querySelector(':scope > .copy-heading') ?? card.querySelector('h3')!;
+                card.insertBefore(status,heading.nextSibling);
                 requestAnimationFrame(() => {
                     card.scrollIntoView({block:'start'});
                     status.focus({preventScroll:true});
