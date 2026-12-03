@@ -4,6 +4,7 @@ import { writePhysicalComponent } from '../src/lib/physical-component-management
 import { readSleeveShortage } from '../src/lib/sleeve-shortage';
 import { readSleeveAdmin } from '../src/lib/sleeve-admin';
 import { readAdminDashboardSummary } from '../src/lib/admin-dashboard-summary';
+import { fixtureInventoryStatements } from './helpers/copy-inventory-fixture.ts';
 import { r01Fixture } from './helpers/admin-dashboard-preview';
 
 type State = Parameters<typeof r01Fixture>[0];
@@ -109,7 +110,7 @@ test('separates missing products, unestablished stock, tracked zero and all inac
 
 const cases = {
     unknown_copy: "INSERT INTO v2_owned_copies(collection_item_id,copy_label,inventory_status) VALUES (3,'Unknown','unknown')",
-    missing_copy: "UPDATE v2_owned_copies SET inventory_status='sold' WHERE id=2",
+    missing_copy: '',
     unknown_stock: '',
     legacy_application: `INSERT INTO v2_sleeve_inventory_transactions(id,product_id,transaction_type,transaction_date,quantity_sheets,collection_item_id,owned_copy_id)
         VALUES (99,3,'USE','2026-11-25',-1,3,2);
@@ -128,6 +129,7 @@ for (const [reason, sql] of Object.entries(cases)) {
             INSERT INTO v2_sleeve_requirements(id,collection_item_id,size_id,quantity_sheets) VALUES (99,3,5,20);
             ${sql};
         `);
+        if (reason === 'missing_copy') await db.batch(fixtureInventoryStatements(db, 2, 'sold'));
         const result = await readSleeveShortage(db);
         const row = result.rows.find(row => row.id === 5)!;
         assert.equal(row.status, 'incomplete');

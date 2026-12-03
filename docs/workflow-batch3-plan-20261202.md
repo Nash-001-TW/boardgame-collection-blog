@@ -1,6 +1,6 @@
 # 操作流程改善｜第三批規劃：組件批次、免清點、離藏與借出（2026-12-02，決策已採納）
 
-狀態：Q320～Q336 **已採納**（2026-12-02 全採 A，含 §7 補充契約與 §8）；WF3-A 工作命令（§9）已授權本機實作；WF3-B 工作命令（§12）已授權本機實作（2026-12-03）；WF3-C 尚未授權。只做靜態閱讀；正式 D1 沒有讀取（見 §6）。對應 CURRENT_TASK #47。
+狀態：Q320～Q336 **已採納**（2026-12-02 全採 A，含 §7 補充契約與 §8）；WF3-A 工作命令（§9）已授權本機實作；WF3-B 工作命令（§12）已授權本機實作（2026-12-03）；WF3-C 工作命令（§13）Q347～Q352 已採納 A，已授權本機實作（2026-12-03）。只做靜態閱讀；正式 D1 沒有讀取（見 §6）。對應 CURRENT_TASK #47。
 
 第三批原本包含「組件批次、免清點（R06-P0-D）、到貨、離藏與借出」（[第一批規劃 §1](workflow-batch1-plan-20261201.md)）。其中到貨已在 WF2-B 完成，本批只剩三項。前提沿用已採納的規則：**免清點只放收藏層級**。
 
@@ -630,3 +630,188 @@ ADD COLUMN counting_mode TEXT NOT NULL DEFAULT 'required'
   - 使用者確認遊戲墊實際已拆封，改為「已拆封」後儲存成功：副本 #3 為 `unsealed`、品況 `secondhand_used`、`condition_revision` 2。
   - 錯誤訊息不清楚，已列入 CURRENT_TASK #48 第 (4) 項。
 - **未在正式環境驗證**：新增收藏頁選配件時預設為免清點（本機瀏覽器測試已涵蓋）。
+
+## 13. 工作命令 `WF3C-20261203-01` 離藏與借出（2026-12-03 起草；Q347～Q352 已採納 A，已授權本機實作）
+
+範圍：副本頁每一份副本可以借出、歸還、售出、送出、登記遺失，以及改回在藏，每次變更都留下事件（Q327～Q332、Q334、Q336、§7.3、§7.4）。執行者：Codex（本機、不連網）；Claude 審查並以原 `tsx` 重跑。**需要 Migration 0032（加一欄、一張事件表、觸發器）；會新增副本寫入；改回在藏時會寫整盒判定（沿用既有函式，不改 `box-completion*.ts`）。**
+
+### 13.1 核對到的事實（2026-12-03，靜態閱讀）
+
+- **狀態欄位**：`v2_owned_copies.inventory_status`（0007），值為 `in_collection`、`loaned`、`sold`、`gifted_away`、`lost`、`unknown`，預設 `in_collection`。**目前沒有任何程式或腳本寫入這一欄**（`src/`、`scripts/` 只有讀取）。
+- **副本沒有自己的狀態 revision**：
+  - 副本資料（標籤、語言、版本）用的是**收藏的** revision（`collection-copies.ts` 的 `writeCollectionCopy`，`v2_collection_events`）；
+  - 品況用副本的 `condition_revision`（0021，`purchase-admin.ts` 的 `writeCopyCondition`）。
+- **副本任何 UPDATE 都會讓世代 +1**：0023 的 `d1_generation_v2_owned_copies_update`。改狀態會讓開著的預期量更正預覽失效，與改品況相同，屬既有行為。
+- **副本 API 的分派**：`collection-copies-api.ts`；`PATCH` 且 `action: 'condition'` 走品況，其他走副本資料。同源、`X-NotBGG-Request`、寫入限流、`Idempotency-Key` 都在這裡處理。
+- **整盒判定**（`box-completion.ts`、`box-completion-write.ts`）：
+  - `sold`、`gifted_away`、`lost`、`unknown` 判為 `not_in_scope`，`boxDecisionStatements` 對 `not_in_scope` 不寫任何東西，所以離藏時自然「保留最後一次判定」（Q332）。
+  - `loaned` 仍在判定範圍內；在藏與借出互換不影響判定。
+  - 從範圍外回到範圍內（例如售出 → 在藏）時，要重新判定：`readBoxWrite(db, collectionId, secret, copyId)` → `evaluatedBox` → `boxDecisionStatements`；之前是完成、現在不完成時會寫一筆 `lost`，之前不完成、現在完成時寫 `achieved`，都依既有規則。分類證據不可用時 `readBoxWrite` 會丟 503。
+- **讀取 `inventory_status` 的地方**（§7.3 回歸清單）：
+
+  | 位置 | 現行語意 |
+  | --- | --- |
+  | `collection-v2-management.ts`、`CollectionProgress.astro`、0023 檢視表、`purchase-arrival.ts`、`box-completion-write.ts` 的 `completeCopies` | 持有＝在藏＋借出 |
+  | `box-completion.ts` | 售出、送出、遺失、未知不在範圍 |
+  | `sleeve-shortage.ts` | 適用＝在藏＋借出；未知另外處理 |
+  | `PhysicalComponentsPanel.astro`、`component-applicability.ts`、`physical-component-management.ts`、`sleeve-workflow.ts` | 只有在藏且未封膜的副本能清點、套卡套 |
+  | `sleeve-apply-reasons.ts` | 套卡套需要在藏 |
+  | `public-game-collection.ts` | 公開的持有數**只算在藏** |
+  | `copies.astro` | 顯示狀態文字 |
+
+  借出中的副本不能清點、不能套卡套（人不在手上），這是既有規則，本批不改。
+
+### 13.2 決策（2026-12-03 已採納 A，DECISION_LOG WF3C-Q347～Q352）
+
+| 編號 | 問題 | A（已採納） | B | 理由 |
+| --- | --- | --- | --- | --- |
+| Q347 | 用哪個 revision 守衛 | 副本新增 `inventory_revision`（0032），每份副本各自計數，事件的序號等於變更後的 revision | 沿用收藏的 revision | Q328 寫的是「副本 revision」；兩份副本同時操作不會互相衝突，也不會和基本資料、副本資料的儲存互相擋住 |
+| Q348 | 公開網站的持有數要不要算借出 | 算：改成在藏＋借出，和後台、0023 檢視表一致；只改數字的計算，公開 DTO 欄位不變，不露出借出這件事 | 照舊只算在藏 | 借出的遊戲仍然是自己的；照舊的話，借出一份公開頁就會少一份。這是公開投影的變更（高敏感區），所以列為決策 |
+| Q349 | 「對象」可以填在哪些變更 | 只有改為借出、售出、送出時可以填（選填）；其他變更帶了對象回 400 | 任何變更都能填 | 歸還、遺失、改回在藏沒有「對象」；需要說明的寫在備註 |
+| Q350 | 發生日期 | 預設今天（台北）；可以往前填，不能填未來；不早於 1990-01-01；事件依記錄順序排列，不依發生日期重排 | 允許未來日期（預約借出） | 本批只記錄已經發生的事；記錄順序才是 revision 的順序 |
+| Q351 | 規則放在哪一層 | 程式與資料庫都檢查：0032 的觸發器檢查轉移矩陣（Q334）、前狀態相符、序號連續、Q336 必填原因、對象限制、事件不可修改或刪除，並且**禁止不經事件直接改狀態** | 只在程式檢查 | 失敗關閉（AGENTS.md §4）；以後有人直接下 SQL 也不會留下沒有紀錄的狀態變更 |
+| Q352 | 副本頁怎麼操作 | 每份副本的卡片顯示目前狀態與「變更狀態」按鈕；按下後在卡片內展開表單：只列出矩陣允許的目標、日期、對象（依 Q349 顯示）、備註（Q336 時必填）；卡片下方「狀態紀錄」可展開，最新 20 筆 | 另開一頁 | 和品況表單同一個位置，操作最少；版面仍要使用者看截圖確認 |
+
+### 13.3 Migration 0032（草案，Codex 可調整寫法，語意不變）
+
+```sql
+ALTER TABLE v2_owned_copies ADD COLUMN inventory_revision INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE v2_copy_inventory_events (
+    id INTEGER PRIMARY KEY,
+    copy_id INTEGER NOT NULL REFERENCES v2_owned_copies(id) ON DELETE RESTRICT,
+    collection_id INTEGER NOT NULL,
+    seq INTEGER NOT NULL CHECK (seq >= 1),
+    from_status TEXT NOT NULL CHECK (from_status IN ('in_collection','loaned','sold','gifted_away','lost','unknown')),
+    to_status TEXT NOT NULL CHECK (to_status IN ('in_collection','loaned','sold','gifted_away','lost')),
+    occurred_on TEXT NOT NULL,            -- 使用者填的日期 YYYY-MM-DD
+    recorded_at INTEGER NOT NULL,         -- 伺服器時間，格式同 v2_box_completion_transitions.occurred_at
+    counterparty TEXT,                    -- 僅後台
+    note TEXT,                            -- 僅後台
+    actor TEXT NOT NULL,
+    request_key TEXT NOT NULL UNIQUE,
+    request_hash TEXT NOT NULL,
+    UNIQUE (copy_id, seq)
+);
+```
+
+觸發器（名稱自訂，錯誤碼固定）：
+
+1. 事件 `BEFORE INSERT`，任一條成立就 `RAISE(ABORT, 'INVENTORY_TRANSITION_INVALID')`：
+   - `from_status` 不等於副本目前的狀態，或 `collection_id` 不等於副本所屬收藏；
+   - `seq` 不等於副本目前的 `inventory_revision + 1`；
+   - 前後狀態相同，或不在 Q334 矩陣內；
+   - 從售出、送出、遺失改回在藏，但 `note` 是空的（Q336）；
+   - `counterparty` 有值，但目標不是借出、售出、送出（Q349）；
+   - `occurred_on` 不是 `YYYY-MM-DD`；長度上限：對象 100 字、備註 500 字。
+2. 事件 `BEFORE UPDATE`、`BEFORE DELETE`：一律 `RAISE(ABORT, 'INVENTORY_EVENT_IMMUTABLE')`。
+3. 副本 `BEFORE UPDATE OF inventory_status, inventory_revision`：狀態或 revision 有變時，必須 `NEW.inventory_revision = OLD.inventory_revision + 1`，而且存在一筆 `copy_id`、`seq`、`from_status`、`to_status` 都相符的事件；否則 `RAISE(ABORT, 'INVENTORY_EVENT_REQUIRED')`。所以 batch 的順序是**先寫事件、再改副本**。
+
+- 新增副本（`INSERT`）不受影響，預設 `in_collection`、revision 0。
+- 不回填事件；既有副本的 revision 都是 0。
+- 正式套用比照 0031：B1 唯讀預檢、B2 備份與本機演練、B3 套用（套用檔加 `d1_migrations` 一筆）、B4 對帳，各步另行授權。
+
+### 13.4 規格
+
+1. **寫入**：新增 `src/lib/copy-inventory.ts`，`writeCopyInventory(db, collectionId, scope, actor, key, body, secret)`。
+   - 請求：`{action: 'inventory', copyId, expectedRevision, to, occurredOn, counterparty?, note?}`，走既有副本 API 的 `PATCH`（比照 `action: 'condition'`），同源、限流、`Idempotency-Key` 沿用。
+   - 文字先去頭尾空白，空字串視為沒有填。
+   - 冪等：`request_key` = hash(操作者、scope、收藏、鍵)；`request_hash` 包含副本、`expectedRevision`、目標、日期、對象、備註。同鍵同內容回原結果（`replayed: true`），同鍵不同內容回 409 `IDEMPOTENCY_CONFLICT`。
+   - 檢查順序：輸入格式 → 重送 → 收藏存在且 scope 相符（404）→ 收藏未封存（409 `ARCHIVED`）→ 副本屬於這個收藏（404）→ revision（409 `COPY_STATE_CHANGED`）→ 轉移規則（409 `INVENTORY_TRANSITION_INVALID`，同狀態也回這個，不寫事件）。
+   - 一個 batch：事件 → 副本（`WHERE id = ? AND inventory_revision = ?`）→ 需要時的整盒判定（第 2 點）。batch 失敗時先查重送，再把觸發器錯誤、唯一鍵衝突轉成 409 `COPY_STATE_CHANGED`；其他錯誤照常丟出。
+   - 回應：`{copyId, status, revision, heldAfter, box, replayed}`，`heldAfter` 是這個收藏變更後在藏＋借出的份數；`box` 是有寫整盒判定時的結果（否則為 null）。
+2. **整盒判定**（Q332）：
+   - 只有從範圍外（售出、送出、遺失、未知）改為範圍內（在藏、借出）時才重新判定，用 `readBoxWrite` + `evaluatedBox` + `boxDecisionStatements`（只呼叫既有匯出，不改 `box-completion*.ts`）。
+   - 世代守衛：副本 UPDATE 會讓世代 +1，整盒寫入的世代條件要對準這一點。比照既有清點寫入在同一個 batch 內寫整盒的做法；如果既有函式無法在不改檔的情況下對準，就停下來回報。
+   - 分類證據不可用時整個操作回 503，不寫入（失敗關閉）。
+   - 離開範圍、在藏與借出互換：不寫整盒。
+3. **讀取**：`readCollectionCopies` 多回傳每份副本的 `inventory_revision` 與最新 20 筆狀態事件（含對象、備註，僅後台）。公開端不讀這張表。
+4. **最後一份離藏**（Q330）：`heldAfter` 為 0 時，畫面提示「這個收藏已經沒有持有中的副本，可以到基本資料修改收藏狀態」，附基本資料頁連結；不自動修改。
+5. **公開持有數**（Q348 A 時）：`public-game-collection.ts` 的 `held_count` 改為在藏＋借出，只改這一句；DTO 不變。
+6. **畫面**（Q352 A）：
+   - 副本卡片：狀態文字照舊，旁邊加「變更狀態」。
+   - 表單：目標只列矩陣允許的；日期預設今天、最大值今天；對象依 Q349 顯示；從售出、送出、遺失改回在藏時備註標為必填。
+   - 送出成功後更新卡片與紀錄，不重新整理整頁；衝突時顯示「副本已被更新，請重新整理」，不要沿用 `COPY_STATE_CHANGED` 在品況表單上的含糊文案。
+   - 已封存的收藏不顯示按鈕。
+   - 版面要先給使用者確認（AGENTS.md §5 UI）：Codex 先交截圖。
+7. **不得改變**：採購與成本、品況與 `condition_revision`、清點與卡套的寫入規則、收藏狀態、整盒的既有規則、公開 DTO 的欄位。
+8. **其他**：中英文、375／768／1280、鍵盤可操作、44px、無水平溢出。
+
+### 13.5 允許修改
+
+| 檔案 | 範圍 |
+| --- | --- |
+| 新增 `migrations/0032_copy_inventory_events.sql` | §13.3 |
+| 新增 `src/lib/copy-inventory.ts` | 第 1、2 點 |
+| `src/lib/collection-copies-api.ts` | 只加 `action: 'inventory'` 的分派 |
+| `src/lib/collection-copies.ts` | 第 3 點，只擴充讀取 |
+| `src/pages/admin/collection/[id]/copies.astro`、`src/lib/collection-copies-controller.ts`、`src/lib/admin-labels.ts`（需要時） | 第 4、6 點 |
+| `src/lib/public-game-collection.ts` | 第 5 點那一句（Q348 A 時才改） |
+| 測試：新增 `tests/copy-inventory.test.ts`、`tests/copy-inventory-browser.mjs`；需要時調整既有測試的資料（只加欄位，不改斷言的意思） | 驗收 |
+| `docs/WF3C-screenshots/`、本文件 §13.7 | 截圖、回報 |
+
+**補充（2026-12-03，Claude 依 §13.7 阻塞回報澄清，只放寬測試資料）**：既有測試（`box-completion-events.test.ts` E12、`sleeve-shortage.test.ts` 的 `missing_copy`、`component-applicability.test.ts` 的 inventory status 情境，以及其他套用 0032 後直接 `UPDATE inventory_status` 的測試）可以改變**建立測試資料的方式**，斷言不變：
+- 合法轉移：先插入一筆相符的 `v2_copy_inventory_events`，再更新副本（或改用 `writeCopyInventory`）。
+- 轉成 `unknown`（0032 之前就可能存在的舊資料狀態）：建立時直接 `INSERT` 為 `unknown`；或在同一個測試內暫時刪除副本守衛觸發器、更新、再以 `sqlite_schema` 原文重建。只限測試，正式程式不得這樣做。
+- 建議寫成一個共用的測試輔助函式，避免各檔各寫一套。
+
+不得修改：`box-completion*.ts`、`physical-component-*.ts`、`component-applicability.ts`、`sleeve-*.ts`、`purchase-*.ts`、`collection-progress.ts`、`collection-v2-management.ts`、其他公開端檔案、授權、限流、`wrangler.json`、依賴、其他 Migration。如果發現非改不可，就停下來回報。
+
+### 13.6 驗收
+
+| 編號 | 情境 |
+| --- | --- |
+| C01 | Migration：既有副本 revision 都是 0、狀態不變；重複套用失敗且沒有留下變更；`foreign_key_check` 0 |
+| C02 | 轉移矩陣：Q334 的 36 格逐一測（API 與觸發器各一次）；同狀態不寫事件；不能改為未知 |
+| C03 | 直接下 SQL 改狀態（沒有事件）被擋；事件不能修改或刪除；序號跳號、前狀態不符被擋 |
+| C04 | 原子性：任一句失敗時事件、副本、整盒都沒有寫入 |
+| C05 | 冪等：同鍵重送不產生第二筆事件，回原結果；同鍵不同內容 409 |
+| C06 | revision 衝突 409 且沒有寫入；兩份副本同時操作互不影響；已封存收藏 409 |
+| C07 | Q336：從售出、送出、遺失改回在藏沒有備註被擋；Q349：不該填對象時帶了被擋；日期格式、未來日期、早於 1990 被擋 |
+| C08 | 最後一份離藏回 `heldAfter: 0` 並顯示提示；收藏狀態沒有被改 |
+| C09 | 整盒：完成的副本售出後保留完成，沒有事件；改回在藏後依現況重新判定（仍完成→不寫事件；已不完成→寫 `lost`）；在藏與借出互換不寫；分類證據不可用時 503 且沒有寫入 |
+| C10 | 回歸：持有數、卡套缺口、進度卡、到貨、組件頁可清點的副本，在借出、售出、未知各狀態下符合 §13.1 表格的語意 |
+| C11 | 公開頁與公開 API 不含對象、備註、事件；Q348 A 時借出的副本算在公開持有數內 |
+| C12 | 採購、成本、品況、清點歷史在操作前後相同 |
+| C13 | 中英文、1280／768／375、鍵盤、44px、無水平溢出 |
+
+基準：Node `--test-concurrency=4` 0 失敗（`p3-stage1` 照舊排除；`d1-0023-review` 失敗時單獨重跑確認），`astro check` 0 錯誤。瀏覽器：新腳本，加上既有的收藏詳細頁、組件頁、卡套、整盒相關腳本。截圖：副本卡片、展開的表單（借出與改回在藏兩種）、狀態紀錄、最後一份離藏的提示，各取中文 1280 與 375，再加英文 1280；放 `docs/WF3C-screenshots/`。
+
+**正式 D1 唯讀查詢**（需另外授權，建議在 B1 預檢時一起做）：各 `inventory_status` 的副本數，1 句只回傳計數。結果用來確認目前沒有非在藏的副本，以及 `unknown` 的數量。
+
+限制比照 §9.5：不連網、不碰正式 D1、不提交、不推送、不部署；不用 worktree、`reset`、`checkout --`、`clean`、`stash`；不讀 `.env`、`.dev.vars`、`backups/`、`*.sql` 備份；不跑 `npm run build`。
+
+### 13.7 Codex 執行回報
+
+**2026-12-03（Asia/Taipei）｜本機實作部分寫入，驗收阻塞**
+
+- 新增 `migrations/0032_copy_inventory_events.sql`、`src/lib/copy-inventory.ts`。事件及副本寫入同批提交，回到判定範圍時沿用既有整盒函式。整盒守衛以前置世代與副本更新後的世代分別比對。事件附存 `held_after` 與 `box_result`，供之後重送回傳原結果（草案欄位之外的實作差異）。
+- 修改 `src/lib/collection-copies-api.ts`（PATCH 分派）、`src/lib/collection-copies.ts`（副本狀態 revision 與最新 20 筆紀錄）、`src/lib/public-game-collection.ts`（只調整持有數 SQL）、`src/pages/admin/collection/[id]/copies.astro` 與 `src/lib/collection-copies-controller.ts`（中英文表單、紀錄、最後一份離藏提示）。這些變更尚未完成驗收。沒有刪除檔案。
+- 阻塞原因（靜態核對）：`tests/box-completion-events.test.ts` 的 E12 會在套用全部 Migration 後直接把副本改成借出、售出、未知。依 C02、C03，0032 要拒絕這些無事件的更新，也不能接受轉成未知的事件。`tests/sleeve-shortage.test.ts` 的 `missing_copy` 同樣會在套用全部 Migration 後直接改成售出。兩處均需改測試資料建立方式，單加欄位無法解決。依工作命令遇到範圍衝突即停止，未改既有 fixture 或斷言。
+- 尚未執行測試驗證。Node 全套、`d1-0023-review` 單跑、Astro check、新增與既有瀏覽器腳本均未執行，沒有測試結果或錯誤數。C01～C13 尚無驗收結果，兩支新增測試與截圖尚未建立。
+
+**2026-12-03（Asia/Taipei）｜依 §13.5 補充接續本機驗收**
+
+- 新增 `tests/copy-inventory.test.ts`、`tests/copy-inventory-browser.mjs`、`tests/helpers/copy-inventory-fixture.ts`、`docs/WF3C-screenshots/` 下 15 張 PNG。修改 `tests/box-completion-events.test.ts` 與 `tests/sleeve-shortage.test.ts` 的測試資料建置，保留原有業務斷言。E12 合法轉移使用共用輔助函式，舊有未知狀態在隔離交易中暫時移除守衛，並從 `sqlite_schema` 原文重建。組件適用性測試只套用到 0025，繼續保留歷史測試範圍。
+- 新增 Node 驗收 13 個全數通過。C02 含 36 格 API 與 36 格 SQL 檢查，C04 含 4 個批次敘述位置及世代變更，C06～C12 含衝突、資料隱私與既有流程回歸。此次只改測試、截圖和本節回報，沿用前次實作及上段所述的回執欄位差異。
+- Edge 本機測試 9 支皆通過（結束碼皆為 0）。新腳本涵蓋 6 種語言／寬度組合、鍵盤展開、44px、無水平溢出、離藏提示、衝突、封存及公開頁／API。既有腳本為 `admin-collection-detail`（74 項）、`physical-quantity`（36 條 PASS，含組件及整盒）、`sleeve-workflow`（5 條 PASS）、`sleeve-shortage`（8 項）、`collection-progress`（腳本通過）、`purchase-admin`（7 條 PASS）、`public-site`（3 條 PASS）、`purchase-arrival`（腳本通過）。新截圖為中文 1280px、中文 375px、英文 1280px，各含副本卡、借出表單、改回在藏表單、狀態紀錄、最後一份離藏警示。
+- `npm run astro -- check` 在排除機密檔案的暫存副本執行，450 檔，1 個錯誤、0 個警告、29 個提示，結束碼 1。`src/lib/copy-inventory.ts:142:65` 的 `result.results[0]` 為 `unknown`（TS2571）。依本輪保留正式程式原樣的指示，0 錯誤門檻仍阻塞。截圖亦可見副本狀態和離藏提示已即時更新，而同頁進度卡仍顯示更新前的計數，重新載入頁面才會重讀進度。
+
+**備註（Claude）**：Codex 在上段之後因使用額度用完而中止，§13.7 最後的型別錯誤與全套測試由 Claude 接手處理，見 §13.8。
+
+### 13.8 Claude 審查結果（2026-12-03，本機）
+
+- **Migration 0032**：與 §13.3 一致，觸發器涵蓋 Q334 矩陣、前狀態與序號、Q336 必填原因、Q349 對象限制、日期格式、長度、事件不可修改或刪除、副本狀態必須有相符事件。另外擋下 `INSERT OR REPLACE` 刪掉既有事件的寫法。
+- **偏離草案（接受）**：事件表多兩欄 `held_after`、`box_result`，保存原本的回應，讓同鍵重送在之後有其他寫入時仍回原結果。只存在後台，公開端不讀這張表。
+- **寫入**（`copy-inventory.ts`）：檢查順序、冪等、revision 守衛符合 §13.4。範圍、封存、世代守衛不成立時，事件序號寫成 0，被觸發器擋下，整批中止，不會略過插入而留下一半。整盒只在從範圍外回到範圍內時重新判定，以更新後的狀態評估；世代條件比對副本 UPDATE 之後的值（+1）。分類證據不可用時 `readBoxWrite` 回 503。
+- **Claude 修正**：`copy-inventory.ts:142` 的 `result.results[0]` 型別為 `unknown`（TS2571），加型別斷言。
+- **測試資料**：E12 與卡套缺口 `missing_copy` 依 §13.5 補充改用 `tests/helpers/copy-inventory-fixture.ts`；E12 的 `unknown` 以暫時移除守衛、再用 `sqlite_schema` 原文重建的方式建立。斷言沒有改。
+- **Claude 重跑結果**：
+  - Node 全套（排除 `p3-stage1`，`--test-concurrency=4`）811 項、810 通過、1 失敗：`public-read-budget` 的 miniflare 連線 `ECONNRESET`；單獨重跑 1/1 通過。
+  - `npm run astro -- check`：451 檔，0 錯誤、0 警告、31 提示。
+  - `copy-inventory-browser.mjs`（`node --import tsx`，`D1_A3_EDGE_LOCAL_TEST_MODE=1`）：結束碼 0，6 種語言與寬度組合全部 PASS，15 張截圖。
+  - `git diff --check`：0。
+  - 既有瀏覽器腳本 8 支依 §13.7 的 Codex 結果，Claude 沒有重跑。
+- **已知限制**：副本狀態改完後，副本頁上方的進度卡要重新整理頁面才會更新（狀態文字、紀錄、離藏提示會即時更新）。列為技術債，不影響資料。
+- **版面**：截圖在 `docs/WF3C-screenshots/`；使用者 2026-12-03 確認「版面可以」（AGENTS.md §5 UI）。
+- **未做**：正式套用 0032、提交、推送、部署都未授權。

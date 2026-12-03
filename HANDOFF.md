@@ -636,6 +636,8 @@ node --import tsx --test tests/public-site-data.test.ts tests/public-site-sqlite
   - 路由抽查：公開 4 頁 200、公開遊戲頁 307 到 canonical 後 200 且不含新欄位；後台 4 頁與 admin API 302 到 Access；`/dev/ui-kit` 404。
   - 待使用者登入驗收。詳 §12.13。此紀錄尚未提交。
 - **2026-12-03（Asia/Taipei）｜WF3-B 登入驗收**：Worker `0fc89c4e`，使用者操作，Claude 唯讀確認。
+- **2026-12-03（Asia/Taipei）**：WF3-C 工作命令 `WF3C-20261203-01`（離藏與借出）起草於 docs/workflow-batch3-plan-20261202.md §13：Migration 0032 草案（副本 `inventory_revision`、`v2_copy_inventory_events`、矩陣與必填原因觸發器、禁止不經事件改狀態）、規格、允許修改、驗收 C01～C13。候選決策 Q347～Q352 待使用者批准；本機實作、正式套用、提交、推送、部署均未授權。此紀錄尚未提交。
+- **2026-12-03（Asia/Taipei）｜WF3C-20261203-01 實作與審查（本機，未提交、未部署）**：Q347～Q352 全採 A 並授權本機實作（DECISION_LOG）。Codex 實作 Migration 0032、`copy-inventory.ts`、副本頁與公開持有數；中途因既有測試直接改狀態而停，Claude 在 §13.5 補充只放寬測試資料的建立方式。Codex 額度用完後由 Claude 修型別錯誤並重跑：Node 811 項 810 通過（`public-read-budget` 連線重設，單獨重跑通過）、astro check 0 錯誤、新瀏覽器腳本通過。已知限制：進度卡要重新整理才更新。使用者確認版面可以並授權本機提交；正式套用 0032、推送、部署未授權。
   - 通過：#264、#265 已改為免清點；#264 進度卡的組件與清點顯示「不需要（免清點）」。
   - 封膜：使用者想把 #264 副本 #3 設為未拆封，被既有規則擋下（有確認的清點紀錄就不能設為未拆封，與 WF3-B 無關），畫面訊息誤導，列入 CURRENT_TASK #48 (4)。使用者確認實際已拆封，改為已拆封後儲存成功。
   - 未在正式環境驗證：新增收藏頁選配件時的預設值。

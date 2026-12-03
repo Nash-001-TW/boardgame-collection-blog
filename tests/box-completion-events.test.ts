@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { isolatedNotBggD1, migrateIsolatedD1 } from './helpers/notbgg-local-d1.ts';
+import { fixtureInventoryStatements } from './helpers/copy-inventory-fixture.ts';
 import { writePhysicalComponent } from '../src/lib/physical-component-management.ts';
 
 const secret = 'synthetic-box-signing-key-for-local-verification';
@@ -284,10 +285,15 @@ test('E12: create updates open, loaned and sealed decisions; retains sold and un
         await db.prepare(`INSERT INTO v2_owned_copies(id, collection_item_id, seal_status)
             VALUES(2,1,'unsealed'),(3,1,'unsealed'),(4,1,'unsealed'),(5,1,'unsealed')`).run();
         for (const copyId of [1, 2, 3, 4, 5]) await write('multicopy-count-' + copyId, { ...body, copyId });
+        // Simulate a pre-0032 unknown copy with a previously complete box decision.
+        const guard = await db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'v2_copy_inventory_event_required'").first<string>('sql');
+        assert(guard);
         await db.batch([
-            db.prepare("UPDATE v2_owned_copies SET inventory_status = 'loaned' WHERE id = 2"),
-            db.prepare("UPDATE v2_owned_copies SET inventory_status = 'sold' WHERE id = 3"),
+            ...fixtureInventoryStatements(db, 2, 'loaned'),
+            ...fixtureInventoryStatements(db, 3, 'sold'),
+            db.prepare('DROP TRIGGER v2_copy_inventory_event_required'),
             db.prepare("UPDATE v2_owned_copies SET inventory_status = 'unknown' WHERE id = 4"),
+            db.prepare(guard),
             db.prepare("UPDATE v2_owned_copies SET seal_status = 'sealed' WHERE id = 5"),
         ]);
         await fixtureDefinition(write, 'multicopy-create');

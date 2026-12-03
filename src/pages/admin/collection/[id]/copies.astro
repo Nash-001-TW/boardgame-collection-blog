@@ -1,6 +1,7 @@
 ---
 import { env } from 'cloudflare:workers';
 import AdminLayout from '../../../../layouts/AdminLayout.astro';
+import { inventoryTargets, inventoryToday } from '../../../../lib/copy-inventory';
 import { readCollectionCopies } from '../../../../lib/collection-copies';
 import { HttpError } from '../../../../lib/notbgg-admin-api';
 import { conditionCodes } from '../../../../lib/purchase-admin';
@@ -40,6 +41,7 @@ const statusNames:Record<string,string>={
     in_collection:t('在藏','In collection'),loaned:t('借出','Loaned'),sold:t('已出售','Sold'),
     gifted_away:t('已送出','Gifted away'),lost:t('遺失','Lost'),unknown:adminStatusLabel('unknown',en),
 };
+const today=inventoryToday();
 const base='/admin/collection/'+collectionId+'/copies?scope='+scope+'&lang='+lang;
 const tagNames:Record<string,string>={sealed:t('未拆封','Sealed'),opened_unplayed:t('拆封未玩','Opened, unplayed'),sleeved:t('已套卡套','Sleeved'),missing_parts:t('缺少組件','Missing parts'),moisture_damage:t('受潮損壞','Moisture damage')};
 ---
@@ -52,6 +54,10 @@ const tagNames:Record<string,string>={sealed:t('未拆封','Sealed'),opened_unpl
     {header && <h2>{title}</h2>}
     {error&&<p role="alert">{error}</p>}
     <p role="status" aria-live="polite" tabindex="-1" data-copy-status></p>
+    <p role="status" data-inventory-warning hidden class="inventory-warning">
+        {t('這個收藏已經沒有持有中的副本，可以到基本資料修改收藏狀態。','This collection has no held copies. You can change its status in Basic details.')}
+        <a class="admin-kit-button" href={'/admin/collection/'+collectionId+'?scope='+scope+'&lang='+lang}>{t('基本資料','Basic details')}</a>
+    </p>
     {data&&<>
         {!header && <h2>{data.collection.name} · #{collectionId} · {adminScopeLabel(scope,en)}</h2>}
         <p>{t('每份實際收藏可分別記錄語言與版本。此處不會連動修改整體收藏狀態或購買紀錄。','Each physical copy can have its own language and edition. These edits are independent of the collection status and purchases.')}</p>
@@ -69,7 +75,34 @@ const tagNames:Record<string,string>={sealed:t('未拆封','Sealed'),opened_unpl
         {data.copies.length===0&&<p>{t('此頁沒有副本資料。','There are no copies on this page.')}</p>}
         {data.copies.map(copy=><article id={'copy-'+copy.id} class="admin-kit-panel admin-detail-panel" data-copy-id={String(copy.id)}>
             <h3>#{String(copy.id)} {String(copy.copy_label??'')}</h3>
-            <p>{adminSealLabel(String(copy.seal_status),en)} · {statusNames[String(copy.inventory_status)]??String(copy.inventory_status)}</p>
+            <section data-copy-inventory>
+                <p>{adminSealLabel(String(copy.seal_status),en)} · <span data-inventory-label>{statusNames[String(copy.inventory_status)]}</span></p>
+                {!data.collection.archived&&<details data-inventory-editor>
+                    <summary>{t('變更狀態','Change status')}</summary>
+                    <form data-copy-action="inventory" data-from={copy.inventory_status} class="fields">
+                        <input name="copyId" type="hidden" value={String(copy.id)}/>
+                        <input name="expectedRevision" type="hidden" value={String(copy.inventory_revision)}/>
+                        <label>{t('目標狀態','New status')}<select name="to" required>
+                            <option value="">{t('請選擇','Choose…')}</option>
+                            {inventoryTargets[copy.inventory_status as keyof typeof inventoryTargets]?.map(value=><option value={value}>{statusNames[value]}</option>)}
+                        </select></label>
+                        <label>{t('發生日期','Date of change')}<input name="occurredOn" type="date" value={today} min="1990-01-01" max={today} required/></label>
+                        <label data-counterparty hidden>{t('對象（選填，僅後台可見）','Counterparty (optional, admin only)')}<input name="counterparty" maxlength="100" disabled/></label>
+                        <label><span data-note-label>{t('備註（選填，僅後台可見）','Note (optional, admin only)')}</span><textarea name="note" maxlength="500"></textarea></label>
+                        <button class="admin-kit-button" data-variant="primary">{t('儲存狀態','Save status')}</button>
+                    </form>
+                </details>}
+                <details data-inventory-history>
+                    <summary>{t('狀態紀錄','Status history')}</summary>
+                    {copy.inventory_events.length===0?<p>{t('尚無狀態紀錄。','No status changes recorded.')}</p>:
+                        <ol>{copy.inventory_events.map(entry=><li>
+                            <strong>{statusNames[entry.from_status]} → {statusNames[entry.to_status]}</strong>
+                            {' · '}<time datetime={entry.occurred_on}>{entry.occurred_on}</time>
+                            {entry.counterparty&&<div>{t('對象','Counterparty')} · {entry.counterparty}</div>}
+                            {entry.note&&<div>{t('備註','Note')} · {entry.note}</div>}
+                        </li>)}</ol>}
+                </details>
+            </section>
             <form data-copy-action="edit" class="fields">
                 <input name="copyId" type="hidden" value={String(copy.id)}/>
                 <input name="expectedRevision" type="hidden" value={data.collection.revision}/>
@@ -101,4 +134,11 @@ const tagNames:Record<string,string>={sealed:t('未拆封','Sealed'),opened_unpl
 
 <style>
   #add-copy :is(summary, input:not([type="hidden"]), select, button) { min-block-size: 44px; max-inline-size: 100%; }
+  [data-copy-inventory] :is(summary, input:not([type="hidden"]), select, textarea, button),
+  .inventory-warning a { min-block-size: 44px; max-inline-size: 100%; }
+  [data-copy-inventory] summary { cursor: pointer; align-content: center; }
+  [data-copy-inventory] [hidden] { display: none; }
+  [data-copy-inventory] li { overflow-wrap: anywhere; }
+  [data-copy-inventory] ol { padding-inline-start: 1.5rem; }
+  .inventory-warning { padding: .75rem; border: 1px solid currentColor; border-radius: .5rem; }
 </style>

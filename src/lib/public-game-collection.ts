@@ -73,7 +73,7 @@ export async function readPublicGameCollection(db:D1Database|undefined,key:strin
     const [collectionResult,versionResult,requirementResult,productResult,applicationResult]=await Promise.all([
         db.prepare(`${eligible}, copies AS (
             SELECT p.collection_item_id,COUNT(*) AS copy_count,
-                SUM(CASE WHEN p.inventory_status='in_collection' THEN 1 ELSE 0 END) AS held_count
+                SUM(CASE WHEN p.inventory_status IN ('in_collection','loaned') THEN 1 ELSE 0 END) AS held_count
             FROM v2_owned_copies p JOIN eligible e ON e.id=p.collection_item_id GROUP BY p.collection_item_id
         )
         SELECT e.id,e.display_name,e.acquisition_status,e.wishlist,e.legacy_owned,

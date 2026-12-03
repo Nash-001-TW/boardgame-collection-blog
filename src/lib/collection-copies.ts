@@ -1,4 +1,5 @@
 import { CollectionV2Writer, isCreateCopyCondition, type CollectionScope } from './collection-v2-management';
+import type { CopyInventoryEvent } from './copy-inventory';
 import { HttpError } from './notbgg-admin-api';
 
 function id(value: unknown, min=1): number {
@@ -19,15 +20,20 @@ export async function readCollectionCopies(db:D1Database,collectionId:number,sco
     id(collectionId);id(after,0);
     const current=await new CollectionV2Writer(db).get(collectionId,scope);
     if(!current)throw new HttpError(404,'NOT_FOUND');
-    const result=await db.prepare(`SELECT id,copy_label,language_code,edition,seal_status,inventory_status,inspection_status,trade_condition,condition_revision,condition_checked_at,condition_details
-        FROM v2_owned_copies WHERE collection_item_id=? AND id>? ORDER BY id LIMIT 21`)
+    const result=await db.prepare(`SELECT id,copy_label,language_code,edition,seal_status,inventory_status,inventory_revision,inspection_status,trade_condition,condition_revision,condition_checked_at,condition_details,
+        (SELECT json_group_array(json_object('seq',seq,'from_status',from_status,'to_status',to_status,
+            'occurred_on',occurred_on,'recorded_at',recorded_at,'counterparty',counterparty,'note',note,'actor',actor))
+         FROM (SELECT * FROM v2_copy_inventory_events WHERE copy_id=c.id ORDER BY seq DESC LIMIT 20)) AS inventory_events
+        FROM v2_owned_copies c WHERE collection_item_id=? AND id>? ORDER BY id LIMIT 21`)
         .bind(collectionId,after).all<Record<string,unknown>>();
     if(!result.success)throw new HttpError(503,'DATABASE_UNAVAILABLE');
     const tags=await db.prepare(`SELECT t.* FROM v2_copy_condition_tags t JOIN v2_owned_copies c ON c.id=t.owned_copy_id WHERE c.collection_item_id=? AND c.id>? ORDER BY c.id,t.id`).bind(collectionId,after).all<Record<string,unknown>>();
     if(!tags.success)throw new HttpError(503,'DATABASE_UNAVAILABLE');
     return {
         collection:{id:collectionId,name:String(current.display_name),scope,revision:current.revision,archived:current.archived_at!==null},
-        copies:result.results.slice(0,20),
+        copies:result.results.slice(0,20).map(({inventory_events,...copy})=>({
+            ...copy, inventory_events:JSON.parse(String(inventory_events)) as CopyInventoryEvent[],
+        })) as (Record<string, unknown> & {inventory_events:CopyInventoryEvent[]})[],
         tags:tags.results,
         nextCursor:result.results.length>20?Number(result.results[19].id):null,
     };

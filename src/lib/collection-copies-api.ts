@@ -2,6 +2,7 @@ import { authorizeAdminRequest } from './auth/admin-request';
 import { HttpError,response,readJson,requireAdminWriteLimit,type NotBggAdminBindings } from './notbgg-admin-api';
 import { readCollectionCopies,writeCollectionCopy } from './collection-copies';
 import type { CollectionScope } from './collection-v2-management';
+import { writeCopyInventory } from './copy-inventory';
 import { writeCopyCondition } from './purchase-admin';
 
 export async function handleCollectionCopiesRequest(request:Request,bindings:NotBggAdminBindings){
@@ -19,7 +20,9 @@ export async function handleCollectionCopiesRequest(request:Request,bindings:Not
             ||!['same-origin','none',null].includes(request.headers.get('Sec-Fetch-Site')))throw new HttpError(403,'ORIGIN_REJECTED');
         await requireAdminWriteLimit(bindings,auth.admin.subject);
         const body=await readJson(request);
-        const result=body.action==='condition'&&request.method==='PATCH'
+        const result=body.action==='inventory'&&request.method==='PATCH'
+            ?await writeCopyInventory(bindings.DB,collectionId,scope,auth.admin.subject,request.headers.get('Idempotency-Key'),body,bindings.PHYSICAL_COMPONENT_SIGNING_KEY)
+            :body.action==='condition'&&request.method==='PATCH'
             ?await writeCopyCondition(bindings.DB,collectionId,scope,auth.admin.subject,request.headers.get('Idempotency-Key'),body)
             :await writeCollectionCopy(bindings.DB,collectionId,scope as CollectionScope,auth.admin.subject,
             request.headers.get('Idempotency-Key'),body,request.method==='PATCH');
