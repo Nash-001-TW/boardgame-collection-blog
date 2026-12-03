@@ -65,7 +65,7 @@ try{
  async function evaluate(fn,...args){const r=await send('Runtime.evaluate',{expression:'('+fn.toString()+')(...'+JSON.stringify(args)+')',returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw new Error(r.exceptionDetails.exception?.description??r.exceptionDetails.text);return r.result.value;}
  const text=(selector,expected)=>until(()=>evaluate((selector,expected)=>[...document.querySelectorAll(selector)].some(el=>el.textContent.includes(expected)),selector,expected),expected);
  const width=n=>send('Emulation.setDeviceMetricsOverride',{width:n,height:1000,mobile:false,deviceScaleFactor:1});
- async function goto(path){await send('Page.navigate',{url:origin+path});await text(path.includes('/copies')?'h2':'h1',path.includes('/purchases')?(path.includes('lang=en')?'Purchases':'採購'):path.includes('/copies')?(path.includes('lang=en')?'Collection copies, languages and editions':'收藏副本、語言與版本'):'');}
+ async function goto(path){await send('Page.navigate',{url:origin+path});await text(path.includes('/copies')?'h2':'h1',path.includes('/purchases')?(path.includes('lang=en')?'Purchases':'採購'):path.includes('/copies')?(path.includes('lang=en')?'Collection copies':'收藏副本'):'');}
  async function fill(selector,values){await evaluate((selector,values)=>{const form=document.querySelector(selector);form.closest('details')?.setAttribute('open','');for(const [name,value]of Object.entries(values)){const input=form.querySelector('[name='+name+']');if(input.type==='checkbox')input.checked=value;else input.value=String(value);input.dispatchEvent(new Event('change',{bubbles:true}));}},selector,values);}
  async function submit(selector){const box=await evaluate(selector=>{const button=document.querySelector(selector+' button:not([type=button])');button.scrollIntoView({block:'center'});const r=button.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};},selector);await send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...box});await send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...box});}
  const line=n=>'[data-purchase-line]:nth-child('+n+')';
@@ -310,20 +310,23 @@ try{
  for(const n of [375,1280]){await width(n);await capture('list-show-zh-'+n,n<768?'.purchase-order-card':'.purchase-orders-table');}
  await goto('/admin/purchases?year=2026&merchant=Cancelled&lang=en&showCancelled=1');await text('.purchase-orders-table tbody tr, .purchase-order-card','Cancelled');await capture('list-en-1280','a[href*="merchant=Cancelled"]:not([href*="showCancelled"])');
  console.log('PASS cancellation visibility, retained filters and pagination, and translated status labels');
- const condition='[data-copy-id="4"] [data-copy-action=condition]';
- await goto('/admin/collection/1/copies?lang=en');await fill(condition,{seal:'sealed',inspection:'unchecked',trade:'new',details:'PRIVATE_BROWSER_CONDITION'});
- await evaluate(selector=>{document.querySelector(selector+' [name=tags][value=sealed]').checked=true;},condition);await submit(condition);await text('[data-copy-status]','Copy saved.');
- await fill(condition,{seal:'unsealed',inspection:'checked',date:'2026-11-12',details:'PRIVATE_BROWSER_DAMAGE'});
- await evaluate(selector=>{document.querySelectorAll(selector+' [name=tags]').forEach(input=>input.checked=['missing_parts','moisture_damage'].includes(input.value));},condition);await submit(condition);await text('[data-copy-status]','Copy saved.');
+ const condition='#copy-4-condition [data-copy-action=condition]';
+ await goto('/admin/collection/1/copies?lang=en');await click('[data-open-copy=copy-4-condition]');await fill(condition,{seal:'sealed',inspection:'unchecked',trade:'new',details:'PRIVATE_BROWSER_CONDITION'});
+ await evaluate(selector=>{document.querySelector(selector+' [name=tags][value=sealed]').checked=true;},condition);await submit(condition);await until(()=>evaluate(()=>!document.querySelector('dialog[open]')),'condition dialog closed after reload');await text('[data-copy-status]','Copy saved.');
+ await click('[data-open-copy=copy-4-condition]');await fill(condition,{seal:'unsealed',inspection:'checked',date:'2026-11-12',details:'PRIVATE_BROWSER_DAMAGE'});
+ await evaluate(selector=>{document.querySelectorAll(selector+' [name=tags]').forEach(input=>input.checked=['missing_parts','moisture_damage'].includes(input.value));},condition);await submit(condition);await until(()=>evaluate(()=>!document.querySelector('dialog[open]')),'condition dialog closed after reload');await text('[data-copy-status]','Copy saved.');
  assert.equal(f.sqlite.prepare('SELECT inspection_status FROM v2_owned_copies WHERE id=4').get().inspection_status,'checked');
  assert.deepEqual(f.sqlite.prepare('SELECT condition_code FROM v2_copy_condition_tags WHERE owned_copy_id=4 ORDER BY condition_code').all().map(r=>r.condition_code),['missing_parts','moisture_damage']);
  const before=f.sqlite.prepare('SELECT actual_quantity FROM v2_copy_components ORDER BY id').all();
- await fill(condition,{details:'Stale attempt'});f.sqlite.exec('UPDATE v2_owned_copies SET condition_revision=condition_revision+1 WHERE id=4');await submit(condition);await text('[data-copy-status]','changed');
+ await click('[data-open-copy=copy-4-condition]');await fill(condition,{details:'Stale attempt'});f.sqlite.exec('UPDATE v2_owned_copies SET condition_revision=condition_revision+1 WHERE id=4');await submit(condition);await text('dialog[open] [data-dialog-status]','changed');
  assert.deepEqual(f.sqlite.prepare('SELECT actual_quantity FROM v2_copy_components ORDER BY id').all(),before);
  console.log('PASS sealed-to-inspected copy, missing/damaged tags, inspection date, stale revision and unchanged component counts');
  const layouts=[];
  for(const lang of ['en','zh-TW'])for(const path of ['/admin/purchases?new=1&lang=','/admin/collection/1/copies?lang=']){
-  await goto(path+lang);await evaluate(()=>document.querySelectorAll('details').forEach(el=>el.open=true));
+  await goto(path+lang);await evaluate(()=>{
+   document.querySelectorAll('details').forEach(el=>el.open=true);
+   document.querySelector('[data-open-copy=copy-4-condition]')?.click();
+  });
   for(const n of [1440,1024,768,375,320]){await width(n);const fits=await evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth);layouts.push({lang,path,width:n,fits});assert.ok(fits,JSON.stringify(layouts.at(-1)));}
  }
  await writeFile(out+'/layouts.json',JSON.stringify(layouts,null,2));const shot=await send('Page.captureScreenshot',{format:'png'});await writeFile(out+'/copy-mobile.png',Buffer.from(shot.data,'base64'));

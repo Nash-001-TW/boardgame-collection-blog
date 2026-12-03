@@ -20,7 +20,7 @@ const output = resolve(process.argv[2]);
 await mkdir(output, {recursive: true});
 const profileRoot = await realpath(output);
 const profile = await mkdtemp(join(profileRoot, 'wf3c-edge-'));
-const screenshots = resolve('docs/WF3C-screenshots');
+const screenshots = join(output, 'WF3C-screenshots');
 await mkdir(screenshots, {recursive: true});
 
 const f = await sleeveWorkflowFixture();
@@ -33,6 +33,8 @@ const apiPath = '/api/admin/collection/3/copies';
 const form = '[data-copy-action=inventory]';
 const editor = '[data-inventory-editor]';
 const history = '[data-inventory-history]';
+const openEditor = '[data-open-copy=copy-31-inventory]';
+const openHistory = '[data-open-copy=copy-31-history]';
 const warning = '[data-inventory-warning]';
 const messages = [];
 let captures = 0;
@@ -169,7 +171,7 @@ try {
     async function layout(width) {
         const result = await evaluate(() => ({
             width: document.documentElement.scrollWidth,
-            heights: [...document.querySelectorAll('[data-copy-inventory] :is(summary,select,input:not([type=hidden]),textarea,button),[data-inventory-warning] a')]
+            heights: [...document.querySelectorAll('[data-inventory-editor] :is(select,input:not([type=hidden]),textarea,button),[data-open-copy],[data-inventory-warning] a')]
                 .filter(el => el.getClientRects().length).map(el => ({control: el.name || el.textContent.trim(), height: el.getBoundingClientRect().height})),
         }));
         assert.equal(result.width, width);
@@ -178,7 +180,7 @@ try {
     async function capture(name, selector, width) {
         await evaluate(async selector => {
             const target = document.querySelector(selector);
-            if (target.matches('details') && !target.open) throw new Error('Capture requires an expanded section');
+            if (target.matches('dialog') && !target.open) throw new Error('Capture requires an open dialog');
             target.scrollIntoView({block: 'center', behavior: 'instant'});
             await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
         }, selector);
@@ -190,11 +192,14 @@ try {
     }
     async function submit(target) {
         const count = messages.length;
-        await click(form + ' button');
+        await evaluate(() => {window.inventoryPageMarker = true;});
+        await click(form + ' button[type=submit]');
         await until(() => messages.length > count && evaluate(() =>
-            document.querySelector('[data-copy-status]').dataset.tone === 'success'), target);
+            document.querySelector('#copy-31 [data-copy-status]')?.dataset.tone === 'success'), target);
         assert.equal(messages.at(-1).data.status, target);
-        assert(await evaluate(() => window.inventoryPageMarker === true), 'Save preserves the current document');
+        assert(await evaluate(() => window.inventoryPageMarker === undefined &&
+            location.hash === '#copy-31' && document.querySelector('#copy-31 [data-copy-status]')?.dataset.tone === 'success'),
+        'Save reloads the document and shows feedback on the updated card');
     }
 
     await call('Page.enable');
@@ -213,7 +218,7 @@ try {
             await layout(width);
             await shot('copy-card', '#copy-31');
 
-            await evaluate(editor => document.querySelector(editor + ' summary').focus(), editor);
+            await evaluate(selector => document.querySelector(selector).focus(), openEditor);
             await key('Enter', 13);
             assert(await evaluate(editor => document.querySelector(editor).open, editor), 'Enter opens the status editor');
             assert.deepEqual(await evaluate(() => [...document.querySelectorAll('[name=to] option')].map(el => el.value)),
@@ -232,12 +237,13 @@ try {
             await submit('loaned');
             assert.equal(messages.at(-1).data.heldAfter, 1);
             assert.equal(await visible(warning), false);
-            await click(history + ' summary');
+            await click(openHistory);
             assert(await evaluate((history, party, note) => {
                 const text = document.querySelector(history).innerText;
                 return text.includes(party) && text.includes(note);
             }, history, party, note));
             await shot('status-history', history);
+            await click(history + ' [data-close-copy]');
 
             if (width === 1280 && en) {
                 const response = await fetch(origin + '/api/public/collection/BGG:' + f.bggId);
@@ -256,7 +262,7 @@ try {
                 await evaluate(() => {window.inventoryPageMarker = true;});
             }
 
-            await click(editor + ' summary');
+            await click(openEditor);
             await fill('to', 'sold');
             await submit('sold');
             assert.equal(messages.at(-1).data.heldAfter, 0);
@@ -267,7 +273,7 @@ try {
             await layout(width);
             await shot('last-copy-warning', warning);
 
-            await click(editor + ' summary');
+            await click(openEditor);
             assert.deepEqual(await evaluate(() => [...document.querySelectorAll('[name=to] option')].map(el => el.value)), ['', 'in_collection']);
             await fill('to', 'in_collection');
             assert(await evaluate(() => document.querySelector('[data-note-label]').textContent.includes(
@@ -283,15 +289,15 @@ try {
     }
 
     await open(copiesPath + '?lang=en');
-    await click(editor + ' summary');
+    await click(openEditor);
     await fill('to', 'loaned');
     const current = f.sqlite.prepare('SELECT inventory_revision FROM v2_owned_copies WHERE id=31').get();
     await writeCopyInventory(f.db, 3, 'production', 'fixture', crypto.randomUUID(), {
         action: 'inventory', copyId: 31, expectedRevision: current.inventory_revision, to: 'lost',
         occurredOn: '2026-11-01',
     }, f.secret);
-    await click(form + ' button');
-    await until(() => evaluate(() => document.querySelector('[data-copy-status]').textContent.includes('This copy has changed')),
+    await click(form + ' button[type=submit]');
+    await until(() => evaluate(() => document.querySelector('dialog[open] [data-dialog-status]').textContent.includes('This copy has changed')),
         'stale copy message');
     await open('/admin/collection/4/copies?lang=en');
     assert.equal(await evaluate(editor => Boolean(document.querySelector(editor)), editor), false);

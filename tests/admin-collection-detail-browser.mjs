@@ -485,7 +485,7 @@ try {
 
     await navigate('/admin/collection/2/copies');
     assert.equal(await evaluate(() => document.querySelector('[data-detail-header]').textContent.includes('已封存') &&
-        !document.querySelector('[data-copy-action=create]') && document.querySelector('[data-copy-action=edit] input[name=label]').disabled), true);
+        !document.querySelector('[data-copy-action=create]') && !document.querySelector('[data-copy-action=edit]') && !!document.querySelector('[data-open-copy$="-history"]')), true);
     await capture('archived');
     pass('archived collection is marked and copies are read only');
 
@@ -562,7 +562,7 @@ try {
 
     await evaluate(() => {
         const form = document.querySelector('[data-copy-action=create]');
-        form.closest('details').open = true;
+        document.querySelector('#add-copy').click();
         form.elements.label.value = 'New synthetic copy';
         form.elements.seal.value = 'unknown';
         form.elements.trade.value = 'unknown';
@@ -573,6 +573,7 @@ try {
     assert.equal(await evaluate(() => document.querySelector('[data-detail-header]').textContent.includes('持有副本 · 3')), true);
     pass('copy creation writes once and refreshed header shows 3 held copies');
 
+    await evaluate(() => document.querySelector('[data-open-copy$="-edit"]').click());
     const ratios = await evaluate(() => {
         const luminance = rgb => rgb.map(channel => {
             const value = channel / 255;
@@ -593,6 +594,7 @@ try {
     });
     assert.ok(ratios.every(ratio => ratio >= 4.5), JSON.stringify(ratios));
     pass('WCAG AA sampled contrast ' + ratios.length + '/' + ratios.length + ', minimum ' + Math.min(...ratios).toFixed(2));
+    await evaluate(() => document.querySelector('dialog[open] [data-close-copy]').click());
     physicalFixture = await physical.exports.sleeveWorkflowFixture();
     bindings.PHYSICAL_COMPONENT_SIGNING_KEY = physicalFixture.secret;
     physicalFixture.sqlite.exec(`

@@ -265,7 +265,7 @@ try {
  for(const width of [1280,375]){
   await viewport(width);
   await open(copiesPath);
-  assert(await evaluate(`document.querySelector('#add-copy').open && document.querySelector('#add-copy [name=seal]').required`));
+  assert(await evaluate(`document.querySelector('#copy-create').open && document.querySelector('#copy-create [name=seal]').required`));
   assert(await evaluate(`document.documentElement.scrollWidth<=innerWidth`));
   await capture('copy-'+width);
  }

@@ -114,3 +114,25 @@ export function collectionCopyStatements(db:D1Database,collectionKey:number|stri
         .bind(seal??'unknown',trade??'unknown',requestKey));
     return statements;
 }
+
+// Keep this page-only read separate from readCollectionCopies, which also supplies the API response.
+export async function readCopyBoxStatuses(db: D1Database, collectionId: number, copyIds: number[]) {
+    if (!copyIds.length) return new Map<number, string>();
+    const placeholders = copyIds.map(() => '?').join(',');
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+        const deadline = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new HttpError(503, 'DATABASE_UNAVAILABLE')), 8000);
+        });
+        const result = await Promise.race([
+            db.prepare(`SELECT copy_id, status FROM v2_box_completion_current
+                WHERE collection_id=? AND copy_id IN (${placeholders})`)
+                .bind(collectionId, ...copyIds).all<{copy_id: number; status: string}>(),
+            deadline,
+        ]);
+        if (!result.success) throw new HttpError(503, 'DATABASE_UNAVAILABLE');
+        return new Map(result.results.map(row => [row.copy_id, row.status]));
+    } finally {
+        clearTimeout(timer);
+    }
+}

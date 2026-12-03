@@ -2,7 +2,7 @@
 import { env } from 'cloudflare:workers';
 import AdminLayout from '../../../../layouts/AdminLayout.astro';
 import { inventoryTargets, inventoryToday } from '../../../../lib/copy-inventory';
-import { readCollectionCopies } from '../../../../lib/collection-copies';
+import { readCollectionCopies, readCopyBoxStatuses } from '../../../../lib/collection-copies';
 import { HttpError } from '../../../../lib/notbgg-admin-api';
 import { conditionCodes } from '../../../../lib/purchase-admin';
 import { adminScopeLabel, adminSealLabel, adminStatusLabel, adminTradeLabel } from '../../../../lib/admin-labels';
@@ -10,7 +10,7 @@ import { createCopySeals, createCopyTrades, readCollectionHeader } from '../../.
 import CollectionDetailHeader from '../../../../components/admin/CollectionDetailHeader.astro';
 import CollectionDetailTabs from '../../../../components/admin/CollectionDetailTabs.astro';
 import CollectionProgress from '../../../../components/admin/CollectionProgress.astro';
-import { readCollectionProgress } from '../../../../lib/collection-progress';
+import { evaluateCollectionProgress, readCollectionProgress } from '../../../../lib/collection-progress';
 export const prerender=false;
 const lang=Astro.url.searchParams.get('lang')==='en'?'en':'zh-TW';
 const en=lang==='en',t=(zh:string,english:string)=>en?english:zh;
@@ -21,6 +21,8 @@ const validScope=scope==='production'||scope==='test';
 const headerPromise=validScope&&Number.isSafeInteger(collectionId)&&collectionId>0
     ?readCollectionHeader(env.DB,collectionId,scope):undefined;
 let data:Awaited<ReturnType<typeof readCollectionCopies>>|undefined;
+let boxStatuses = new Map<number, string>();
+let boxError = false;
 let error='';
 try{
     if(scope!=='production'&&scope!=='test')throw new HttpError(400,'INVALID_SCOPE');
@@ -29,7 +31,7 @@ try{
     Astro.response.status=failure instanceof HttpError?failure.status:503;
     error=t('無法讀取副本，請確認收藏、資料範圍或稍後重試。','Could not load copies. Check the collection and scope, or retry later.');
 }
-const title=t('收藏副本、語言與版本','Collection copies, languages and editions');
+const title=t('收藏副本','Collection copies');
 const header=await headerPromise;
 if(header===null)Astro.response.status=404;
 const progress=validScope && Number.isSafeInteger(collectionId) && collectionId>0 && Astro.response.status!==404 && !header?.archived_at
@@ -44,41 +46,127 @@ const statusNames:Record<string,string>={
 const today=inventoryToday();
 const base='/admin/collection/'+collectionId+'/copies?scope='+scope+'&lang='+lang;
 const tagNames:Record<string,string>={sealed:t('未拆封','Sealed'),opened_unplayed:t('拆封未玩','Opened, unplayed'),sleeved:t('已套卡套','Sleeved'),missing_parts:t('缺少組件','Missing parts'),moisture_damage:t('受潮損壞','Moisture damage')};
+const copyProgress = progress ? evaluateCollectionProgress(progress, scope).copies : [];
+const progressById = new Map(copyProgress.map(copy => [copy.id, copy]));
+const inCollection = copyProgress.filter(copy => copy.inventory_status === 'in_collection').length;
+const loaned = copyProgress.filter(copy => copy.inventory_status === 'loaned').length;
+if (data && header?.counting_mode !== 'not_required') {
+    try {
+        boxStatuses = await readCopyBoxStatuses(env.DB, collectionId, data.copies
+            .filter(copy => copy.inventory_status === 'in_collection').map(copy => Number(copy.id)));
+    } catch (failure) {
+        console.error('Copy box status unavailable', failure instanceof Error ? failure.name : 'Unknown error');
+        boxError = true;
+        Astro.response.status = 503;
+    }
+}
+const inspectionNames: Record<string, string> = {
+    unchecked:t('未檢查','Unchecked'), checked:t('已檢查確認','Checked'), needs_review:t('待複查','Needs review'),
+};
+const actionNames = {
+    edit:t('編輯資料','Edit details'), inventory:t('變更狀態','Change status'),
+    condition:t('狀況與檢查','Condition & inspection'), history:t('紀錄','History'),
+};
+const componentsHref = '/admin/collection/'+collectionId+'/components?scope='+scope+'&lang='+lang;
 ---
-<AdminLayout lang={lang} title={title} languageParams={{scope}}>
-<main id="editor-content" class="admin-page admin-kit admin-detail" data-copies-admin data-collection-id={collectionId} data-scope={scope} data-lang={lang}>
+<AdminLayout lang={lang} title={title} languageParams={{scope, ...(after ? {after: String(after)} : {})}}>
+<main id="editor-content" class="admin-page admin-kit admin-detail" data-copies-admin data-collection-id={collectionId} data-scope={scope} data-lang={lang} data-open-add={Astro.url.searchParams.get("add") === "1" ? "1" : undefined}>
     <CollectionDetailHeader header={header} scope={validScope?scope:'production'} lang={lang} fallback={title} error={detailError}/>
     {validScope && <CollectionProgress data={progress} id={String(collectionId)} scope={scope} lang={lang}/>}
     {validScope && Number.isSafeInteger(collectionId) && collectionId>0 && Astro.response.status!==404 &&
         <CollectionDetailTabs id={String(collectionId)} scope={scope} lang={lang} active="copies"/>}
-    {header && <h2>{title}</h2>}
     {error&&<p role="alert">{error}</p>}
     <p role="status" aria-live="polite" tabindex="-1" data-copy-status></p>
     <p role="status" data-inventory-warning hidden class="inventory-warning">
         {t('這個收藏已經沒有持有中的副本，可以到基本資料修改收藏狀態。','This collection has no held copies. You can change its status in Basic details.')}
         <a class="admin-kit-button" href={'/admin/collection/'+collectionId+'?scope='+scope+'&lang='+lang}>{t('基本資料','Basic details')}</a>
     </p>
-    {data&&<>
-        {!header && <h2>{data.collection.name} · #{collectionId} · {adminScopeLabel(scope,en)}</h2>}
-        <p>{t('每份實際收藏可分別記錄語言與版本。此處不會連動修改整體收藏狀態或購買紀錄。','Each physical copy can have its own language and edition. These edits are independent of the collection status and purchases.')}</p>
-        {data.collection.archived?<p>{t('收藏已封存，目前為唯讀。','This collection is archived and read only.')}</p>:
-            <details id="add-copy" open={Astro.url.searchParams.get('add')==='1'} class="admin-kit-panel admin-detail-panel">
-                <summary>{t('新增一份副本','Add a copy')}</summary>
+
+    {data && <>
+        {!header && <p>{data.collection.name} · #{collectionId} · {adminScopeLabel(scope,en)}</p>}
+        <div class="copy-heading">
+            <h2>{title}{progress && (en ? ` (${copyProgress.length})` : `（${copyProgress.length}）`)}</h2>
+            {!data.collection.archived && <button id="add-copy" type="button" class="admin-kit-button" data-variant="primary" data-open-copy="copy-create">{t('新增副本','Add copy')}</button>}
+        </div>
+        {progress && <p data-copy-totals>{t(`在藏 ${inCollection} · 借出 ${loaned} · 其他 ${copyProgress.length-inCollection-loaned}`,`In collection ${inCollection} · Loaned ${loaned} · Other ${copyProgress.length-inCollection-loaned}`)}</p>}
+        <p>{t('每份實際收藏可分別記錄語言與版本。','Each copy can have its own language and edition.')}</p>
+        {data.collection.archived && <p>{t('收藏已封存，目前為唯讀。','This collection is archived and read only.')}</p>}
+        {data.copies.length === 0 && <p>{t('此頁沒有副本資料。','There are no copies on this page.')}</p>}
+        {!data.collection.archived && <dialog id="copy-create" aria-labelledby="copy-create-title">
+            <h3 id="copy-create-title">{t('新增一份副本','Add a copy')}</h3>
                 <form data-copy-action="create" class="fields">
                     <input name="expectedRevision" type="hidden" value={data.collection.revision}/>
                     {fields.map(([name,label,max])=><label>{label}<input name={name} maxlength={max}/></label>)}
                     <label>{t('封膜狀態','Seal status')}<select name="seal" required><option value="">{t('請選擇','Choose…')}</option>{createCopySeals.map(value=><option value={value}>{adminSealLabel(value,en)}</option>)}</select></label>
 <label>{t('取得時品況','Condition at acquisition')}<select name="trade" required><option value="">{t('請選擇','Choose…')}</option>{createCopyTrades.map(value=><option value={value}>{adminTradeLabel(value,en)}</option>)}</select></label>
-                    <button class="admin-kit-button" data-variant="primary">{t('確認新增副本','Add copy')}</button>
+                    <button type="submit" class="admin-kit-button" data-variant="primary">{t('確認新增副本','Add copy')}</button>
+                    <p class="copy-feedback" role="status" tabindex="-1" data-dialog-status></p>
+                    <button type="button" class="admin-kit-button" data-close-copy>{t('取消','Cancel')}</button>
                 </form>
-            </details>}
-        {data.copies.length===0&&<p>{t('此頁沒有副本資料。','There are no copies on this page.')}</p>}
-        {data.copies.map(copy=><article id={'copy-'+copy.id} class="admin-kit-panel admin-detail-panel" data-copy-id={String(copy.id)}>
-            <h3>#{String(copy.id)} {String(copy.copy_label??'')}</h3>
-            <section data-copy-inventory>
-                <p>{adminSealLabel(String(copy.seal_status),en)} · <span data-inventory-label>{statusNames[String(copy.inventory_status)]}</span></p>
-                {!data.collection.archived&&<details data-inventory-editor>
-                    <summary>{t('變更狀態','Change status')}</summary>
+
+        </dialog>}
+        {data.copies.map(copy => {
+            const id = Number(copy.id);
+            const copyTitle = `#${id} ${copy.copy_label || t('未命名','Unnamed')}`;
+            const currentStatus = statusNames[String(copy.inventory_status)];
+            const counts = progressById.get(id);
+            const sealBlocked = counts && (counts.counted > 0 || counts.used > 0 || counts.legacy);
+            const box = boxStatuses.get(id);
+            const boxLabel = boxError ? t('無法讀取','Unavailable') : box === 'complete' ? t('完成','Complete')
+                : box === 'incomplete' ? t('未完成','Incomplete') : t('尚未判定','Not evaluated');
+            return <>
+            <article id={'copy-'+id} tabindex="-1" class="admin-kit-panel admin-detail-panel copy-card" data-copy-id={id}>
+                <h3>{copyTitle}</h3>
+                <ul class="copy-labels" aria-label={t('副本狀態','Copy status')}>
+                    <li data-inventory-label>{currentStatus}</li>
+                    <li>{!copy.seal_status || copy.seal_status === 'unknown'
+                        ? t('封裝狀態未知','Seal status unknown')
+                        : adminSealLabel(String(copy.seal_status),en)}</li>
+                </ul>
+                <dl class="copy-info">
+                    <div><dt>{t('語言','Language')}</dt><dd>{String(copy.language_code || '—')}</dd></div>
+                    <div><dt>{t('版本','Edition')}</dt><dd>{String(copy.edition || '—')}</dd></div>
+                    <div>
+                        <dt>{t('取得時品況','Condition at acquisition')}</dt>
+                        <dd>{adminTradeLabel(String(copy.trade_condition || 'unknown'),en)}</dd>
+                    </div>
+                    <div>
+                        <dt>{t('副本檢查','Copy inspection')}</dt>
+                        <dd>{inspectionNames[String(copy.inspection_status)] ?? t('未知','Unknown')}</dd>
+                    </div>
+                    {copy.inventory_status === 'in_collection' && <div class="copy-count" data-copy-count>
+                        <dt>{t('清點摘要','Inventory summary')}</dt>
+                        <dd>{header?.counting_mode === 'not_required' || progress?.counting_mode === 'not_required'
+                            ? t('免清點','Counting not required') : <>
+                            {counts ? t(`已清點 ${counts.counted}／${counts.applicable} 種`,`Counted ${counts.counted}/${counts.applicable} types`) : t('清點進度無法讀取','Count progress unavailable')}
+                            {' · '}{t('整盒判定','Box completion')}{' · '}{boxLabel}
+                            <a class="admin-kit-button" href={componentsHref}>{t('到組件頁','Go to components')}</a>
+                        </>}</dd>
+                    </div>}
+                </dl>
+                <div class="copy-actions">
+                    {(data.collection.archived ? ['history'] as const : ['inventory','edit','condition','history'] as const).map(action =>
+                        <button type="button" class="admin-kit-button" data-variant={action === 'inventory' ? 'primary' : 'secondary'}
+                            data-open-copy={`copy-${id}-${action}`}>{actionNames[action]}</button>)}
+                </div>
+            </article>
+            {!data.collection.archived && <>
+                <dialog id={`copy-${id}-edit`} aria-labelledby={`title-${id}-edit`}>
+                    <h3 id={`title-${id}-edit`}>{actionNames.edit}</h3>
+                    <p>{copyTitle}</p>
+            <form data-copy-action="edit" class="fields">
+                <input name="copyId" type="hidden" value={String(copy.id)}/>
+                <input name="expectedRevision" type="hidden" value={data.collection.revision}/>
+                {fields.map(([name,label,max,column])=><label>{label}<input name={name} maxlength={max} value={String(copy[column]??'')} disabled={data.collection.archived}/></label>)}
+                {!data.collection.archived&&<button type="submit" class="admin-kit-button" data-variant="secondary">{t('儲存副本','Save copy')}</button>}
+                <p class="copy-feedback" role="status" tabindex="-1" data-dialog-status></p>
+                    <button type="button" class="admin-kit-button" data-close-copy>{t('取消','Cancel')}</button>
+                </form>
+
+                </dialog>
+                <dialog id={`copy-${id}-inventory`} data-inventory-editor aria-labelledby={`title-${id}-inventory`}>
+                    <h3 id={`title-${id}-inventory`}>{actionNames.inventory}</h3>
+                    <p>{copyTitle} · {currentStatus}</p>
                     <form data-copy-action="inventory" data-from={copy.inventory_status} class="fields">
                         <input name="copyId" type="hidden" value={String(copy.id)}/>
                         <input name="expectedRevision" type="hidden" value={String(copy.inventory_revision)}/>
@@ -89,29 +177,17 @@ const tagNames:Record<string,string>={sealed:t('未拆封','Sealed'),opened_unpl
                         <label>{t('發生日期','Date of change')}<input name="occurredOn" type="date" value={today} min="1990-01-01" max={today} required/></label>
                         <label data-counterparty hidden>{t('對象（選填，僅後台可見）','Counterparty (optional, admin only)')}<input name="counterparty" maxlength="100" disabled/></label>
                         <label><span data-note-label>{t('備註（選填，僅後台可見）','Note (optional, admin only)')}</span><textarea name="note" maxlength="500"></textarea></label>
-                        <button class="admin-kit-button" data-variant="primary">{t('儲存狀態','Save status')}</button>
-                    </form>
-                </details>}
-                <details data-inventory-history>
-                    <summary>{t('狀態紀錄','Status history')}</summary>
-                    {copy.inventory_events.length===0?<p>{t('尚無狀態紀錄。','No status changes recorded.')}</p>:
-                        <ol>{copy.inventory_events.map(entry=><li>
-                            <strong>{statusNames[entry.from_status]} → {statusNames[entry.to_status]}</strong>
-                            {' · '}<time datetime={entry.occurred_on}>{entry.occurred_on}</time>
-                            {entry.counterparty&&<div>{t('對象','Counterparty')} · {entry.counterparty}</div>}
-                            {entry.note&&<div>{t('備註','Note')} · {entry.note}</div>}
-                        </li>)}</ol>}
-                </details>
-            </section>
-            <form data-copy-action="edit" class="fields">
-                <input name="copyId" type="hidden" value={String(copy.id)}/>
-                <input name="expectedRevision" type="hidden" value={data.collection.revision}/>
-                {fields.map(([name,label,max,column])=><label>{label}<input name={name} maxlength={max} value={String(copy[column]??'')} disabled={data.collection.archived}/></label>)}
-                {!data.collection.archived&&<button class="admin-kit-button" data-variant="secondary">{t('儲存副本','Save copy')}</button>}
-            </form>
-            <details class="copy-condition"><summary>{t('副本狀況與檢查','Copy condition & inspection')}</summary>
+                        <button type="submit" class="admin-kit-button" data-variant="primary">{t('儲存狀態','Save status')}</button>
+                        <p class="copy-feedback" role="status" tabindex="-1" data-dialog-status></p>
+                    <button type="button" class="admin-kit-button" data-close-copy>{t('取消','Cancel')}</button>
+                </form>
+
+                </dialog>
+                <dialog id={`copy-${id}-condition`} aria-labelledby={`title-${id}-condition`}>
+                    <h3 id={`title-${id}-condition`}>{actionNames.condition}</h3>
+                    <p>{copyTitle}</p>
              <p>{t('狀況與收藏生命週期分開；不會修改任何組件清點。其他損壞請填寫私人說明；全新與未拆封分別記錄。','Conditions are separate from the collection lifecycle. No component counts are changed. Describe other damage in private notes; new condition and sealed status are separate.')}</p>
-             <form data-copy-action="condition" class="fields">
+             <form data-copy-action="condition" data-seal-blocked={sealBlocked ? "1" : undefined} class="fields">
               <input name="copyId" type="hidden" value={String(copy.id)}/><input name="revision" type="hidden" value={String(copy.condition_revision)}/>
               <label>{t('封膜狀態','Seal status')}<select name="seal" disabled={data.collection.archived}>{createCopySeals.map(s=><option value={s} selected={s===copy.seal_status}>{adminSealLabel(s,en)}</option>)}</select></label>
               <label>{t('副本檢查狀態','Copy inspection status')}<select name="inspection" disabled={data.collection.archived}>{['unchecked','checked','needs_review'].map((s,i)=><option value={s} selected={s===copy.inspection_status}>{[t('未檢查','Unchecked'),t('已檢查確認','Checked'),t('待複查','Needs review')][i]}</option>)}</select></label>
@@ -119,10 +195,28 @@ const tagNames:Record<string,string>={sealed:t('未拆封','Sealed'),opened_unpl
               <label>{t('檢查日期（可留空）','Inspection date (optional)')}<input name="date" type="date" value={String(copy.condition_checked_at??'')} disabled={data.collection.archived}/></label>
               <fieldset><legend>{t('既有狀況標籤','Condition tags')}</legend>{conditionCodes.map(code=><label><input name="tags" type="checkbox" value={code} checked={data.tags.some(tag=>tag.owned_copy_id===copy.id&&tag.condition_code===code)} disabled={data.collection.archived}/>{tagNames[code]}</label>)}</fieldset>
               <label>{t('缺件、損壞說明與備註（私人）','Missing parts, damage & notes (private)')}<textarea name="details" maxlength="3000" disabled={data.collection.archived}>{String(copy.condition_details??'')}</textarea></label>
-              {!data.collection.archived&&<button class="admin-kit-button" data-variant="secondary">{t('儲存副本狀況','Save copy condition')}</button>}
-             </form>
-            </details>
-        </article>)}
+              {!data.collection.archived&&<button type="submit" class="admin-kit-button" data-variant="secondary">{t('儲存副本狀況','Save copy condition')}</button>}
+                 <p class="copy-feedback" role="status" tabindex="-1" data-dialog-status></p>
+                    <button type="button" class="admin-kit-button" data-close-copy>{t('取消','Cancel')}</button>
+                </form>
+
+                </dialog>
+            </>}
+            <dialog id={`copy-${id}-history`} data-inventory-history aria-labelledby={`title-${id}-history`}>
+                <h3 id={`title-${id}-history`}>{actionNames.history}</h3>
+                <p>{copyTitle}</p>
+                    {copy.inventory_events.length===0?<p>{t('尚無狀態紀錄。','No status changes recorded.')}</p>:
+                        <ol>{copy.inventory_events.map(entry=><li>
+                            <strong>{statusNames[entry.from_status]} → {statusNames[entry.to_status]}</strong>
+                            {' · '}<time datetime={entry.occurred_on}>{entry.occurred_on}</time>
+                            {entry.counterparty&&<div>{t('對象','Counterparty')} · {entry.counterparty}</div>}
+                            {entry.note&&<div>{t('備註','Note')} · {entry.note}</div>}
+                        </li>)}</ol>}
+
+                <button type="button" class="admin-kit-button" data-close-copy>{t('關閉','Close')}</button>
+            </dialog>
+            </>;
+        })}
         <nav aria-label={t('分頁','Pagination')}>
             {after>0&&<a class="admin-kit-button" data-variant="secondary" href={base}>{t('第一頁','First page')}</a>}
             {data.nextCursor!==null&&<a class="admin-kit-button" data-variant="secondary" href={base+'&after='+data.nextCursor}>{t('下一頁','Next page')}</a>}
@@ -132,13 +226,48 @@ const tagNames:Record<string,string>={sealed:t('未拆封','Sealed'),opened_unpl
 </AdminLayout>
 <script>import '../../../../lib/collection-copies-controller';</script>
 
+
 <style>
-  #add-copy :is(summary, input:not([type="hidden"]), select, button) { min-block-size: 44px; max-inline-size: 100%; }
-  [data-copy-inventory] :is(summary, input:not([type="hidden"]), select, textarea, button),
-  .inventory-warning a { min-block-size: 44px; max-inline-size: 100%; }
-  [data-copy-inventory] summary { cursor: pointer; align-content: center; }
-  [data-copy-inventory] [hidden] { display: none; }
-  [data-copy-inventory] li { overflow-wrap: anywhere; }
-  [data-copy-inventory] ol { padding-inline-start: 1.5rem; }
-  .inventory-warning { padding: .75rem; border: 1px solid currentColor; border-radius: .5rem; }
+    .copy-heading, .copy-labels, .copy-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+    .copy-heading { justify-content: space-between; }
+    .copy-labels { list-style: none; padding: 0; }
+    .copy-labels li { padding: .25rem .6rem; border: 1px solid var(--admin-border, #767676); border-radius: 1rem; }
+    .copy-card, dialog { overflow-wrap: anywhere; }
+    .copy-card { scroll-margin-block-start: 1rem; }
+    .copy-info { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem 1rem; }
+    .copy-info dt { font-weight: 600; }
+    .copy-info dd { margin: 0; }
+    .copy-count { grid-column: 1 / -1; }
+    .copy-count a { margin-inline-start: .5rem; }
+    dialog {
+        box-sizing: border-box;
+        width: min(36rem, calc(100% - 2rem));
+        max-height: calc(100dvh - 2rem);
+        overflow: auto;
+        padding: 1rem;
+        border: 1px solid var(--admin-border, #767676);
+        border-radius: .75rem;
+        color: inherit;
+        background: var(--bg-surface, Canvas);
+    }
+    dialog::backdrop { background: rgb(0 0 0 / .55); }
+    dialog .fields { display: grid; gap: .65rem; }
+    dialog label { display: grid; min-width: 0; }
+    dialog fieldset { min-width: 0; }
+    dialog fieldset label { display: flex; align-items: center; gap: .5rem; min-height: 44px; }
+    dialog :is(input,select,textarea,button), .copy-actions button, .copy-heading button, .copy-count a, .inventory-warning a {
+        min-block-size: 44px;
+        max-inline-size: 100%;
+    }
+    dialog input[type=checkbox] { min-inline-size: 44px; }
+    dialog :is(input,select,textarea) { box-sizing: border-box; }
+    dialog [hidden], .copy-feedback:empty { display: none; }
+    dialog ol { padding-inline-start: 1.5rem; }
+    .inventory-warning { padding: .75rem; border: 1px solid currentColor; border-radius: .5rem; }
+    @media (max-width: 540px) {
+        .copy-info { grid-template-columns: minmax(0, 1fr); }
+        .copy-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .copy-actions button { inline-size: 100%; }
+        .copy-actions [data-variant="primary"] { grid-column: 1 / -1; }
+    }
 </style>
