@@ -1,4 +1,4 @@
-import { componentTypes, componentUnits, maxComponentQuantity } from './physical-component-values';
+import { findComponentKind, resolveComponentKind, componentUnits, maxComponentQuantity } from './physical-component-values';
 
 export const batchLimit = 50;
 export const batchSpacingMs = 2_500;
@@ -23,7 +23,7 @@ export function batchRow(fields: BatchFields, malformed = false): BatchRow {
 export function parseBatchPaste(value: string) {
     return value.split(/\r\n|\r|\n/).filter(line => line.includes('\t') || line.trim()).map(line => {
         const [name, expected = '', type = '', unit = '', ...extra] = line.split('\t').map(cell => cell.trim());
-        return batchRow({ name, expected, type, unit }, !line.includes('\t') || extra.length > 0);
+        return batchRow({ name, expected, type: resolveComponentKind(type)?.code ?? type, unit }, !line.includes('\t') || extra.length > 0);
     });
 }
 
@@ -36,7 +36,7 @@ function attributes(row: BatchRow, defaults: Defaults) {
     const { name, expected, type, unit } = row.fields;
     return {
         name: name.trim(), expected: expected.trim() === '' ? null : Number(expected),
-        type: type || defaults.type, unit: unit || defaults.unit,
+        type: type || defaults.type, unit: unit || (type && findComponentKind(type)?.default_unit) || defaults.unit,
     };
 }
 
@@ -56,7 +56,7 @@ export function validateBatch(rows: BatchRow[], defaults: Defaults, existing: Re
             if (!name || name.length > 160) errors.push('name');
             if (expected !== null && (!/^\d+$/.test(row.fields.expected.trim())
                 || !Number.isSafeInteger(expected) || expected < 1 || expected > maxComponentQuantity)) errors.push('expected');
-            const knownType = (componentTypes as readonly string[]).includes(type);
+            const knownType = Boolean(findComponentKind(type));
             const knownUnit = (componentUnits as readonly string[]).includes(unit);
             if (!knownType) errors.push('type');
             if (!knownUnit) errors.push('unit');
@@ -276,7 +276,7 @@ export function mountComponentBatch(root: HTMLDetailsElement, clock?: BatchTimin
         columns: t('請使用 2～4 個 Tab 分隔欄位，或刪除此列後重新貼上。', 'Use 2–4 tab-separated cells, or remove this row and paste it again.'),
         name: t('名稱必填，最多 160 個字元。', 'Enter a name of up to 160 characters.'),
         expected: t('數量須留空或輸入 1～100,000 的整數。', 'Leave quantity blank or enter a whole number from 1 to 100,000.'),
-        type: t('無法辨識類型。', 'Unrecognized type.'),
+        type: t('無法辨識類型，或名稱符合多種類型。', 'Unrecognized or ambiguous type.'),
         unit: t('無法辨識單位。', 'Unrecognized unit.'),
         pair: t('卡牌類型與「張」單位必須搭配使用。', 'The card type and card unit must be used together.'),
         duplicate: t('同批有重複名稱。', 'This name appears more than once in the batch.'),
@@ -413,11 +413,18 @@ export function mountComponentBatch(root: HTMLDetailsElement, clock?: BatchTimin
         return true;
     }
 
+    let manualDefaultUnit: string | undefined;
     for (const field of ['type', 'unit'] as const) {
         for (const option of options[field]) defaults[field].add(new Option(option.text, option.value));
         defaults[field].value = batch.defaults[field];
         defaults[field].addEventListener('change', () => {
             batch.defaults[field] = defaults[field].value;
+            if (field === 'unit') manualDefaultUnit = defaults.unit.value;
+            if (field === 'type') {
+                const kind = findComponentKind(defaults.type.value);
+                if (kind) defaults.unit.value = batch.defaults.unit = kind.code === 'card'
+                    ? 'card' : manualDefaultUnit ?? kind.default_unit;
+            }
             refresh();
         });
     }
@@ -429,11 +436,9 @@ export function mountComponentBatch(root: HTMLDetailsElement, clock?: BatchTimin
             return;
         }
         for (const row of rows) {
-            for (const field of ['type', 'unit'] as const) {
-                const value = row.fields[field];
-                row.fields[field] = options[field].find(option =>
-                    nameKey(option.value) === nameKey(value) || nameKey(option.text) === nameKey(value))?.value ?? value;
-            }
+            const value = row.fields.unit;
+            row.fields.unit = options.unit.find(option =>
+                nameKey(option.value) === nameKey(value) || nameKey(option.text) === nameKey(value))?.value ?? value;
         }
         if (append(rows)) {
             reviewed = true;

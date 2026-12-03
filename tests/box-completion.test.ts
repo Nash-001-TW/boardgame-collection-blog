@@ -8,7 +8,7 @@ import { evaluateBoxCompletion, projectBoxCompletionInput, readBoxCompletionInpu
 import { classifyStoredComponents } from '../src/lib/component-classifier-adapter.ts';
 import { writePhysicalComponent } from '../src/lib/physical-component-management.ts';
 import { accessFixture } from './helpers/notbgg-access-fixture.ts';
-import { isolatedNotBggD1, migrateIsolatedD1 } from './helpers/notbgg-local-d1.ts';
+import { isolatedNotBggD1, migrateIsolatedD1, migrationStatements } from './helpers/notbgg-local-d1.ts';
 
 const base: BoxCompletionInput = {
     archived: false, definitionIds: [1, 2], u: 0,
@@ -105,6 +105,7 @@ test('B07, B14 and B15: isolated Miniflare page and rows_read before/after', asy
     const auth = await accessFixture();
     try {
         await migrateIsolatedD1(db, '0029_box_completion_events.sql');
+        await assert.doesNotReject(async () => db.batch(migrationStatements(await readFile('migrations/0030_component_kinds.sql', 'utf8')).map(sql => db.prepare(sql))));
         await db.batch([
             db.prepare("INSERT INTO v2_collection_items(id,display_name,acquisition_status) VALUES(1,'Synthetic <box>','owned')"),
             db.prepare("INSERT INTO v2_owned_copies(id,collection_item_id,copy_label,seal_status) VALUES(1,1,'Open','unsealed'),(2,1,'Sealed','sealed')"),

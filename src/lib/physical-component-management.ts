@@ -5,7 +5,7 @@ import { commitSharedQuantity, confirmedQuantityOperationStatus, logQuantityErro
     recoverQuantityResult } from './shared-quantity-commit';
 import { currentQuantityEpoch, parseQuantityBaseline, previewSharedQuantity, verifyQuantityPreview } from './shared-quantity-preview';
 
-import { componentTypes, componentUnits, maxComponentQuantity, isCountDate } from './physical-component-values';
+import { componentKinds, findComponentKind, componentUnits, maxComponentQuantity, isCountDate } from './physical-component-values';
 import { changeComponentApplicability } from './component-applicability';
 import { evaluateBoxCompletion } from './box-completion';
 import { boxDecisionStatements, completeCopies, evaluatedBox, executeBoxBatch, predictBox, readBoxWrite } from './box-completion-write';
@@ -33,18 +33,26 @@ function fields(body: Record<string, unknown>, allowed: string[]) {
 
 function editAttributes(body: Record<string, unknown>) {
     const name = typeof body.name === 'string' ? body.name.trim() : '';
-    const type = body.type as typeof componentTypes[number];
+    const type = body.type as typeof componentKinds[number]['legacy_type'];
     const unit = body.unit as typeof componentUnits[number];
-    if (!name || name.length > 160 || !componentTypes.includes(type) || !componentUnits.includes(unit)
+    // The quantity path receives the stored coarse type, which for rulebook, score pad, reference
+    // sheet and insert kinds is booklet/sheet/insert; accept every coarse type the dictionary maps to.
+    if (!name || name.length > 160 || !componentKinds.some(kind => kind.legacy_type === type) || !componentUnits.includes(unit)
         // Q337: cards must be counted in cards, but mats and maps may also be counted in sheets ("張").
         // Card-only logic (classifier, sleeves, public counts) checks type AND unit, so this stays safe.
         || (type === 'card' && unit !== 'card')) throw new HttpError(400, 'INVALID_COMPONENT_INPUT');
     return { name, type, unit };
 }
 
-function attributes(body: Record<string, unknown>) {
-    const expected = body.expected === null ? null : integer(body.expected, 1, maxComponentQuantity);
-    return { ...editAttributes(body), expected };
+function kindAttributes(body: Record<string, unknown>) {
+    const kind = findComponentKind(body.type);
+    if (!kind) throw new HttpError(400, 'INVALID_COMPONENT_INPUT');
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    const unit = body.unit as typeof componentUnits[number];
+    if (!name || name.length > 160 || !componentUnits.includes(unit) || (kind.code === 'card' && unit !== 'card')) {
+        throw new HttpError(400, 'INVALID_COMPONENT_INPUT');
+    }
+    return { name, type: kind.legacy_type, unit, kind: kind.code };
 }
 
 function editQuantity(value: unknown) {
@@ -73,7 +81,11 @@ async function writeOne(db: D1Database, statement: D1PreparedStatement) {
 async function create(db: D1Database, secret: unknown, actor: string, keyValue: string | null, body: Record<string, unknown>) {
     fields(body, ['action', 'collectionId', 'name', 'type', 'unit', 'expected', 'confirmed']);
     const collectionId = integer(body.collectionId, 1);
-    const data = attributes(body);
+    const { kind, ...attributes } = kindAttributes(body);
+    const expected = body.expected === null ? null : integer(body.expected, 1, maxComponentQuantity);
+    // Keep legacy create fingerprints replayable across the schema change.
+    const data = { ...attributes, expected };
+    const fingerprint = kind === data.type ? data : { ...data, kind };
     if (body.confirmed !== true || !keyValue || !/^[A-Za-z0-9_-]{8,128}$/.test(keyValue)) {
         throw new HttpError(400, 'COMPONENT_CONFIRMATION_REQUIRED');
     }
@@ -87,7 +99,7 @@ async function create(db: D1Database, secret: unknown, actor: string, keyValue: 
     if (!collection) throw new HttpError(404, 'COLLECTION_UNAVAILABLE');
 
     const token = await signPhysicalValue(key, JSON.stringify(['physical-create-key', actor, keyValue]));
-    const digest = await signPhysicalValue(key, JSON.stringify(['physical-create-request', collectionId, collection.scope, data]));
+    const digest = await signPhysicalValue(key, JSON.stringify(['physical-create-request', collectionId, collection.scope, fingerprint]));
     const signature = await signPhysicalValue(key, physicalSourceMessage(token, collectionId, collection.scope, actor, digest));
     const replay = async () => {
         const source = await db.prepare(`
@@ -114,15 +126,15 @@ async function create(db: D1Database, secret: unknown, actor: string, keyValue: 
         const statements = [
             db.prepare(`
                 INSERT INTO v2_component_definitions
-                    (collection_item_id, component_name, component_type, expected_quantity, quantity_unit,
+                    (collection_item_id, component_name, component_type, component_kind, expected_quantity, quantity_unit,
                      physical_creation_token, physical_revision)
-                SELECT c.id, ?, ?, ?, ?, ?, 1 FROM v2_collection_items c
+                SELECT c.id, ?, ?, ?, ?, ?, ?, 1 FROM v2_collection_items c
                 LEFT JOIN v2_collection_management m ON m.collection_item_id = c.id
                 WHERE c.id = ? AND c.record_scope = ? AND m.archived_at IS NULL AND ${evidenceSize} < ?
                   AND ${admission}
                   AND NOT EXISTS (SELECT 1 FROM v2_physical_component_sources WHERE creation_token = ?)
                 RETURNING id
-            `).bind(data.name, data.type, data.expected, data.unit, token, collectionId, collection.scope, maxEvidenceRows,
+            `).bind(data.name, data.type, kind, data.expected, data.unit, token, collectionId, collection.scope, maxEvidenceRows,
                 snapshot?.generation ?? collectionId, token),
             db.prepare(`
                 INSERT INTO v2_physical_component_sources
@@ -371,12 +383,15 @@ export async function writePhysicalComponent(
     }
     if (action !== 'edit' && action !== 'count' && action !== 'assign') throw new HttpError(400, 'INVALID_COMPONENT_ACTION');
     const common = ['action', 'definitionId', 'definitionRevision'];
-    fields(body, [...common, ...(action === 'edit' ? ['name', 'type', 'unit', 'expected', 'previousExpected', 'reason']
+    fields(body, [...common, ...(action === 'edit' ? ['name', 'type', 'unit', 'expected', 'previousExpected', 'reason', 'kindChanged']
         : action === 'count' ? ['copyId', 'revision', 'actual', 'countedOn'] : ['requirementId', 'revision'])]);
     const definitionId = integer(body.definitionId, 1);
     const definitionRevision = integer(body.definitionRevision, 1);
     if (action === 'count') return count(db, secret, actor, key, body, definitionId, definitionRevision);
-    const edit = action === 'edit' ? editAttributes(body) : null;
+    const edit = action === 'edit' ? kindAttributes(body) : null;
+    if (edit && Object.hasOwn(body, 'kindChanged') && typeof body.kindChanged !== 'boolean') {
+        throw new HttpError(400, 'INVALID_COMPONENT_INPUT');
+    }
     const hasExpected = edit !== null && Object.hasOwn(body, 'expected');
     const hasPrior = edit !== null && Object.hasOwn(body, 'previousExpected');
     const expected = hasExpected ? editQuantity(body.expected) : null;
@@ -398,20 +413,41 @@ export async function writePhysicalComponent(
     const proof = [definitionId, definitionRevision, signature, maxEvidenceRows];
     if (edit) {
         const current = await db.prepare(`
-            SELECT d.expected_quantity AS expected FROM v2_component_definitions d
+            SELECT d.expected_quantity AS expected, d.component_type AS type, d.component_kind AS kind FROM v2_component_definitions d
             WHERE d.id IN (SELECT id FROM (${candidate}))
-        `).bind(...proof).first<{ expected: number | null }>();
+        `).bind(...proof).first<{ expected: number | null; type: string; kind: string | null }>();
         if (!current) throw new HttpError(409, 'COMPONENT_STATE_CHANGED');
         if (hasExpected && expected !== current.expected) {
             throw new HttpError(hasPrior ? 409 : 400, hasPrior ? 'COMPONENT_STATE_CHANGED' : 'D1_PREVIOUS_QUANTITY_REQUIRED');
         }
+        // Only an explicit kind change writes the fine kind (§8.3). Without kindChanged, an older caller
+        // sending the coarse code (e.g. 'other' for a playmat) keeps the existing fine kind below.
+        // With kindChanged, choosing a kind whose code equals the coarse type (playmat → other,
+        // meeple → token) is a real change and must be written, not silently ignored.
+        const writeKind = body.kindChanged === true;
+        if (!writeKind && current.kind !== null && edit.type !== current.type) {
+            // An older caller cannot replace a populated kind without an explicit change.
+            // Preserve the existing conflict response for already-used definitions.
+            const used = await db.prepare(`
+                SELECT EXISTS (
+                    SELECT 1 FROM v2_copy_components WHERE component_definition_id = ?
+                    UNION ALL
+                    SELECT 1 FROM v2_sleeve_requirements WHERE component_definition_id = ?
+                ) AS used
+            `).bind(definitionId, definitionId).first<number>('used');
+            if (used) throw new HttpError(409, 'PHYSICAL_TYPE_IN_USE');
+            throw new HttpError(400, 'INVALID_COMPONENT_INPUT');
+        }
+        const type = writeKind || current.kind === null ? edit.type : current.type;
+        if (type === 'card' && edit.unit !== 'card') throw new HttpError(400, 'INVALID_COMPONENT_INPUT');
         return writeOne(db, db.prepare(`
             UPDATE v2_component_definitions
             SET component_name = ?, component_type = ?, quantity_unit = ?,
+                ${writeKind ? 'component_kind = ?,' : ''}
                 physical_revision = physical_revision + 1, updated_at = CURRENT_TIMESTAMP
             WHERE id IN (SELECT id FROM (${candidate})) AND expected_quantity IS ?
             RETURNING id
-        `).bind(edit.name, edit.type, edit.unit, ...proof, current.expected));
+        `).bind(edit.name, type, edit.unit, ...(writeKind ? [edit.kind] : []), ...proof, current.expected));
     }
 
     const revision = integer(body.revision, 0);

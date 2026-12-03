@@ -1,6 +1,7 @@
 ---
 import { evaluateBoxCompletion, projectBoxCompletionInput, readBoxCompletionInput, readBoxConfirmations, readBoxHistory, formatBoxTime, type BoxCompletionInput } from '../../lib/box-completion';
 import { env } from 'cloudflare:workers';
+import { displayedComponentKind } from '../../lib/physical-component-values';
 import PhysicalComponentFields from '../PhysicalComponentFields.astro';
 import D1QuantityPreviewDialog from './D1QuantityPreviewDialog.astro';
 import D1QuantityHistory from './D1QuantityHistory.astro';
@@ -35,7 +36,7 @@ const signingConfigured = typeof secret === 'string' && new TextEncoder().encode
 interface Collection { display_name: string; record_scope: string; archived_at: string | null; }
 let collection: Collection | null = null;
 interface Definition {
-    id: number; component_name: string; component_type: string; quantity_unit: string;
+    id: number; component_name: string; component_type: string; component_kind: string | null; quantity_unit: string;
     expected_quantity: number | null; physical_revision: number;
 }
 interface Copy { id: number; copy_label: string | null; }
@@ -66,7 +67,7 @@ try {
         error = t('找不到收藏。', 'Collection not found.');
     } else {
         const [list, copyList, sleeveList, countList] = await Promise.all([
-            db.prepare(`SELECT id, component_name, component_type, quantity_unit, expected_quantity, physical_revision,
+            db.prepare(`SELECT id, component_name, component_type, component_kind, quantity_unit, expected_quantity, physical_revision,
                                physical_creation_token IS NOT NULL AS managed
                         FROM v2_component_definitions WHERE collection_item_id = ?
                         ORDER BY id`).bind(collectionId).all<Definition & { managed: number }>(),
@@ -295,6 +296,8 @@ const eventDate = new Intl.DateTimeFormat(en ? 'en' : 'zh-TW', {
                         </button>
                         <div class="count-row-body">
                         <h4>#{component.id} {component.component_name}</h4>
+                        <p>{t(displayedComponentKind(component.component_kind, component.component_type).name_zh,
+                            displayedComponentKind(component.component_kind, component.component_type).name_en)}</p>
                         {(!verified || !selectedCopy) && <p class="count-meta">{expectedText}</p>}
                         {!verified ? <p>{t('待確認，不可清點。來源證據不可用或有衝突。', 'Pending verification. Counting is unavailable because source evidence is unavailable or conflicting.')}</p>
                             : selectedCopy && <div data-count-values={JSON.stringify(copies.map(copy => {
@@ -365,6 +368,8 @@ const eventDate = new Intl.DateTimeFormat(en ? 'en' : 'zh-TW', {
                     const assigned = requirements.filter(row => row.component_definition_id === component.id);
                     return <article>
                         <h4>#{component.id} {component.component_name}</h4>
+                        <p>{t(displayedComponentKind(component.component_kind, component.component_type).name_zh,
+                            displayedComponentKind(component.component_kind, component.component_type).name_en)}</p>
                         <button type="button" class="admin-button component-photo-manage" {...photoButton(component, verified)}>
                             {photos.has(component.id) && <img src={photoUrl + photos.get(component.id)!.thumb_key} alt="" loading="lazy" />}
                             {photoLabel}

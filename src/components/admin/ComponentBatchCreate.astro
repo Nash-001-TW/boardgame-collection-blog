@@ -23,8 +23,8 @@ const fields = [
             <textarea data-paste rows="3" aria-describedby={`batch-paste-${collectionId}`}></textarea>
         </label>
         <small id={`batch-paste-${collectionId}`}>{t(
-            '每列用 Tab 分隔：名稱、預期數量、類型（選填）、單位（選填）。類型與單位可用選項名稱或代碼。',
-            'Separate cells with tabs: name, expected quantity, optional type, optional unit. Use option labels or codes for type and unit.',
+            '每列用 Tab 分隔：名稱、預期數量、類型（選填）、單位（選填）。類型可用代碼、中文或英文名稱，斜線分隔的名稱也可單獨使用。單位可用選項名稱或代碼。',
+            'Separate cells with tabs: name, expected quantity, optional type, optional unit. For type, use codes or Chinese or English names, including individual names separated by slashes. For unit, use option labels or codes.',
         )}</small>
         <div class="batch-controls">
             <button class="admin-button" type="button" data-import>{t('加入貼上的列', 'Add pasted rows')}</button>

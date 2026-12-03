@@ -1,4 +1,5 @@
 ---
+import { displayedComponentKind } from '../../../../lib/physical-component-values';
 import { env } from 'cloudflare:workers';
 import AdminLayout from '../../../../layouts/AdminLayout.astro';
 import { loadAdminComponentClassification } from '../../../../lib/admin-component-classification';
@@ -84,6 +85,7 @@ if (cursor !== null && (!/^[1-9][0-9]*$/.test(cursor) || !Number.isSafeInteger(a
               <th scope="col">{t('定義 ID', 'Definition ID')}</th>
               <th scope="col">{t('所屬收藏', 'Collection')}</th>
               <th scope="col">{t('組件名稱', 'Component name')}</th>
+              <th scope="col">{t('類型', 'Type')}</th>
               <th scope="col">component_type</th>
               <th scope="col">{t('分類結果', 'Classification')}</th>
               <th scope="col">{t('分類原因', 'Reason')}</th>
@@ -97,6 +99,10 @@ if (cursor !== null && (!/^[1-9][0-9]*$/.test(cursor) || !Number.isSafeInteger(a
                 <th scope="row">{row.id}</th>
                 <td><a href={'/admin/collection/' + row.collection_item_id + '/components' + (en ? '?lang=en' : '')}>{row.collection_name ? `${row.collection_name} (#${row.collection_item_id})` : `#${row.collection_item_id}`}</a></td>
                 <td>{row.component_name}</td>
+                <td>{t(displayedComponentKind(row.component_kind, row.component_type).name_zh,
+                    displayedComponentKind(row.component_kind, row.component_type).name_en)}
+                    {row.component_kind && row.component_kind !== row.component_type && <> · <code>{row.component_kind}</code></>}
+                </td>
                 <td><code>{row.component_type}</code></td>
                 <td><span class="status-badge" data-classification={result?.classification ?? 'UNKNOWN'}>{labels[result?.classification ?? 'UNKNOWN']}</span></td>
                 <td>{reasons[result?.reason ?? 'EVIDENCE_UNAVAILABLE']}</td>

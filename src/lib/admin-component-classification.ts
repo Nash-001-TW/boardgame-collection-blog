@@ -8,12 +8,13 @@ interface ComponentRow {
     collection_name: string | null;
     component_name: string;
     component_type: string;
+    component_kind: string | null;
 }
 
 export async function loadAdminComponentClassification(db: D1Database, after: number, secret?: unknown) {
     const list = await db.prepare(`
         SELECT d.id, d.collection_item_id, c.display_name AS collection_name,
-               d.component_name, d.component_type
+               d.component_name, d.component_type, d.component_kind
         FROM v2_component_definitions d
         LEFT JOIN v2_collection_items c ON c.id = d.collection_item_id
         WHERE d.id > ?

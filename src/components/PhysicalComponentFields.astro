@@ -1,15 +1,12 @@
 ---
-import { componentTypes, componentUnits, maxComponentQuantity } from '../lib/physical-component-values';
+import { componentKinds, displayedComponentKind, componentUnits, maxComponentQuantity } from '../lib/physical-component-values';
 interface Props {
     en: boolean;
-    component?: { component_name: string; component_type: string; expected_quantity: number | null; quantity_unit: string };
+    component?: { component_name: string; component_type: string; component_kind: string | null; expected_quantity: number | null; quantity_unit: string };
 }
 const { en, component } = Astro.props;
 const t = (zh: string, english: string) => en ? english : zh;
-const types = {
-    card: t('卡牌', 'Card'), token: t('標記', 'Token'), miniature: t('模型', 'Miniature'),
-    tile: t('板塊', 'Tile'), board: t('圖板', 'Board'), die: t('骰子', 'Die'), other: t('其他', 'Other'),
-};
+const kind = displayedComponentKind(component?.component_kind ?? null, component?.component_type ?? 'card');
 const units = {
     piece: t('件', 'Piece'), card: t('張', 'Card'), tile: t('塊', 'Tile'), die: t('顆', 'Die'),
     sheet: t('頁', 'Sheet'), box: t('盒', 'Box'), pack: t('包', 'Pack'), set: t('組', 'Set'), other: t('其他', 'Other'),
@@ -17,8 +14,11 @@ const units = {
 ---
 <label>{t('名稱', 'Name')} <input name="name" required maxlength="160" value={component?.component_name} /></label>
 <label>{t('類型', 'Type')}
-    <select name="type">
-        {componentTypes.map(type => <option value={type} selected={type === (component?.component_type ?? 'card')}>{types[type]}</option>)}
+    <select name="type" data-initial-kind={kind.code} data-legacy-type={component?.component_type}>
+        {componentKinds.map(option =>
+            <option value={option.code} selected={option.code === kind.code} data-default-unit={option.default_unit}>
+                {t(option.name_zh, option.name_en)}
+            </option>)}
     </select>
 </label>
 <label>{t('單位', 'Unit')}
@@ -29,3 +29,34 @@ const units = {
 <label>{t('預期數量（可留空）', 'Expected quantity (optional)')}
     <input name="expected" type="number" min={component ? 0 : 1} max={maxComponentQuantity} step="1" value={component?.expected_quantity ?? undefined} />
 </label>
+
+<script>
+    const manuallySelectedUnits = new WeakMap<HTMLSelectElement, string>();
+
+    document.addEventListener('change', event => {
+        const select = event.target;
+        if (!(select instanceof HTMLSelectElement)) return;
+        const form = select.form;
+        const kind = form?.elements.namedItem('type');
+        const unit = form?.elements.namedItem('unit');
+        if (!(kind instanceof HTMLSelectElement) || kind.dataset.initialKind === undefined
+            || !(unit instanceof HTMLSelectElement)) return;
+        if (select === unit) {
+            if (kind.value === 'card') unit.value = 'card';
+            else manuallySelectedUnits.set(unit, unit.value);
+        }
+        if (select === kind) {
+            const original = kind.dataset.legacyType && kind.value === kind.dataset.initialKind
+                ? Array.from(unit.options).find(option => option.defaultSelected)?.value : undefined;
+            unit.value = kind.value === 'card' ? 'card'
+                : manuallySelectedUnits.get(unit) ?? original ?? kind.selectedOptions[0].dataset.defaultUnit!;
+        }
+    });
+
+    document.addEventListener('reset', event => {
+        if (!(event.target instanceof HTMLFormElement)
+            || !event.target.querySelector('select[data-initial-kind]')) return;
+        const unit = event.target.elements.namedItem('unit');
+        if (unit instanceof HTMLSelectElement) manuallySelectedUnits.delete(unit);
+    });
+</script>

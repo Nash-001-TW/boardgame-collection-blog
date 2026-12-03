@@ -944,6 +944,24 @@ if (manager) {
         form.querySelector<HTMLInputElement>('[name="name"]')?.focus();
     }
 
+    function adviseSeparateKindSave(form: HTMLFormElement, kind: HTMLSelectElement) {
+        formNotice(form, t('請先單獨儲存分類，再更正預期數量',
+            'Save the kind change first, then correct the expected quantity.'));
+        kind.focus();
+    }
+
+    manager.addEventListener('invalid', event => {
+        const field = event.target;
+        if (!(field instanceof HTMLTextAreaElement) || field.name !== 'reason') return;
+        const form = field.form;
+        if (!form || form.dataset.physicalAction !== 'edit' || !changed(form)) return;
+        const kind = form.elements.namedItem('type');
+        if (!(kind instanceof HTMLSelectElement) || kind.value === kind.dataset.initialKind) return;
+        // Native validation runs before submit when the quantity reason is still blank.
+        event.preventDefault();
+        adviseSeparateKindSave(form, kind);
+    }, true);
+
     manager.addEventListener('submit', async event => {
         const form = event.target;
         if (!(form instanceof HTMLFormElement) || !form.dataset.physicalAction || !status) return;
@@ -977,7 +995,15 @@ if (manager) {
                 logErrorType(error);
                 if (changed(form)) { formNotice(form, storageError); return; }
             }
+            const kind = form.elements.namedItem('type');
+            if (!(kind instanceof HTMLSelectElement)) return;
+            const kindChanged = kind.value !== kind.dataset.initialKind;
             if (changed(form)) {
+                if (kindChanged) {
+                    adviseSeparateKindSave(form, kind);
+                    return;
+                }
+                body.type = kind.dataset.legacyType;
                 const reason = String(data.get('reason') ?? '').trim();
                 if (!reason) {
                     formNotice(form, errors.D1_QUANTITY_REASON_REQUIRED);
@@ -991,6 +1017,7 @@ if (manager) {
                 await previewQuantity(form, body);
                 return;
             }
+            body.kindChanged = kindChanged;
         }
 
         const json = JSON.stringify(body);
