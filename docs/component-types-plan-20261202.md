@@ -351,7 +351,7 @@ Codex 已依 §7～§10 實作（Codex 執行回報欄未填）。Claude 逐檔�
 
 截圖待使用者確認 → 本機提交 → 0030 正式套用另行授權（備份、預檢、套用、對帳）→ 推送部署（程式依賴 0030，正式套用前不得推送）→ 正式驗收。
 
-## 12. 正式套用 0030（CT-APPLY，比照 0029 §9.12，每步另行授權；2026-12-03 起草，候選）
+## 12. 正式套用 0030（C′ 版，已被 §15 取代，只保留作為紀錄）
 
 前提：程式已本機提交 `cfdcc6a`，**未推送**。新程式依賴 0030，0030 套用並對帳通過前不得推送 `main`（推送即自動部署）。
 
@@ -588,3 +588,284 @@ Codex 回報 784／792，剩 6 項失敗與 §14.3 搜尋未歸零。Claude 審�
 **驗證（Claude 重跑）**：Node（並行 4，排除 p3-stage1）792 項中 791 通過，唯一失敗為 `public-read-budget`（Miniflare ECONNRESET），單獨重跑通過；`astro check` 0 錯誤、0 警告；`component-kinds-browser.mjs` 中英文 × 1280／768／375、K14、K15 三種分支通過，`docs/CT-screenshots/` 9 張已重新產生。未執行：`npm run build`、正式 D1。
 
 **待辦**：截圖待使用者確認 → 本機提交 → 依 §14.6 更新 §12 執行單 → 0030 正式套用（另行授權）→ 推送部署。
+
+## 15. 正式套用 0030（方案 C，CT-APPLY-C，比照 0029 §9.12，每步另行授權；2026-12-03 起草）
+
+前提：程式已本機提交 `5fc62d0`，**未推送**。新程式依賴 0030，0030 套用並對帳通過前不得推送 `main`（推送即自動部署）。
+
+### 15.1 0030 的性質
+
+- **新增 7 個 schema 物件**：
+  - 字典表 `v2_component_kinds`（26 列）與它的自動索引；
+  - 3 個字典保護觸發器；
+  - 2 個代碼檢查觸發器。
+  
+  正式環境預期從 312 增為 319；`sqlite_schema` 的資料表數 +1（含 `sqlite_sequence`、`_cf_KV`，所以 B1 實測為 61，不是 Wrangler 回報的 59）。
+- **刪除並逐字重建 7 個物件**：
+  - 檢視表 `v2_physical_component_candidates`、`d1_quantity_admission`；
+  - 觸發器 `d1_quantity_definition_guard`、`d1_quantity_apply`、`d1_quantity_change_admission`、`v2_component_applicability_event_admit`；
+  - 觸發器 `v2_physical_definition_used_type` 改為依字典判斷。
+  
+  `v2_component_definitions` 的結構定義會改變：`component_type` 移到最後一欄，改由觸發器檢查代碼，不再用 `CHECK`。
+- **資料變更**：
+  - `component_type` 回填：`booklet`→`rulebook`、`sheet`→`score_pad`，其他代碼不變。
+  - 回填會讓 `d1_quantity_collection_generation` 增加，每個組件讓所屬收藏的世代 +1。
+  - 其他所有資料表的資料都應不變。
+- **對現行 Worker `d42121cf` 的影響**：套用後、部署前，它照常運作。7 種舊代碼不變；它在本機已驗證，見 §14.4 的 `f460dc1` 相容測試。套用前開著的預期量更正預覽會因世代改變而失效。
+- **回退**：
+  - 0030 無法以程式回退。要回到 0029 的結構，只能從 B2 的備份還原。
+  - 部署後若回退程式，舊程式的下拉選單沒有新分類；回退期間不要編輯組件。
+- **套用檔**：Git `5fc62d0` 內的 0030（LF，SHA-256 `8fdaa6a258e2c4baafda7e8aa099375c12dca1073ea71892c73c4d396a2e5101`），加上 `INSERT INTO d1_migrations(name) VALUES ('0030_component_kinds.sql');`。合併後的雜湊在 B2 記錄，B3 用同一份檔案。
+
+### 15.2 B1 唯讀預檢（需授權）
+
+**遠端操作**：
+- 查部署狀態 1 次（`wrangler deployments status`）；
+- 唯讀 SELECT 2 次，用 `--command`，因為 `--file` 在遠端只回統計，不回結果；
+- 預估各讀數千列以內，寫入 0。
+
+```sql
+SELECT
+  (SELECT COUNT(*) FROM d1_migrations) AS ledger,
+  (SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1) AS last_migration,
+  (SELECT COUNT(*) FROM d1_migrations WHERE name LIKE '0030%') AS ledger_0030,
+  (SELECT COUNT(*) FROM sqlite_schema) AS schema_objects,
+  (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table') AS tables,
+  (SELECT COUNT(*) FROM sqlite_schema WHERE name = 'v2_component_kinds') AS kinds_table,
+  (SELECT COUNT(*) FROM pragma_table_info('v2_component_definitions') WHERE name = 'component_type_next') AS temp_column,
+  (SELECT group_concat(component_type || ':' || n) FROM
+     (SELECT component_type, COUNT(*) AS n FROM v2_component_definitions GROUP BY component_type)) AS type_distribution,
+  (SELECT COUNT(*) FROM v2_component_definitions) AS definitions,
+  (SELECT COUNT(*) FROM v2_copy_components) AS copy_components,
+  (SELECT COUNT(*) FROM v2_sleeve_requirements) AS sleeve_requirements,
+  (SELECT COUNT(*) FROM v2_physical_component_sources) AS sources,
+  (SELECT COUNT(*) FROM d1_quantity_changes) AS quantity_changes,
+  (SELECT COUNT(*) FROM v2_component_applicability_events) AS applicability_events,
+  (SELECT COUNT(*) FROM v2_component_photos) AS photos,
+  (SELECT COUNT(*) FROM v2_count_events) AS count_events,
+  (SELECT COUNT(*) FROM v2_collection_items) AS collections,
+  (SELECT COUNT(*) FROM d1_quantity_collection_generation) AS generation_rows,
+  (SELECT SUM(generation) FROM d1_quantity_collection_generation) AS generation_sum;
+```
+
+第二次：`PRAGMA foreign_key_check;`
+
+| 項目 | 預期 |
+| --- | --- |
+| 流量版本 | `d42121cf`，100% |
+| `d1_migrations` | 29 筆，最後 0029，0030 為 0 |
+| 0030 物件 | `kinds_table` 0、`temp_column` 0 |
+| schema 物件／資料表 | 312／61（`sqlite_schema` 計數，含 `sqlite_sequence`、`_cf_KV`） |
+| 舊類型分布 | 記錄。`booklet`、`sheet` 的筆數決定回填範圍；只應出現 10 種舊代碼 |
+| 7 張子表、組件、收藏、世代 | 記錄為基準 |
+| 外鍵違反 | 0 |
+
+### 15.3 B2 備份與本機演練（需授權）
+
+- **官方 Export 1 次（唯讀）**：存到專案外 `D:/CodexHome/private-0030-backup-*`，限目前使用者存取，不加入 Git，不輸出內容；記錄大小與 SHA-256。
+- **本機還原**：還原備份後，各項數值應與 B1 相同（schema 會少 1 個，是 D1 內部表 `_cf_KV`，和 0029 時一樣）。
+- **演練套用**：在交易中套用套用檔，應得到：
+  - ledger 30；schema +7；
+  - 7 個重建物件的定義和套用前一字不差（`v2_physical_definition_used_type` 除外）；
+  - 除了 `v2_component_definitions` 的類型欄位和世代表，所有資料表的資料雜湊不變；
+  - 類型依 B1 分布回填；
+  - **每個收藏的世代增加量等於該收藏的組件數**，世代總和增加量等於組件總數（記下這個數字，B4 用）。
+- **完整性檢查**：重複套用會被拒；`foreign_key_check` 0、`integrity_check` ok。
+- **寫入測試**（記憶體資料庫，結束即丟棄）：
+  - 新增 26 種分類都可以；未知代碼、空值被擋；省略類型時預設 `other`；
+  - 已使用組件：同一舊類型內換分類可以，跨舊類型被擋；
+  - 預期量更正、清點、適用性事件可以寫入；
+  - 字典不能刪除，也不能改代碼。
+
+遠端操作：Export 1 次，寫入 0。
+
+### 15.4 B3 正式套用（需授權）
+
+- **套用前再確認**（SELECT 1 次）：套用檔雜湊、流量版本、B1 基準都沒變。
+- **正式寫入只有這 1 次**：`wrangler d1 execute boardgame-collection-db --remote --json --yes --file <套用檔>`，不用 `migrations apply`。
+- **失敗時**：如果套用失敗，D1 會整批回滾。先用 SELECT 確認 ledger 仍是 29、schema 物件仍是 B1 的值，再回報，不重試。
+
+### 15.5 B4 套用後唯讀對帳（與 B3 一起授權）
+
+用 15.2 的同一段 SELECT，加上 `foreign_key_check` 與下列查詢：
+
+```sql
+SELECT
+  (SELECT COUNT(*) FROM v2_component_kinds) AS kinds,
+  (SELECT COUNT(*) FROM v2_component_definitions d
+     WHERE NOT EXISTS (SELECT 1 FROM v2_component_kinds k WHERE k.code = d.component_type)) AS unknown_codes,
+  (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'trigger'
+     AND name IN ('v2_component_type_known_insert','v2_component_type_known_update',
+                  'v2_physical_definition_used_type','d1_quantity_definition_guard','d1_quantity_apply',
+                  'd1_quantity_change_admission','v2_component_applicability_event_admit')) AS key_triggers,
+  (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'view'
+     AND name IN ('v2_physical_component_candidates','d1_quantity_admission')) AS key_views;
+```
+
+| 項目 | 預期 |
+| --- | --- |
+| `d1_migrations` | 30，最後 0030，0030 共 1 筆 |
+| schema 物件／資料表 | B1 +7／B1 +1 |
+| 字典／未知代碼 | 26／0 |
+| 關鍵觸發器／檢視表 | 7／2 |
+| 類型分布 | 等於 B1 分布依回填規則換算後的結果 |
+| 組件、7 張子表、收藏 | 與 B1 相同 |
+| 世代總和 | B1 值 + B2 記下的增加量 |
+| 外鍵違反 | 0 |
+
+**網站抽查**：公開頁 200、Admin 302；流量仍是 `d42121cf`。
+
+### 15.6 之後
+
+- **部署**：推送 `5fc62d0`，Workers Builds 自動部署；未觸發時比照 2026-12-02 改用 wrangler 部署，這需要另外授權。
+- **路由抽查**後，由使用者登入做正式驗收：
+  - 把 #265 改成「遊戲墊」加「張」（WF3-A 遺留的驗收）；
+  - 下拉選單有 26 種；
+  - 批次貼上中文名稱；
+  - 在一個組件上做一次預期量更正的預覽後取消。
+
+### 15.7 使用者需要準備
+
+- 期間不要另外修改 D1 或部署。
+- 若 wrangler 認證過期，請在自己的終端執行 `npx wrangler login`；B1～B4 不需要網站 Access 登入。
+
+### 15.8 B1 唯讀預檢結果（2026-12-03，Claude 執行，使用者授權「開始唯讀預檢」）：通過
+
+遠端操作：查部署狀態 1 次；唯讀 SELECT 1 次（讀 3,276 列）；`PRAGMA foreign_key_check` 1 次（讀 11,124 列）；寫入 0。
+
+| 項目 | 預期 | 實際 |
+| --- | --- | --- |
+| 流量版本 | `d42121cf`，100% | `d42121cf`，100%（2026-12-02 16:29 部署） |
+| `d1_migrations` | 29，最後 0029，0030 為 0 | 29、`0029_box_completion_events.sql`、0 |
+| 0030 物件 | 字典表 0、暫時欄位 0 | 0、0 |
+| schema 物件／資料表 | 312／61 | 312／61 |
+| 舊類型分布 | 只有 10 種舊代碼 | `other` 183、`token` 9、`card` 8、`die` 1；**沒有 `booklet`、`sheet`，回填不會改變任何類型值** |
+| 組件 | — | 201 |
+| 7 張子表 | — | 副本組件 23、卡套需求 796、來源證據 23、預期量更正 0、適用性事件 0、照片 23、清點事件 3 |
+| 收藏／世代列／世代總和 | — | 266／266／407 |
+| 外鍵違反 | 0 | 0 |
+
+推算（B2 驗證）：回填會更新全部 201 個組件，世代總和預期 407 → 608；B4 類型分布應與 B1 相同。
+
+更正：§15.1、§15.2 原寫「資料表 59」，那是 Wrangler 的統計值；`sqlite_schema` 的計數是 61，已修正。
+
+### 15.9 B2 備份與本機演練結果（2026-12-03，Claude 執行，使用者授權「開始 B2」）：通過
+
+- **官方 Export 1 次（唯讀）**：`D:/CodexHome/private-0030-backup-283ca16bf547/boardgame-collection-db-before-0030.sql`，2,289,675 bytes，SHA-256 `20e0613eb9d301385db21dbe801d0b30bfd679b38375e8fce6d712468c9e8c6d`。資料夾在專案外、已停用繼承，只有目前使用者有 FullControl；不加入 Git；備份內容沒有輸出。
+- **套用檔**：Git `5fc62d0` 的 0030（SHA-256 `8fdaa6a2…5101`）＋ `INSERT INTO d1_migrations(name) VALUES ('0030_component_kinds.sql');`，合併後 LF、SHA-256 `bb5227ddd87855df672cbf80e3199e4cc8cf828c6276afbeef9608e184f559cb`，放在 scratchpad 的 `apply0030/0030-apply.sql`，B3 用同一份。
+- **還原方式**：D1 的匯出檔沒有依相依順序排列（例如觸發器排在它所屬的資料表之前），直接執行會失敗。演練腳本依序建立資料表 → 寫入資料（此時還沒有觸發器，所以不會觸發）→ 建立索引、檢視表、觸發器。各階段筆數：資料表 59、資料列 7,100、索引 54、檢視表 10、觸發器 151。
+- **還原後與 B1 一致**：所有數值相同；schema 311（正式 312），差 1 個是 D1 內部表 `_cf_KV`，和 0029 時相同。
+- **在交易中套用成功**：
+  - ledger 30；schema 311 → 318（+7）；資料表 +1；
+  - 6 個重建物件的定義與套用前完全相同，`used_type` 已改為依字典判斷；
+  - 其他所有 schema 物件不變；
+  - 資料只有世代表與 `d1_migrations`（多 0030 一筆）改變，其他資料表的資料雜湊都不變；
+  - 類型分布不變（`other` 183、`token` 9、`card` 8、`die` 1）；
+  - **每個收藏的世代增加量等於它的組件數，世代總和 407 → 608（+201）**；
+  - 組件、7 張子表、收藏筆數都不變；
+  - B4 查詢結果：分類 26、未知代碼 0、關鍵觸發器 7、檢視表 2。
+- **重複套用被拒**（`table v2_component_kinds already exists`），也沒有留下任何變更；`foreign_key_check` 0、`integrity_check` ok。
+- **寫入測試**（在還原的資料庫內，用 savepoint，結束後回滾，已確認沒有留下變更）：
+  - 26 種分類都能新增；省略類型時預設 `other`；
+  - 未知代碼、空值被擋（`COMPONENT_TYPE_UNKNOWN`）；
+  - 正式資料中已使用的組件：其他 → 遊戲墊可以，遊戲墊 → 圖板被擋（`PHYSICAL_TYPE_IN_USE`）；
+  - 字典不能刪除、不能改代碼。
+- **沒有在正式資料副本上測的**：預期量更正、清點、適用性事件的寫入。這些需要正式環境的簽章金鑰，演練不讀取它；這三項已由本機測試資料覆蓋（§14.4，包括以 `f460dc1` 的程式測試）。
+
+遠端操作：Export 1 次，寫入 0。
+
+**B4 對帳的預期值**：ledger 30、schema 319、資料表 62、類型分布同 B1、組件 201、7 張子表與收藏同 B1、世代總和 608、分類 26、未知代碼 0、關鍵觸發器 7、檢視表 2、外鍵違反 0。
+
+### 15.10 B3 正式套用與 B4 對帳結果（2026-12-03，Claude 執行，使用者授權「執行 B3＋B4」）：通過
+
+**套用前再確認**（SELECT 1 次，寫入 0）：套用檔 SHA-256 `bb5227dd…59cb` 不變；流量 `d42121cf` 100%；B1 查詢結果與 §15.8 完全相同。
+
+**B3 正式寫入 1 次**（台北 2026-12-03 11:57:47 開始，11:57:55 結束）：`wrangler d1 execute boardgame-collection-db --remote --json --yes --file <apply0030/0030-apply.sql>`。
+- 結果 `success: true`，執行 26 個敘述，`last_row_id` 30，讀 7,799 列，寫 1,441 列，資料庫 2.12 MB。
+- 只執行一次，沒有重試。
+
+**B4 唯讀對帳**（SELECT 2 次、`foreign_key_check` 1 次，寫入 0）：
+
+| 項目 | 預期 | 實際 |
+| --- | --- | --- |
+| `d1_migrations` | 30，最後 0030，0030 共 1 筆 | 30、`0030_component_kinds.sql`、1 |
+| schema 物件／資料表 | 319／62 | 319／62 |
+| 字典表／暫時欄位 | 1／0 | 1／0 |
+| 類型分布 | 同 B1 | `card` 8、`die` 1、`other` 183、`token` 9 |
+| 組件 | 201 | 201 |
+| 7 張子表 | 同 B1 | 副本組件 23、卡套需求 796、來源證據 23、預期量更正 0、適用性事件 0、照片 23、清點事件 3 |
+| 收藏／世代列 | 266／266 | 266／266 |
+| 世代總和 | 608 | 608 |
+| 分類／未知代碼 | 26／0 | 26／0 |
+| 關鍵觸發器／檢視表 | 7／2 | 7／2 |
+| 外鍵違反 | 0 | 0 |
+
+和 B1 比，只有 ledger、最後 migration、0030 筆數、schema 物件、資料表、字典表、世代總和這 7 項改變，都與預期相同。
+
+**網站抽查**（不登入）：
+- `/`、`/en/`、`/collection/` 回 200；
+- `/admin/`、`/admin/classification`、`/api/admin/bgg` 回 302，轉到 Access；
+- 流量仍是 `d42121cf`，100%。
+
+**部署前的注意事項**：
+- 正式網站仍跑舊程式 `d42121cf`。7 種沿用的舊代碼照常可用；舊下拉選單中的 `booklet`、`sheet` 在新觸發器下會被擋（`COMPONENT_TYPE_UNKNOWN`）。部署前不要用這兩個選項。
+- 套用前開著的預期量更正預覽，會因世代改變而失效。
+
+**下一步**（另需授權）：推送 `5fc62d0`（自動部署）→ 路由抽查 → 使用者登入驗收（§15.6）。
+
+### 15.11 推送與部署結果（2026-12-03，Claude 執行，使用者授權「授權推送部署」）
+
+- **推送**（台北 12:19）：`git push origin main`，`f460dc1..5fc62d0`，共 5 個提交（`b4bff1c`、`b01345c`、`3a41c26`、`cfdcc6a`、`5fc62d0`）。尚未提交的文件變更沒有推送。
+- **Workers Builds 自動部署**：新版本 `52d8eb82-4ae9-47ff-8ef7-de00cfc6ab83`（UTC 04:20:09，台北 12:20），100% 流量。
+- **路由抽查**（不登入）：
+  - `/`、`/en/`、`/collection/`、`/en/collection/` 回 200；
+  - `/admin/`、`/admin/classification`、`/admin/collection`、`/api/admin/bgg` 回 302，轉到 Access；
+  - `/dev/ui-kit` 回 404。
+- **舊程式的空窗已結束**：`booklet`、`sheet` 被擋的期間是 B3 到部署完成，約 23 分鐘。
+- **待使用者登入驗收**（§15.6）：
+  - 把 #265 改成「遊戲墊」加「張」；
+  - 下拉選單有 26 種；
+  - 批次貼上中文名稱；
+  - 在一個組件上做一次預期量更正的預覽後取消。
+
+更正：§15.10 初稿的時間是 Git Bash 的 UTC 時間，誤標為台北時間，已改成台北 11:57。
+
+### 15.12 使用者登入驗收與 #201 一次性更正（2026-12-03，Worker `52d8eb82`）
+
+**唯讀檢查**（內建瀏覽器，使用者登入 Access；先攔截頁面所有非 GET 請求，攔截到 0 個）：
+- **下拉選單 26 種**：新增表單、批次預設類型、#201 編輯表單都是 26 個選項，順序正確。
+- **批次貼上中文名稱**：貼上 6 列後只按「加入貼上的列」，沒有送出。
+  - 「遊戲墊」→ `playmat`；斜線名稱的單獨部分「劇本冊」→ `rulebook`；「計分紙／紀錄本」→ `score_pad`；英文「Playmat」→ `playmat`；代碼 `reference_sheet` → 紙張／參考表。
+  - 單位「張／件／頁」都辨識正確；未知類型保留原字。
+  - 之後重新載入頁面，測試列已清除。
+- **未在正式環境驗證**：按「檢查並送出」看未知類型的錯誤標示。這一步被權限檢查拒絕，沒有改用其他方式；本機測試已涵蓋。
+
+**使用者操作**：
+- **預期量更正預覽後取消：通過**。更正紀錄仍為 0。
+- **#201 改「遊戲墊」＋「張」：被擋**（`PHYSICAL_TYPE_IN_USE`）。
+  - #201 有 1 筆副本清點紀錄（4 件），觸發器 `v2_physical_definition_used_type`（0017 起）鎖住單位；0030 只放寬同大類的類型變更。
+  - 這是規則正常運作。§15.6 與 WF3-A 紀錄中「部署後可用『張』」的預期是錯的，Q337 與 0030 都沒有解除單位鎖。
+
+**#201 一次性更正**（使用者要求從資料庫直接變更，授權「授權執行」；規則本身不變）：
+- SQL：同一批次內移除觸發器 → 更新 #201 → 以正式環境原文重建觸發器。檔案為 scratchpad 的 `fix201/fix201.sql`，SHA-256 `0ba35b9d…be34f`。
+- **本機演練**（B2 備份套用 0030 後的副本）：直接 UPDATE 被擋；更正後值正確；觸發器原文相同、schema 數不變；重建後鎖定再生效；外鍵 0、完整性 ok。
+- **執行前確認**：`other`／`other`、版本 1、觸發器原文不變。
+- **正式寫入 1 次**（台北 13:29:53）：3 個敘述，success，寫入 3 列。
+- **事後唯讀核對**：
+  - #201 為 `playmat`／`card`（張）、版本 2，清點數量仍為 4；
+  - 觸發器原文與更正前相同，schema 物件 319；
+  - 外鍵違反 0；
+  - #265 世代 12 → 13，全站世代總和 610（B4 後 608；今天另有一次 #265 的清點寫入，使世代 +1）；
+  - 後台頁面顯示「遊戲墊」「張」。
+
+**#200（收藏 #264 小小史詩克蘇魯：專屬遊戲墊）一次性更正**（同日，使用者要求「也要改」，比照 #201）：
+- 現況與 #201 相同：`other`／`other`，版本 1，1 筆清點紀錄（1 件），沒有卡套需求。
+- SQL 只換掉 id 與收藏編號：scratchpad 的 `fix200/fix200.sql`，SHA-256 `7a224ca3…0ed5`。
+- 本機演練通過，結果同 #201：#264 世代 8 → 9。
+- 正式寫入 1 次（台北 13:33:00）：3 個敘述，success，寫入 3 列。
+- 事後核對：
+  - #200 為 `playmat`／`card`、版本 2，清點數量仍為 1；
+  - 觸發器原文不變，schema 物件 319；
+  - 外鍵違反 0；
+  - #264 世代 9；
+  - 後台頁面顯示「遊戲墊」「張」。
