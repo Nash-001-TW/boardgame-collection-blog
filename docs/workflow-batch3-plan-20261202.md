@@ -1304,3 +1304,15 @@ CREATE TABLE v2_copy_inventory_events (
 - 重跑：`copy-inventory-browser` 連續 3 次 exit 0；`copy-page-browser` exit 0；`admin-collection-detail` 74/74；`astro check` 0 errors、0 warnings；`git diff --check` 乾淨。對比度最低 4.82:1（§16.5 表）。
 - 截圖：`docs/COPYUI-screenshots/mobile-v3-*`（12 張）。觀察：超長清點摘要在 375px 會在字中換行（例：「未完／成」），屬既有資料長度造成，未列入本次範圍。
 - 狀態：已實作、已驗證（本機）。2026-12-03 使用者確認版面可以並授權本機提交；推送、部署未授權。
+
+### 16.7 推送與部署結果（2026-12-03，Claude 執行，使用者授權「授權推送部署」）
+
+- **推送**（台北 23:43）：`git push origin main`，`28be54d..474ac61`。不需要 Migration。
+- **Workers Builds 自動部署**：新版本 `32f5df2c-e7ac-4b13-916e-6ef481dfe211`，台北 23:44:28 接手全部流量。
+- **路由抽查**（不登入）：`/`、`/en/`、`/collection/`、`/games/bgg/466375` 回 200；`/admin/`、`/admin/collection/264/copies`、`/api/admin/collection/264/copies` 回 302 轉到 Access；`/dev/ui-kit` 回 404。
+- **待使用者驗收**：用手機登入副本頁，看次標題「語言 · 版本」、欄位值靠右、分隔線與狀態顏色。
+
+### 16.8 使用者手機驗收（2026-12-04 02:32 Asia/Taipei，Worker `32f5df2c`）
+
+- 使用者登入正式副本頁，依 §16.7 檢查次標題、欄位值靠右、分隔線、狀態顏色、「到組件頁」連結與寬版不變，回報「已完成」，未提出修改。
+- 驗收項目不需儲存，未要求寫入正式資料。COPYUI-20261203-03 結案。
