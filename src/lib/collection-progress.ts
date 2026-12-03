@@ -1,3 +1,4 @@
+import type { CountingMode } from './collection-v2-management';
 import { adminOwnedSql } from './admin-dashboard-summary';
 
 type Scope = 'production' | 'test';
@@ -8,6 +9,7 @@ type Application = CopyTotal & { requirement_id: number | null };
 
 export interface CollectionProgressData {
  status: string;
+ counting_mode: CountingMode;
  /** Same rule as the detail header, including the imported notes.owned override. */
  owned: boolean;
  copies: Copy[];
@@ -24,7 +26,7 @@ const active = `SELECT c.id FROM v2_collection_items c
  WHERE c.id=? AND c.record_scope=? AND m.archived_at IS NULL`;
 
 export const collectionProgressSql = [
- `SELECT acquisition_status,${adminOwnedSql} AS owned FROM v2_collection_items WHERE id IN (${active})`,
+ `SELECT acquisition_status,counting_mode,${adminOwnedSql} AS owned FROM v2_collection_items WHERE id IN (${active})`,
  `SELECT id,copy_label,inventory_status,seal_status FROM v2_owned_copies
   WHERE collection_item_id IN (${active}) ORDER BY id`,
  `WITH target AS (${active}), orders AS (
@@ -85,6 +87,7 @@ export async function readCollectionProgress(db: D1Database, id: number, scope: 
   const exceptions = excluded as (CopyTotal & { checked: number })[];
   const checkedByCopy = new Map(exceptions.map(row => [row.owned_copy_id, row.checked]));
   return {
+   counting_mode: (collection[0] as { counting_mode: CountingMode }).counting_mode,
    status: (collection[0] as { acquisition_status: string }).acquisition_status,
   owned: (collection[0] as { owned: number }).owned === 1,
    copies: copies as Copy[],
@@ -106,7 +109,7 @@ export async function readCollectionProgress(db: D1Database, id: number, scope: 
 export type Stage = 'copy' | 'purchase' | 'seal' | 'unbox' | 'component' | 'count' | 'sleeve';
 type State = 'required' | 'optional' | 'done' | 'irrelevant' | 'blocked' | 'unavailable';
 export type ProgressAction = { kind: 'arrival' | 'copy' | 'purchase' | 'seal' | 'component' | 'count' | 'sleeve'; copyId?: number };
-type Step = { stage: Stage; state: State; reason?: 'delivery' | 'loaned' | 'unbox' | 'none' | 'legacy' | 'noCopies' | 'recorded' | 'seal' | 'noComponents'; action?: ProgressAction };
+type Step = { stage: Stage; state: State; reason?: 'delivery' | 'loaned' | 'unbox' | 'none' | 'legacy' | 'noCopies' | 'recorded' | 'seal' | 'noComponents' | 'notRequired'; action?: ProgressAction };
 
 export function evaluateCollectionProgress(data: CollectionProgressData, scope: string = 'production') {
  const held = data.copies.filter(copy => ['in_collection', 'loaned'].includes(copy.inventory_status));
@@ -158,11 +161,14 @@ export function evaluateCollectionProgress(data: CollectionProgressData, scope: 
  steps.push(inCollection.length === 0 ? {stage: 'unbox', state: 'blocked', reason: fallback}
   : opened.length === inCollection.length ? {stage: 'unbox', state: 'done'}
   : {stage: 'unbox', state: 'blocked', reason: unboxReason});
- steps.push(data.components ? {stage: 'component', state: 'done'} : opened.length
+ const noCount = data.counting_mode === 'not_required';
+ steps.push(noCount ? {stage: 'component', state: 'irrelevant', reason: 'notRequired'}
+  : data.components ? {stage: 'component', state: 'done'} : opened.length
   ? {stage: 'component', state: 'optional', action: {kind: 'component'}}
   : {stage: 'component', state: 'blocked', reason: inCollection.length ? unboxReason : fallback});
  const toCount = opened.find(copy => copy.counted < copy.applicable);
- steps.push(!data.components ? {stage: 'count', state: 'irrelevant', reason: 'noComponents'}
+ steps.push(noCount ? {stage: 'count', state: 'irrelevant', reason: 'notRequired'}
+  : !data.components ? {stage: 'count', state: 'irrelevant', reason: 'noComponents'}
   : toCount ? {stage: 'count', state: 'required', action: {kind: 'count', copyId: toCount.id}}
   : !inCollection.length ? {stage: 'count', state: 'blocked', reason: fallback}
   : !inCollection.some(copy => copy.applicable) ? {stage: 'count', state: 'irrelevant'}

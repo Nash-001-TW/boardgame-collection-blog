@@ -235,6 +235,7 @@ test('R06 and v2 service results and persisted business fields agree with 0022',
         sql.exec(readFileSync('migrations/0024_component_applicability.sql', 'utf8'));
         sql.exec(readFileSync('migrations/0026_count_date.sql', 'utf8'));
         sql.exec(readFileSync('migrations/0029_box_completion_events.sql', 'utf8'));
+        sql.exec(readFileSync('migrations/0031_collection_counting_mode.sql', 'utf8'));
         const db = sqliteD1(sql);
         const writer = new CollectionV2Writer(db);
         const context = { actor, scope: 'production' as const };

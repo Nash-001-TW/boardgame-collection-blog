@@ -4,7 +4,7 @@ import { getCatalogGameType } from './game-content';
 import { parseGameRef } from './game-identity';
 import { readSyncedBggGame } from './bgg-d1-catalog';
 import { collectionBggStatement, collectionCreateStatements, collectionIdentitySql, CollectionWriteError,
- isCreateCopyCondition, validateCollectionInput } from './collection-v2-management';
+ isCountingMode, isCreateCopyCondition, validateCollectionInput } from './collection-v2-management';
 import { collectionCopyStatements } from './collection-copies';
 import { HttpError } from './notbgg-admin-api';
 import { fields, text, receipt, purchaseDate, purchaseInteger, purchaseOrderStatement, purchaseReceiptStatement,
@@ -17,9 +17,11 @@ export function writePurchaseEntry(db:D1Database,actor:string,key:string|null,bo
 export function writePurchaseEntry(db:D1Database,actor:string,key:string|null,body:Record<string,unknown>):Promise<SingleEntryResult|MultiEntryResult>;
 export async function writePurchaseEntry(db:D1Database,actor:string,key:string|null,body:Record<string,unknown>){
  if ('items' in body || 'main' in body) return writePurchaseEntryItems(db,actor,key,body);
- fields(body,['action','received','ref','displayName','collectionId','revision','createCopy','seal','trade',
+ fields(body,['action','received','ref','displayName','collectionId','revision','createCopy','seal','trade','countingMode',
   'language','edition','comment','currency','amount','status','date','merchant','reference','notes','confirmExisting','confirmDuplicate']);
- const {action,received,seal,trade}=body;
+ const {action,received,seal,trade,countingMode}=body;
+ if (countingMode !== undefined && (action !== 'new' || !isCountingMode(countingMode)))
+  throw new HttpError(400,'INVALID_PURCHASE_INPUT');
  if(typeof action!=='string'||!['new','copy','only'].includes(action)||typeof received!=='boolean'||body.currency!=='TWD'
   ||(body.createCopy!==undefined&&typeof body.createCopy!=='boolean')
   ||(body.confirmExisting!==undefined&&typeof body.confirmExisting!=='boolean')
@@ -61,7 +63,8 @@ export async function writePurchaseEntry(db:D1Database,actor:string,key:string|n
  const revision=action==='copy'?purchaseInteger(body.revision,0,Number.MAX_SAFE_INTEGER-1):null;
  const confirmExisting=body.confirmExisting===true,confirmDuplicate=body.confirmDuplicate===true;
  const command=await receipt(db,actor,key,{action,received,ref,collection,collectionId,revision,createCopy,seal,trade,
-  amount,status,date,merchant,reference,notes,language,edition,confirmExisting,confirmDuplicate},'purchase-entry');
+  amount,status,date,merchant,reference,notes,language,edition,confirmExisting,confirmDuplicate,
+  ...(countingMode === undefined ? {} : {countingMode})},'purchase-entry');
  const token=command.requestKey, collectionToken=token+':collection', copyToken=token+':copy';
  // Reserve a key prefix the standalone create validator cannot produce.
  const createKey='!purchase-entry:'+token;
@@ -122,7 +125,7 @@ export async function writePurchaseEntry(db:D1Database,actor:string,key:string|n
    gameSql='SELECT game_id FROM notbgg_games WHERE seq=? AND archived_at IS NULL';
   }
   statements.push(...collectionCreateStatements(db,collection,{gameSql,gameArg:arg,type,scope:'production',actor,
-   key:createKey,fingerprint:command.hash,createCopy,seal,trade}));
+   key:createKey,fingerprint:command.hash,createCopy,seal,trade,countingMode}));
   statements.push(saveTarget(collectionToken,'SELECT collection_item_id FROM v2_collection_management WHERE request_key=?',[createKey]));
   if(createCopy)statements.push(saveTarget(copyToken,'SELECT managed_copy_id FROM v2_collection_management WHERE request_key=?',[createKey]));
  }else{

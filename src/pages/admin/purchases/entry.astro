@@ -122,6 +122,7 @@ const statuses=[
    <legend>{t('收藏資料','Collection details')}</legend>
    <label>{t('收藏名稱','Collection name')}<input name="displayName" maxlength="300" required/></label>
    <p>{t('收藏狀態','Collection status')} · <span data-entry-acquisition>{t('已收藏','Owned')}</span></p>
+   <label data-entry-counting-mode>{t('清點模式','Counting mode')}<select name="countingMode"><option value="required">{t('需要清點','Counting required')}</option><option value="not_required">{t('免清點','No count required')}</option></select></label>
    <label data-entry-copy-choice><input name="createCopy" type="checkbox" checked/>{t('建立實體副本','Create a physical copy')}</label>
   </fieldset>
   <fieldset class="purchase-panel fields" data-entry-copy hidden={!!collection} disabled={!!collection}>
@@ -163,6 +164,7 @@ const statuses=[
 </script>
 <style>
  [data-purchase-entry] [hidden]{display:none}
+ [data-entry-counting-mode][hidden]{display:none}
  [data-purchase-entry] :is(button,summary,a,select,input:not([type=radio],[type=checkbox])){min-block-size:44px;max-inline-size:100%}
  [data-entry-add]{margin-block-end:1rem}
  [data-entry-card] button{white-space:normal;overflow-wrap:anywhere}

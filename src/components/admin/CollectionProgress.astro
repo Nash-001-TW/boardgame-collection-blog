@@ -17,6 +17,7 @@ const states = {
  irrelevant:t('不適用','Not applicable'), blocked:t('暫不可操作','Unavailable for now'), unavailable:t('無法取得','Unavailable'),
 };
 const reasons = {
+ notRequired:t('不需要（免清點）','Not required (no count)'),
  delivery:t('等待到貨','Awaiting delivery'), loaned:t('借出中','On loan'), unbox:t('等待開箱','Awaiting unboxing'),
  seal:t('封膜狀態未知','Seal status unknown'), noCopies:t('沒有持有副本','No owned copies'), none:t('沒有需求','No requirements'),
  legacy:t('無法判定（歷史套用未對應）','Unknown (unmapped historical applications)'),
@@ -75,7 +76,7 @@ const optional = progress?.primary?.kind==='arrival' || progress?.steps.some(ste
    {progress.steps.map(step => <li data-stage={step.stage} data-state={step.state} data-tone={looks[step.state][0]}>
     <AdminIcon name={looks[step.state][1]} size={18} />
     <div><strong>{stages[step.stage]}</strong>
-    <span>{step.reason === 'recorded' || (step.stage === 'sleeve' && step.state === 'done')
+    <span>{step.reason === 'notRequired' ? reasons.notRequired : step.reason === 'recorded' || (step.stage === 'sleeve' && step.state === 'done')
      ? (step.reason === 'recorded' ? reasons.recorded : t('需求張數已達成','Required sleeve quantities met'))
      : step.state === 'blocked' && step.reason ? <><span class="sr-only">{states.blocked} · </span>{reasons[step.reason]}</>
      : <>{states[step.state]}{step.reason && <> · {reasons[step.reason]}</>}</>}</span></div>

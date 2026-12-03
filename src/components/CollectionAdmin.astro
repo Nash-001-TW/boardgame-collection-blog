@@ -54,6 +54,7 @@ const detailError = detailStatus===400?t('資料範圍無效。','Invalid record
 <div class:list={[create&&'create-card']}>{create && <h2>{t('基本資料','Basic information')}</h2>}
 <div class="fields">{(create ? fields.slice(0,1) : fields).map(([key,zh,english,type])=><label>{t(zh,english)}{key==='displayName'?' *':''}<input name={key} type={type} required={key==='displayName'} maxlength={type==='text'?300:undefined} min={type==='number'?0:undefined} max={key==='personalRating'?10:undefined} step={key==='personalRating'?'0.1':type==='number'?'1':undefined}/></label>)}
 <label>{t('擁有／收藏狀態','Acquisition status')}<select name="acquisitionStatus">{collectionStatuses.map(s=><option value={s} selected={s==='owned'}>{adminStatusLabel(s,en)}</option>)}</select></label>
+<label>{t('清點模式','Counting mode')}<select name="countingMode"><option value="required">{t('需要清點','Counting required')}</option><option value="not_required" selected={header?.counting_mode==='not_required'}>{t('免清點','No count required')}</option></select></label>
 <label><input name="wishlist" type="checkbox"/>{t('願望清單','Wishlist')}</label>
 {!create && <label><input name="createCopy" type="checkbox" checked/><span data-copy-create-label>{t('建立一份實體副本','Create a physical copy')}</span></label>}</div></div>
 {create && <section class="create-card">
@@ -77,6 +78,7 @@ const detailError = detailStatus===400?t('資料範圍無效。','Invalid record
 </>}
 </main><script>import {initializeCollectionAdmin} from '../lib/collection-admin-controller';document.querySelectorAll<HTMLElement>('[data-collection-admin]').forEach(initializeCollectionAdmin);</script></AdminLayout>
 <style>
+  select[name="countingMode"] { min-block-size: 44px; max-inline-size: 100%; }
   [data-mode="new"] :is(button, summary, select, textarea, input:not([type="checkbox"])) { min-block-size: 44px; max-inline-size: 100%; }
   [data-mode="new"] label:has(input[type="checkbox"]) { display: flex; align-items: center; gap: .5rem; min-block-size: 44px; }
   [data-mode="new"] fieldset { min-inline-size: 0; border: 0; margin: 0; padding: 0; }

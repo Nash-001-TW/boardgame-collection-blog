@@ -18,6 +18,7 @@ test('relink previews and commits through the authenticated collection API on SQ
  try {
   assert.deepEqual(migrations.map(name => Number(name.slice(0,4))), Array.from({length:28}, (_, i) => i+1));
   for (const name of migrations) sqlite.exec(readFileSync('migrations/'+name,'utf8'));
+  sqlite.exec(readFileSync('migrations/0031_collection_counting_mode.sql','utf8'));
   assert.deepEqual(sqlite.prepare('PRAGMA foreign_key_check').all(), []);
   assert.equal(sqlite.prepare('PRAGMA integrity_check').get()?.integrity_check, 'ok');
   sqlite.exec(`
@@ -136,6 +137,7 @@ test('local D1 relink shares the revision gate with field edits and rolls back t
  const {db} = local;
  try {
   await migrateIsolatedD1(db, migrations.at(-1));
+  await db.batch([db.prepare(readFileSync('migrations/0031_collection_counting_mode.sql','utf8'))]);
   await db.batch([
    db.prepare("INSERT INTO v2_games(id,primary_name) VALUES (1,'Previous'),(2,'Target')"),
    db.prepare("INSERT INTO notbgg_ids(seq,request_key,request_hash) VALUES (2,'fixture','fixture')"),

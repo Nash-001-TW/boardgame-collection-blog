@@ -1,6 +1,6 @@
 # 操作流程改善｜第三批規劃：組件批次、免清點、離藏與借出（2026-12-02，決策已採納）
 
-狀態：Q320～Q336 **已採納**（2026-12-02 全採 A，含 §7 補充契約與 §8）；WF3-A 工作命令（§9）已授權本機實作；WF3-B、WF3-C 尚未授權。只做靜態閱讀；正式 D1 沒有讀取（見 §6）。對應 CURRENT_TASK #47。
+狀態：Q320～Q336 **已採納**（2026-12-02 全採 A，含 §7 補充契約與 §8）；WF3-A 工作命令（§9）已授權本機實作；WF3-B 工作命令（§12）已授權本機實作（2026-12-03）；WF3-C 尚未授權。只做靜態閱讀；正式 D1 沒有讀取（見 §6）。對應 CURRENT_TASK #47。
 
 第三批原本包含「組件批次、免清點（R06-P0-D）、到貨、離藏與借出」（[第一批規劃 §1](workflow-batch1-plan-20261201.md)）。其中到貨已在 WF2-B 完成，本批只剩三項。前提沿用已採納的規則：**免清點只放收藏層級**。
 
@@ -313,3 +313,167 @@
   - `physical-quantity-browser`：全部通過。
 - **正式環境觀察**：使用者在正式環境把 #265（小小史詩克蘇魯：玩家桌墊，類型「其他」）的單位改成「張」，被舊的雙向規則擋下（400，未寫入）。部署 Q337 之後，把這筆實際資料列入驗收。
 
+
+## 12. 工作命令 `WF3B-20261203-01` 免清點（2026-12-03 起草；Q344～Q346 已採納 A，已授權本機實作）
+
+範圍：收藏層新增「清點模式」，免清點的收藏不再把組件與清點列為待辦（Q323～Q326、§7.3、§7.4）。執行者：Codex（本機、不連網）；Claude 審查並以原 `tsx` 重跑。**需要 Migration 0031；會改收藏寫入（高敏感區之外，但屬介面契約變更）與收藏進度判定；不改組件、清點、整盒、卡套的寫入程式。**
+
+### 12.1 核對到的事實（2026-12-03，靜態閱讀）
+
+- **收藏表** `v2_collection_items`（0007）：`item_type` 可為 `base`、`expansion`、`standalone`、`bundle`、`accessory`、`storage`、`promo`、`other`、`unknown`；0013 加了 `record_scope`。**收藏表本身沒有 revision 欄位**，revision 在 `v2_collection_management.revision`，由 `v2_collection_events` 與 `collection_revision_gate` 守衛。
+- **更新收藏會讓世代 +1**：0023 的 `d1_generation_v2_collection_items_update` 在收藏列的任何 UPDATE 後把該收藏的世代 +1。改清點模式會讓開著的預期量更正預覽失效，和改名稱相同，屬既有行為。
+- **建立收藏只有一個 SQL 來源**：`collectionCreateStatements`（`collection-v2-management.ts`），被三個入口使用：
+  1. 新增收藏：`CollectionRepository.create`（BGG 與 NotBGG 都走這裡）；
+  2. 登錄新購入（單項，WF2-A）：`purchase-entry.ts`；
+  3. 一次登錄 2～10 項（WF2-C）：`purchase-entry-items.ts`。
+  - 程式中沒有其他地方 `INSERT INTO v2_collection_items`。
+- **類型的來源**：BGG 用 `getCatalogGameType`（`boardgameaccessory` → `accessory`）；NotBGG 的 `boardgame`／`boardgameexpansion` 以外都是 `accessory`。建立時程式自動決定，使用者不能選。
+- **新增收藏的冪等指紋**：`create` 的指紋包含 `data`；選填的 `seal`、`trade` 只在有值時才加入指紋，讓舊的回執仍能重送（同一段程式有註解）。清點模式要用相同做法。
+- **基本資料頁**的儲存走 `update()`（`PATCH`，`{expectedRevision, data, createCopy}`）；另有 `patchFields()`（`{revision, changes}`）。兩者都有 revision 守衛。
+- **收藏進度**：`collection-progress.ts` 的 `evaluateCollectionProgress`，組件步驟「有組件 → 完成；沒有 → 選做」，清點步驟「有組件 → 依副本判定」。使用處：收藏詳細頁與 copies、components、purchases、sleeves 四個子頁的頁首進度卡（`CollectionProgress.astro`）。收藏清單沒有「待清點」的彙總。
+- **公開資料**：公開端讀收藏表都用指定欄位；`SELECT c.*` 只出現在後台（`get()`、`relation-admin.ts`）。新欄位不會自動出現在公開 DTO。
+
+### 12.2 決策（2026-12-03 已採納 A，DECISION_LOG WF3B-Q344～Q346）
+
+| 編號 | 問題 | A（建議） | B | 理由 |
+| --- | --- | --- | --- | --- |
+| Q344 | 基本資料頁怎麼送出清點模式 | （已採納）`update()` 的請求加一個選填的頂層欄位 `countingMode`，和其他基本資料在同一個 batch、同一個 revision 寫入 | 另外呼叫 `patchFields()` | 使用者在同一張表單按一次儲存，只有一次 revision 檢查，不會出現一半成功 |
+| Q345 | 一次登錄 2～10 項（WF2-C）要不要每項都有選項 | （已採納）不加選項，每項依類型套用預設；需要時建立後到基本資料頁改 | 每項各加一個選項 | Q326 只列了新增收藏與登錄新購入（單項）兩頁；多項表單已經很擠 |
+| Q346 | 免清點時進度卡怎麼顯示 | （已採納）組件與清點兩個步驟都顯示「不需要（免清點）」，不列入待辦，也不出現「去清點」按鈕；已經清點的數字照常顯示在組件頁 | 已清點過的顯示「完成」 | 免清點不等於清點完成（§7.3）；同一種顯示比較不會誤解 |
+
+### 12.3 Migration 0031
+
+```sql
+ALTER TABLE v2_collection_items
+ADD COLUMN counting_mode TEXT NOT NULL DEFAULT 'required'
+  CHECK (counting_mode IN ('required', 'not_required'));
+```
+
+- 只加一欄，不回填（Q325）；既有收藏讀出來都是 `required`。
+- SQLite 允許 `ADD COLUMN` 帶常數預設值與 CHECK；不需要重建資料表，不影響任何觸發器、檢視表或外鍵。
+- 正式套用比照 0030：B1 唯讀預檢、B2 備份與本機演練、B3 套用（套用檔加 `d1_migrations` 一筆）、B4 對帳，各步另行授權。
+
+### 12.4 規格
+
+1. **資料層**：
+   - `CollectionRepository.get()` 與 `readCollectionHeader` 回傳 `counting_mode`。
+   - `collectionCreateStatements` 多一個選填參數 `countingMode`：有值時寫入；沒有值時依類型決定，`accessory` → `not_required`，其他 → `required`。**預設只在這個函式內計算**，三個入口都經過這裡。
+   - 建立後，修改類型（`relink` 改綁遊戲）、同步 BGG 都**不會**改動清點模式（§7.3）。
+2. **新增收藏 API**（`POST /api/admin/collection`）：
+   - 接受選填的頂層欄位 `countingMode`（`required`／`not_required`），其他值回 400。
+   - 指紋：只有在有值時才加入（比照 `seal`、`trade`），舊回執照常重送。
+3. **登錄新購入（單項）**：請求加選填的 `countingMode`，比照第 2 點，含指紋相容。
+4. **一次登錄多項**（Q345 A）：不加欄位，依類型預設。
+5. **基本資料頁儲存**（Q344 A）：`update()` 的請求加選填的頂層 `countingMode`；有值時與基本資料同一個 batch 寫入；沒有值時不改。封存（archive）不接受這個欄位。
+6. **收藏進度**（Q324、Q346 A）：
+   - `collectionProgressSql` 第一句多讀 `counting_mode`。
+   - 免清點時，組件與清點兩個步驟的狀態為 `irrelevant`，原因 `notRequired`，文案「不需要（免清點）」／「Not required (no count)」；不產生 `component`、`count` 的動作。
+   - 其他步驟（副本、採購、封膜、拆封、卡套）不變。
+7. **畫面**：
+   - 新增收藏頁與登錄新購入（單項）頁：加一個「需要清點／免清點」選項。選了配件類型的遊戲時預設免清點，其他預設需要清點；使用者手動改過後，不再因為換遊戲而被改掉。
+   - 基本資料頁：顯示目前的清點模式，可以修改。
+   - 組件頁：照常可以新增組件和清點（不阻擋）；免清點時在進度卡顯示上述文案即可，組件頁本身不加任何提示。
+   - 版面要先給使用者確認（AGENTS.md §5 UI）：Codex 先交截圖，使用者確認後才算完成。
+8. **不得改變**（§7.3）：整盒判定與整盒事件、清點歷史、卡套缺口、照片、組件、採購成本、公開 DTO 與公開 API。改回需要清點時，沿用既有資料重新判定。
+9. **其他**：中英文、375／768／1280、鍵盤可操作、44px、無水平溢出。
+
+### 12.5 允許修改
+
+| 檔案 | 範圍 |
+| --- | --- |
+| 新增 `migrations/0031_collection_counting_mode.sql` | §12.3 |
+| `src/lib/collection-v2-management.ts` | 第 1、2、5 點（`create`、`update`、`get`、`readCollectionHeader`、`collectionCreateStatements`） |
+| `src/lib/collection-admin-api.ts` | 第 2、5 點，只擴充允許的欄位 |
+| `src/lib/purchase-entry.ts`、`purchase-entry-controller.ts`、`src/pages/admin/purchases/entry.astro` | 第 3、7 點（單項）。`purchase-entry-items.ts` 不改（Q345 A） |
+| `src/lib/collection-progress.ts`、`src/components/admin/CollectionProgress.astro` | 第 6 點 |
+| `src/components/CollectionAdmin.astro`、`src/lib/collection-admin-controller.ts`、`src/pages/admin/collection/new.astro`、`src/pages/admin/collection/[id].astro` | 第 7 點 |
+| 測試：新增 `tests/counting-mode.test.ts`、`tests/counting-mode-browser.mjs`；需要時調整既有測試的資料（只加欄位，不改斷言的意思） | 驗收 |
+| `docs/WF3B-screenshots/`、本文件 §12.7 | 截圖、回報 |
+
+不得修改：`physical-component-management.ts`、`physical-component-admin-*.ts`、`box-completion*.ts`、`sleeve-*.ts`、`purchase-arrival.ts`、公開端（`public-*.ts`、`src/pages/` 的公開路由）、授權、限流、`wrangler.json`、依賴、其他 Migration。如果發現非改不可，就停下來回報。
+
+### 12.6 驗收
+
+| 編號 | 情境 |
+| --- | --- |
+| B01 | Migration：套用到現有測試資料後，既有收藏全部讀出 `required`；CHECK 擋下其他值；重複套用失敗且沒有留下變更 |
+| B02 | 新增收藏：配件預設 `not_required`、其他預設 `required`；明確指定時以指定值為準；BGG 與 NotBGG 兩種來源都測 |
+| B03 | 指紋相容：沒有帶 `countingMode` 的舊回執照常重送；帶了相同值重送回原收藏；同鍵不同值回衝突 |
+| B04 | 登錄新購入（單項）與一次登錄多項：預設與指定值都正確；多項不接受這個欄位時的行為照舊 |
+| B05 | 基本資料頁：改成免清點、改回需要清點；revision 衝突回 409 且沒有寫入；封存不接受這個欄位 |
+| B06 | 改綁遊戲（類型改變）與同步 BGG 後，清點模式不變 |
+| B07 | 進度卡：免清點時組件與清點兩步都是「不需要」，沒有待辦與動作；改回需要清點後，依既有資料恢復原判定 |
+| B08 | 免清點時組件頁仍能新增組件與清點；整盒判定、整盒事件、卡套缺口、採購成本的結果與需要清點時相同 |
+| B09 | 公開頁與公開 API 的回應不含 `counting_mode` |
+| B10 | 中英文、1280／768／375、鍵盤、44px、無水平溢出 |
+
+基準：Node `--test-concurrency=4` 0 失敗（`p3-stage1` 照舊排除；`d1-0023-review` 失敗時單獨重跑確認），`astro check` 0 錯誤。瀏覽器：新腳本，加上既有的新增收藏、登錄新購入、收藏詳細頁相關腳本。截圖：新增收藏與登錄新購入的選項、基本資料頁、免清點的進度卡，各取中文 1280 與 375，再加英文 1280；放 `docs/WF3B-screenshots/`。
+
+**正式 D1 唯讀查詢**（§6 第 2 項，需另外授權，建議在 B1 預檢時一起做）：類型為配件的收藏數，以及其中有組件的數量，各 1 句只回傳計數。結果只用來估計使用者之後要手動改成免清點的收藏數，不影響 Q325「不回填」。
+
+限制比照 §9.5：不連網、不碰正式 D1、不提交、不推送、不部署；不用 worktree、`reset`、`checkout --`、`clean`、`stash`；不讀 `.env`、`.dev.vars`、`backups/`、`*.sql` 備份；不跑 `npm run build`。
+
+### 12.7 Codex 執行回報
+
+**2026-12-03（Asia/Taipei），已授權本機實作，已實作。** 新增收藏層清點模式。免清點的收藏在進度卡上跳過組件與清點待辦，仍可進入組件頁紀錄實點。三個表單沿用既有欄位區，版面待使用者依截圖確認。
+
+| 變更 | 位置與內容 |
+| --- | --- |
+| 新增 | [0031_collection_counting_mode.sql](../migrations/0031_collection_counting_mode.sql) 加入欄位、預設值與 CHECK，無資料回填 |
+| 修改 | [collection-v2-management.ts](../src/lib/collection-v2-management.ts)、[collection-admin-api.ts](../src/lib/collection-admin-api.ts) 集中建立預設、保留既有回執、在原 revision 批次內儲存模式，並提供後台讀取 |
+| 修改 | [purchase-entry.ts](../src/lib/purchase-entry.ts)、[purchase-entry-controller.ts](../src/lib/purchase-entry-controller.ts)、[entry.astro](../src/pages/admin/purchases/entry.astro) 支援單項新購入明確指定，切到多項時隱藏選項並沿用類型預設 |
+| 修改 | [CollectionAdmin.astro](../src/components/CollectionAdmin.astro)、[collection-admin-controller.ts](../src/lib/collection-admin-controller.ts) 提供新增收藏與基本資料共用的中英文選項 |
+| 修改 | [collection-progress.ts](../src/lib/collection-progress.ts)、[CollectionProgress.astro](../src/components/admin/CollectionProgress.astro) 讀取模式並顯示免清點狀態與相應動作 |
+| 新增 | [counting-mode.test.ts](../tests/counting-mode.test.ts)、[counting-mode-browser.mjs](../tests/counting-mode-browser.mjs)、[12 張本機截圖](WF3B-screenshots/) |
+| 修改 | [collection-game-relink.test.ts](../tests/collection-game-relink.test.ts)、[collection-progress.test.ts](../tests/collection-progress.test.ts)、[d1-0023-review.test.ts](../tests/d1-0023-review.test.ts) 補測試 fixture 的 0031 欄位或 Migration，既有斷言原樣保留 |
+| 修改 | 本文件 §12.7 |
+| 刪除 | 無 |
+
+| 驗收 | 本機證據 |
+| --- | --- |
+| B01 | 對含配件和基本遊戲的既有 SQLite 資料套用 0031。資料完整保留且模式皆為 `required`。非法值與重複套用均遭拒，資料仍一致。 |
+| B02 | BGG、NotBGG 都有配件和基本遊戲預設測試，也驗證明確指定優先。瀏覽器由新增收藏頁送出手動覆寫並讀回 SQLite。 |
+| B03 | 使用 0031 前格式的收藏及單項採購回執重送，均取回原 ID。明確模式同值可重送，同鍵異值回衝突。 |
+| B04 | 單項驗證配件預設及雙向指定，多項驗證配件／基本遊戲各自預設且拒絕頂層或逐項帶值。瀏覽器驗證切多項隱藏選項，單項手動覆寫可儲存。 |
+| B05 | 認證後的基本資料 API 驗證免清點、改回需要清點、略去欄位保留原值、過期 revision 回 409 且資料未寫入，封存帶模式回 400。瀏覽器驗證儲存後進度卡重新判定。 |
+| B06 | 實際改綁成配件，並用本機替身完成 BGG 同步，模式維持原值。 |
+| B07 | 組件與清點為 `irrelevant / notRequired`，不產生這兩步的動作。其他步驟及副本統計一致。改回需要清點後沿用既有計數。 |
+| B08 | 免清點時使用既有服務新增組件並清點。有效組件可留下 `achieved` 整盒事件。切換模式前後比對整盒判定、事件、卡套讀取結果及非零採購成本。 |
+| B09 | 公開收藏 API 回應、公開 BGG 資料及本機渲染的公開收藏頁均未暴露清點模式。 |
+| B10 | Edge 驗證繁中與英文各 1280／768／375，涵蓋鍵盤選擇及焦點移動、44px 選項與無水平溢出。保存繁中 1280／375、英文 1280 的四種畫面。 |
+
+**驗證結果**
+
+- 原樣執行 `node --import tsx --test --test-concurrency=4`（依工作單排除 `p3-stage1`）時，`tsx` 載入及重試均遇到 `uv_os_get_passwd returned ENOMEM`。原樣基準尚未執行測試驗證。以程序內暫時處理該 OS 呼叫的替代入口補跑，未修改套件或設定。
+- 替代入口以 `--test --test-concurrency=4` 執行 88 個測試檔（排除 `p3-stage1`，並將耗時的 `public-read-budget.test.ts` 單獨執行），796 通過、1 失敗。失敗為 `relation-import-plan.test.ts` 的乾跑子程序未繼承 Windows 沙箱相容處理，遇到同一載入錯誤。 `d1-0023-review.test.ts` 另單獨重跑，6 通過、0 失敗。 乾跑子程序套用同一暫時相容處理後，該案例單獨重跑通過，原快取雜湊維持一致。公開讀取預算測試單獨通過（815 款遊戲 × 中英文）。替代入口分批與重跑合計覆蓋 89 個檔案的 798 項測試，每項均有通過結果。
+- 建立流程先依類型決定模式。未指定且判定為需要清點時，保留原 INSERT，由 0031 的欄位預設值落盤。X07 的兩個歷史 SQL／位置參數比對均通過。以替代入口驗證本次測試及兩個採購測試檔合計 21 項通過、0 失敗。
+- 以 esbuild 在記憶體編譯後執行 `tests/counting-mode.test.ts`，6 通過、0 失敗。新增瀏覽器腳本的六組語言及寬度配置與三個表單寫入均通過。既有 `collection-create-browser.mjs`、`purchase-entry-browser.mjs`、`purchase-entry-items-browser.mjs`、`admin-collection-detail-browser.mjs`、`collection-progress-browser.mjs` 均通過。
+- 使用 `ASTRO_TELEMETRY_DISABLED=1` 執行 `npm run astro -- check --noSync`，以避開環境檔同步。最近一次檢查共 447 個檔案，0 錯誤、0 警告、31 提示。 `git diff --check` 通過。
+
+**未決事項**
+
+- Admin 版面待使用者確認。正式 D1 預檢、套用與上線均待另行授權。本次操作限本機，未執行正式 D1、建置、提交、推送或部署。
+
+### 12.8 Claude 審查結果（2026-12-03，本機）
+
+**程式**：符合 §12。
+- `counting_mode` 的預設只在 `collectionCreateStatements` 判斷（配件 → `not_required`），三個建立入口都經過這裡；未指定且是 `required` 時沿用原本的 INSERT，由 0031 的預設值寫入，歷史 SQL 比對測試照舊通過。
+- 新增收藏與登錄新購入（單項）只在有帶 `countingMode` 時才加入指紋，舊回執照常重送；登錄新購入只有 `action: 'new'` 接受這個欄位。
+- 基本資料頁：`update()` 的頂層 `countingMode` 與其他基本資料在同一個 batch、同一個 revision 寫入；封存帶這個欄位回 400。
+- 進度卡：免清點時組件與清點兩步都是 `irrelevant`／`notRequired`，沒有動作。
+- 畫面：新增收藏與登錄新購入依所選遊戲的類型帶入預設，使用者手動改過後不再被覆蓋；一次登錄多項時隱藏選項。
+- 沒有修改 §12.5 不允許的檔案。
+
+**Claude 處理**：Codex 把 8 個檔案的換行從 LF 改成 CRLF（內容不變）。已改回 LF，`git diff` 只剩實際變更（12 檔，+90／−30）。
+
+**本機重跑**（Claude，原 `tsx` 入口）：
+- **Node 全量**：89 個檔案（排除 `p3-stage1`），798 項，797 通過，1 失敗。失敗的是 `d1-0023-review`（#49，`confirmedAt` 差 1 秒）；單獨重跑 3 次，2 次通過。這是已知的不穩定測試，與本次變更無關。
+- **`astro check`**：447 檔，0 錯誤、0 警告。
+- **新瀏覽器腳本** `counting-mode-browser.mjs`：前兩次在等候搜尋結果時逾時（`Timed out: game 900001`，等候上限約 16 秒），第三次中英文 6 組寬度與寫入檢查全部通過。屬於測試的等候時間偏短，列為技術債（同 #49 性質）。
+- **既有瀏覽器回歸**（`D1_A3_EDGE_LOCAL_TEST_MODE=1`，輸出到 repo 外）：
+  - `collection-create-browser`、`purchase-entry-items-browser`、`admin-collection-detail-browser`、`collection-progress-browser`：通過；
+  - `purchase-entry-browser`：第一次因隨機連接埠被 Node 拒絕（`bad port`）失敗，重跑通過。
+
+**截圖**：12 張（`docs/WF3B-screenshots/`），Claude 已檢視新增收藏、登錄新購入、基本資料 375、進度卡 1280，版面正常、無水平溢出；**待使用者確認**。
+
+**尚未進行**：本機提交、Migration 0031 的正式套用（B1～B4）、推送、部署、登入驗收，都需另行授權。

@@ -297,6 +297,9 @@ export function initializeCollectionAdmin(root:HTMLElement){
  root.querySelectorAll<HTMLAnchorElement>('nav a[href^="/admin/collection"]').forEach(a=>{const url=new URL(a.href);url.searchParams.set('scope',scope);a.href=url.href;});
  if(mode==='relations')scopeSelect.closest('label')!.hidden=true;
  const field=(key:string)=>form?.elements.namedItem(key) as HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement|null;
+ const countingMode=field('countingMode');
+ let countingModeEdited=false;
+ countingMode?.addEventListener('change',()=>{countingModeEdited=true;});
  const copyCheckbox=field('createCopy') as HTMLInputElement|null;
  const conditionFields=find<HTMLFieldSetElement>('[data-create-condition]');
  let copyManuallyChanged=false, saveNeedsConfirmation=false;
@@ -368,7 +371,7 @@ export function initializeCollectionAdmin(root:HTMLElement){
   find<HTMLElement>('[data-system]')!.textContent=`Collection #${r.id} · game_id ${r.game_id??'—'} · Revision ${revision} ${!r.resolved_game?t('遊戲引用缺失；收藏仍保留','Game reference missing; collection retained'):''} ${r.source_archived?t('遊戲已封存；收藏與副本仍保留','Game archived; collection and copies retained'):''} ${r.archived_at?t('收藏已封存','Collection archived'):''}`;
   let notes:any={};try{notes=JSON.parse(r.notes??'{}');}catch{/* legacy text stays in storage */}
   const copy=detail.copies.find((c:any)=>c.id===r.managed_copy_id);
-  const values={displayName:r.display_name,acquisitionStatus:r.acquisition_status,personalRating:notes.personal_rating,playCount:notes.play_count,comment:notes.personal_comment,storageNotes:notes.storage_notes,sleeveNotes:notes.sleeve_notes,accessoryNotes:notes.accessory_notes,language:copy?.language_code,edition:copy?.edition};
+  const values={countingMode:r.counting_mode,displayName:r.display_name,acquisitionStatus:r.acquisition_status,personalRating:notes.personal_rating,playCount:notes.play_count,comment:notes.personal_comment,storageNotes:notes.storage_notes,sleeveNotes:notes.sleeve_notes,accessoryNotes:notes.accessory_notes,language:copy?.language_code,edition:copy?.edition};
   for(const [name,value]of Object.entries(values)){const el=field(name);if(el)el.value=String(value??'');}
   (field('wishlist') as HTMLInputElement).checked=!!r.wishlist;(field('createCopy') as HTMLInputElement).checked=!!copy;field('createCopy')!.disabled=!!copy;
   find<HTMLElement>('[data-copy-create-label]')!.textContent = copy
@@ -398,18 +401,24 @@ export function initializeCollectionAdmin(root:HTMLElement){
   for(const name of ['comment','storageNotes','sleeveNotes','accessoryNotes','language','edition'])data[name]=field(name)!.disabled&&mode==='new'?null:field(name)!.value||null;
   data.wishlist=(field('wishlist') as HTMLInputElement).checked;
   if(mode==='new'){if(saveNeedsConfirmation)return;if(!selected)throw new Error(t('請選擇既有遊戲','Choose an existing game'));const createCopy=copyCheckbox!.checked;
-   const body={ref:selected,data,createCopy,...(createCopy?{seal:field('seal')!.value,trade:field('trade')!.value}:{})};const serialized=JSON.stringify(body);if(lastBody&&lastBody!==serialized)key=crypto.randomUUID();lastBody=serialized;const result=await api(path(),'POST',body);id=String(result.collectionId);mode='edit';dirty=false;
+   const body={ref:selected,data,createCopy,...(countingModeEdited&&countingMode?{countingMode:countingMode.value}:{}),...(createCopy?{seal:field('seal')!.value,trade:field('trade')!.value}:{})};const serialized=JSON.stringify(body);if(lastBody&&lastBody!==serialized)key=crypto.randomUUID();lastBody=serialized;const result=await api(path(),'POST',body);id=String(result.collectionId);mode='edit';dirty=false;
    history.replaceState(history.state,'',editHref(result.collectionId));
    refreshDetailHeader(t('已儲存收藏 #','Saved collection #')+id,true);
    return;
   }
-  else await api(path('/'+id),'PATCH',{expectedRevision:revision,data,createCopy:(field('createCopy') as HTMLInputElement).checked});dirty=false;if(refreshDetailHeader(t('已儲存收藏 #','Saved collection #')+id))return;await load();message(t('已儲存收藏 #','Saved collection #')+id);
+  else await api(path('/'+id),'PATCH',{expectedRevision:revision,data,countingMode:countingMode?.value,createCopy:(field('createCopy') as HTMLInputElement).checked});dirty=false;if(refreshDetailHeader(t('已儲存收藏 #','Saved collection #')+id))return;await load();message(t('已儲存收藏 #','Saved collection #')+id);
  });});
  find<HTMLButtonElement>('[data-archive]')?.addEventListener('click',()=>void run(async()=>{if(!confirm(t('封存收藏？不刪除遊戲、實體副本、購買資料或歷史。','Archive collection? Game, physical copies, purchases and history are retained.')))return;await api(path('/'+id+'/archive'),'POST',{expectedRevision:revision});if(refreshDetailHeader(t('已封存','Archived')))return;await load();message(t('已封存','Archived'));}));
  const {search}=initializeGamePicker(root,{en,scope,api,run,message,
   onInput:()=>{if(mode==='new')dirty=true;},
   onSelect:row=>{
    selected=row.ref;
+   if (countingMode && !countingModeEdited) {
+    const accessory = row.ref.source === 'notbgg'
+     ? !['boardgame','boardgameexpansion'].includes(row.type ?? '')
+     : row.type === 'boardgameaccessory';
+    countingMode.value = accessory ? 'not_required' : 'required';
+   }
    dirty=true;
    const nameField=field('displayName')!;
    if(!nameField.value.trim()||nameField.value===lastSelectedName)nameField.value=row.name;

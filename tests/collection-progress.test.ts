@@ -18,7 +18,7 @@ import { accessFixture } from './helpers/notbgg-access-fixture.ts';
 const copy = (id:number, seal_status='unsealed', inventory_status='in_collection') =>
  ({id,copy_label:null,seal_status,inventory_status});
 const data = (changes:Partial<CollectionProgressData>={}):CollectionProgressData => ({
- status:'owned', owned:true, copies:[], components:0, checked:[], excluded:[], purchases:0, requirements:[], applications:[], ...changes,
+ status:'owned', counting_mode:'required', owned:true, copies:[], components:0, checked:[], excluded:[], purchases:0, requirements:[], applications:[], ...changes,
 });
 
 test('W01–W03/W11 主要動作使用所有副本，清點使用適用組件，借出與預購維持各自的待辦狀態', () => {

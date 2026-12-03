@@ -87,7 +87,13 @@ const hash=async(value:unknown)=>Array.from(new Uint8Array(await crypto.subtle.d
 const scopeCheck=(s:string):CollectionScope=>{if(s!=='production'&&s!=='test')throw new CollectionWriteError('VALIDATION');return s;};
 const positive=(n:number)=>{if(!Number.isSafeInteger(n)||n<1)throw new CollectionWriteError('VALIDATION');return n;};
 const personal=(d:CollectionInput)=>({personal_rating:d.personalRating,play_count:d.playCount,personal_comment:d.comment,storage_notes:d.storageNotes,accessory_notes:d.accessoryNotes,sleeve_notes:d.sleeveNotes});
-type AdminRow=Record<string,unknown>&{id:number;notes:string|null;revision:number;game_id:number|null;archived_at:string|null;managed_copy_id:number|null;managed_order_id:number|null;notbgg_seq:number|null;source_archived:string|null};
+export type CountingMode = 'required' | 'not_required';
+
+export function isCountingMode(value: unknown): value is CountingMode {
+ return value === 'required' || value === 'not_required';
+}
+
+type AdminRow=Record<string,unknown>&{id:number;counting_mode:CountingMode;notes:string|null;revision:number;game_id:number|null;archived_at:string|null;managed_copy_id:number|null;managed_order_id:number|null;notbgg_seq:number|null;source_archived:string|null};
 interface CollectionListItem {
  id: number;
  display_name: string;
@@ -167,6 +173,7 @@ export interface CollectionHeader {
  game_name: string;
  source_id: string | null;
  item_type: string;
+ counting_mode: CountingMode;
  acquisition_status: string;
  owned: number;
  wishlist: number;
@@ -205,7 +212,7 @@ export async function readCollectionHeader(db: D1Database, id: number, scope: Co
    SELECT c.display_name, COALESCE(n.name,g.primary_name,c.display_name) AS game_name,
     CASE WHEN n.seq IS NOT NULL THEN printf('NotBGG:%06d',n.seq)
          WHEN g.bgg_id IS NOT NULL THEN 'BGG:' || g.bgg_id END AS source_id,
-    c.item_type,c.acquisition_status,c.wishlist,m.archived_at,c.owned,
+    c.item_type,c.counting_mode,c.acquisition_status,c.wishlist,m.archived_at,c.owned,
     (SELECT COUNT(*) FROM v2_owned_copies copy WHERE copy.collection_item_id=c.id
        AND copy.inventory_status IN ('in_collection','loaned')) AS copies,
     (SELECT COUNT(*) FROM v2_collection_game_changes gc WHERE gc.collection_item_id=c.id) AS relink_count,
@@ -235,13 +242,19 @@ export function collectionBggStatement(db:D1Database,bggId:number,name:string,ty
 }
 
 export function collectionCreateStatements(db:D1Database,data:CollectionInput,
- {gameSql,gameArg,type,scope,actor,key,fingerprint,createCopy,seal,trade}:{
+ {gameSql,gameArg,type,scope,actor,key,fingerprint,createCopy,seal,trade,countingMode}:{
  gameSql:string;gameArg:number;type:string;scope:CollectionScope;actor:string;key:string;
- fingerprint:string;createCopy:boolean;seal?:unknown;trade?:unknown;
+ fingerprint:string;createCopy:boolean;seal?:unknown;trade?:unknown;countingMode?:CountingMode;
  }) {
  const statements:D1PreparedStatement[]=[];
   const token=crypto.randomUUID(); // private, transaction-local lookup; never a public identity
-  statements.push(db.prepare(`INSERT INTO v2_collection_items(game_id,display_name,item_type,acquisition_status,wishlist,notes,record_scope) VALUES ((${gameSql}),?,?,?,?,?,?)`).bind(gameArg,data.displayName,type,data.acquisitionStatus,Number(data.wishlist),JSON.stringify({...personal(data),d5_create_token:token}),scope));
+  const mode = countingMode ?? (type === 'accessory' ? 'not_required' : 'required');
+  // The migration's required default preserves the legacy INSERT for omitted, required modes.
+  const writeMode = countingMode !== undefined || mode !== 'required';
+  const modeColumn = writeMode ? ',counting_mode' : '';
+  const modePlaceholder = writeMode ? ',?' : '';
+  const modeValues = writeMode ? [mode] : [];
+  statements.push(db.prepare(`INSERT INTO v2_collection_items(game_id,display_name,item_type,acquisition_status,wishlist,notes,record_scope${modeColumn}) VALUES ((${gameSql}),?,?,?,?,?,?${modePlaceholder})`).bind(gameArg,data.displayName,type,data.acquisitionStatus,Number(data.wishlist),JSON.stringify({...personal(data),d5_create_token:token}),scope,...modeValues));
   const item=`(SELECT id FROM v2_collection_items WHERE json_valid(notes) AND json_extract(notes,'$.d5_create_token')=?)`;
   statements.push(db.prepare(`INSERT INTO v2_collection_events(collection_item_id,revision,operation,actor) VALUES (${item},1,'create',?)`).bind(token,actor));
   statements.push(db.prepare(`INSERT INTO v2_collection_management(collection_item_id,revision,request_key,request_hash) VALUES (${item},1,?,?)`).bind(token,key,fingerprint));
@@ -656,14 +669,16 @@ export class CollectionV2Writer {
   return {items, hasMore: result.results.length > 20};
  }
 
- async create(refInput:GameRef,input:unknown,context:{actor:string;idempotencyKey:string;scope:CollectionScope;createCopy:boolean;seal?:unknown;trade?:unknown}){
+ async create(refInput:GameRef,input:unknown,context:{actor:string;idempotencyKey:string;scope:CollectionScope;createCopy:boolean;seal?:unknown;trade?:unknown;countingMode?:unknown}){
   const ref=parseGameRef(refInput),scope=scopeCheck(context.scope);
   if(!context.actor||!/^[\w:-]{8,256}$/.test(context.idempotencyKey)||typeof context.createCopy!=='boolean')throw new CollectionWriteError('VALIDATION');
-  const {seal, trade} = context;
+  const {seal, trade, countingMode} = context;
+  if (countingMode !== undefined && !isCountingMode(countingMode)) throw new CollectionWriteError('VALIDATION');
   if (!context.createCopy && (seal !== undefined || trade !== undefined)) throw new CollectionWriteError('COPY_REQUIRED');
   if (!isCreateCopyCondition(seal, trade)) throw new CollectionWriteError('VALIDATION');
   // Keep the original hash input for receipts made before these optional fields existed.
-  const condition = {...(seal === undefined ? {} : {seal}), ...(trade === undefined ? {} : {trade})};
+  const condition = {...(seal === undefined ? {} : {seal}), ...(trade === undefined ? {} : {trade}),
+   ...(countingMode === undefined ? {} : {countingMode})};
   const fingerprintFor=(data:CollectionInput)=>hash([gameCatalogKey(ref),data,scope,context.createCopy,
    ...(Object.keys(condition).length ? [condition] : [])]);
   const key=context.actor+':'+scope+':'+context.idempotencyKey;
@@ -685,7 +700,7 @@ export class CollectionV2Writer {
    type=getCatalogGameType(g.bgg!.gameType);
    statements.push(collectionBggStatement(this.db,g.bggId,g.name,type));gameSql='SELECT id FROM v2_games WHERE bgg_id=?';gameArg=ref.bggId;
   }else{const n=await this.db.prepare('SELECT game_id,type FROM notbgg_games WHERE seq=? AND archived_at IS NULL').bind(Number(ref.notBggId.slice(7))).first<{game_id:number;type:string}>();if(!n)throw new CollectionWriteError('INVALID_REFERENCE');type=n.type==='boardgame'?'base':n.type==='boardgameexpansion'?'expansion':'accessory';gameSql='SELECT game_id FROM notbgg_games WHERE seq=? AND archived_at IS NULL';gameArg=Number(ref.notBggId.slice(7));}
-  statements.push(...collectionCreateStatements(this.db,data,{gameSql,gameArg,type,scope,actor:context.actor,key,fingerprint,createCopy:context.createCopy,seal,trade}));
+  statements.push(...collectionCreateStatements(this.db,data,{gameSql,gameArg,type,scope,actor:context.actor,key,fingerprint,createCopy:context.createCopy,seal,trade,countingMode}));
   try{await this.db.batch(statements);}catch{
    const replay=await this.db.prepare('SELECT collection_item_id,request_hash FROM v2_collection_management WHERE request_key=?').bind(key).first<{collection_item_id:number;request_hash:string}>();
    if(replay){if(replay.request_hash!==fingerprint)throw new CollectionWriteError('IDEMPOTENCY_CONFLICT');return {collectionId:replay.collection_item_id,replayed:true};}throw new CollectionWriteError('STORAGE');
@@ -718,7 +733,9 @@ export class CollectionV2Writer {
   return this.detail(id, scope);
  }
 
- async update(id:number,input:unknown,ctx:{actor:string;scope:CollectionScope;expectedRevision:number;createCopy?:boolean},archive=false){
+ async update(id:number,input:unknown,ctx:{actor:string;scope:CollectionScope;expectedRevision:number;createCopy?:boolean;countingMode?:unknown},archive=false){
+  const {countingMode} = ctx;
+  if (countingMode !== undefined && (archive || !isCountingMode(countingMode))) throw new CollectionWriteError('VALIDATION');
   if(!archive&&hasLegacyPurchaseFields(input))throw new CollectionWriteError('PURCHASE_ENTRY_MOVED');
   const current=await this.get(id,ctx.scope);if(!current)throw new CollectionWriteError('NOT_FOUND');if(current.archived_at)throw new CollectionWriteError('ARCHIVED');
   if(!Number.isSafeInteger(ctx.expectedRevision)||ctx.expectedRevision<0||ctx.expectedRevision!==current.revision)throw new CollectionWriteError('CONFLICT');
@@ -727,7 +744,10 @@ export class CollectionV2Writer {
   const statements=[this.db.prepare('INSERT INTO v2_collection_events(collection_item_id,revision,operation,actor) VALUES (?,?,?,?)').bind(id,rev,archive?'archive':'update',ctx.actor),this.db.prepare(`INSERT INTO v2_collection_management(collection_item_id,revision,archived_at) VALUES (?,?,?) ON CONFLICT(collection_item_id) DO UPDATE SET revision=excluded.revision,archived_at=excluded.archived_at`).bind(id,rev,archive?now:null)];
   if(data){let notes:Record<string,unknown>;try{notes=JSON.parse(current.notes??'{}');if(!notes||typeof notes!=='object'||Array.isArray(notes))throw 0;}catch{notes={legacy_notes:current.notes};}
    if(data.acquisitionStatus!==current.acquisition_status)delete notes.owned;Object.assign(notes,personal(data));
-   statements.push(this.db.prepare('UPDATE v2_collection_items SET display_name=?,acquisition_status=?,wishlist=?,notes=?,updated_at=? WHERE id=? AND record_scope=?').bind(data.displayName,data.acquisitionStatus,Number(data.wishlist),JSON.stringify(notes),now,id,ctx.scope));
+   const countingModeAssignment = countingMode === undefined ? '' : ',counting_mode=?';
+   const countingModeValues = countingMode === undefined ? [] : [countingMode];
+   statements.push(this.db.prepare(`UPDATE v2_collection_items SET display_name=?,acquisition_status=?,wishlist=?,notes=?,updated_at=?${countingModeAssignment} WHERE id=? AND record_scope=?`)
+    .bind(data.displayName,data.acquisitionStatus,Number(data.wishlist),JSON.stringify(notes),now,...countingModeValues,id,ctx.scope));
    if(current.managed_copy_id)statements.push(this.db.prepare('UPDATE v2_owned_copies SET language_code=?,edition=?,updated_at=? WHERE id=? AND collection_item_id=?').bind(data.language,data.edition,now,current.managed_copy_id,id));
    else if(ctx.createCopy){statements.push(this.db.prepare('INSERT INTO v2_owned_copies(collection_item_id,language_code,edition) VALUES (?,?,?)').bind(id,data.language,data.edition),this.db.prepare('UPDATE v2_collection_management SET managed_copy_id=last_insert_rowid() WHERE collection_item_id=?').bind(id));}
    else if([data.language,data.edition].some(v=>v!==null))throw new CollectionWriteError('COPY_REQUIRED');

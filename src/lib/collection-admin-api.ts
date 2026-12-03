@@ -57,8 +57,8 @@ export async function handleCollectionAdminRequest(request:Request,bindings:NotB
   }
   const body=await readJson(request);
   if(!match[1]&&request.method==='POST'){
-   keys(body,['ref','data','createCopy','seal','trade']);const key=request.headers.get('Idempotency-Key');if(!key||!/^[A-Za-z0-9_-]{8,128}$/.test(key))throw new HttpError(400,'INVALID_IDEMPOTENCY_KEY');
-   const result=await repo.create(parseGameRef(body.ref),body.data,{actor,idempotencyKey:key,scope:s,createCopy:body.createCopy as boolean,seal:body.seal,trade:body.trade});return ok(result,result.replayed?200:201);
+   keys(body,['ref','data','createCopy','seal','trade','countingMode']);const key=request.headers.get('Idempotency-Key');if(!key||!/^[A-Za-z0-9_-]{8,128}$/.test(key))throw new HttpError(400,'INVALID_IDEMPOTENCY_KEY');
+   const result=await repo.create(parseGameRef(body.ref),body.data,{actor,idempotencyKey:key,scope:s,createCopy:body.createCopy as boolean,seal:body.seal,trade:body.trade,countingMode:body.countingMode});return ok(result,result.replayed?200:201);
   }
   if(id&&!match[2]&&request.method==='PATCH'&&body.action==='relink'){
    keys(body,['action','ref','revision','renameToGame','confirmTypeChange']);
@@ -71,8 +71,8 @@ export async function handleCollectionAdminRequest(request:Request,bindings:NotB
    keys(body,['revision','changes']);
    return ok(await repo.patchFields(id,body.changes,{actor,scope:s,revision:body.revision}));
   }
-  if(id&&((match[2]==='archive'&&request.method==='POST')||(!match[2]&&request.method==='PATCH'))){keys(body,match[2]?['expectedRevision']:['expectedRevision','data','createCopy']);
-   return ok(await repo.update(id,body.data,{actor,scope:s,expectedRevision:body.expectedRevision as number,createCopy:body.createCopy as boolean|undefined},!!match[2]));}
+  if(id&&((match[2]==='archive'&&request.method==='POST')||(!match[2]&&request.method==='PATCH'))){keys(body,match[2]?['expectedRevision']:['expectedRevision','data','createCopy','countingMode']);
+   return ok(await repo.update(id,body.data,{actor,scope:s,expectedRevision:body.expectedRevision as number,createCopy:body.createCopy as boolean|undefined,countingMode:body.countingMode},!!match[2]));}
   throw new HttpError(405,'METHOD_NOT_ALLOWED');
  }catch(error){if(error instanceof HttpError)return response(error.status,{success:false,error:{code:error.code}});
   if(error instanceof CollectionWriteError){const status=error.code==='NOT_FOUND'?404:['CONFLICT','ARCHIVED','IDEMPOTENCY_CONFLICT','DUPLICATE_RELATION','SAME_GAME','TYPE_CHANGE_CONFIRMATION_REQUIRED'].includes(error.code)?409:error.code==='STORAGE'?500:400;return response(status,{success:false,error:{code:error.code==='STORAGE'?'SERVICE_UNAVAILABLE':error.code}});}

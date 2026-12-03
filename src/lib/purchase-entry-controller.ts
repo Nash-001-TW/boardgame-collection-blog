@@ -86,6 +86,9 @@ export function initializePurchaseEntry(root:HTMLElement){
   const field=(name:string)=>find<HTMLInputElement>('[name='+name+']');
   const actionValue=()=>find<HTMLInputElement>('[name=action]:checked').value;
   const selection=find('[data-entry-selection]'), query=find<HTMLInputElement>('[data-entry-query]');
+  const countingMode=field('countingMode');
+  let countingModeEdited=false;
+  countingMode?.addEventListener('change',()=>{countingModeEdited=true;});
   const matches=find('[data-entry-matches]'), copyChoice=field('createCopy');
   let confirmExisting=false, existingRequired=false, preorderSet=false, touched=false, relationEdited=false;
   let game:GameRef|null=null, gameName='', gameType='unknown';
@@ -108,6 +111,10 @@ export function initializePurchaseEntry(root:HTMLElement){
    nodes[0].hidden=!isNew;
    setFieldset('[data-entry-existing]',!isNew);
    setFieldset('[data-entry-new]',isNew);
+   if(countingMode){
+    const showCountingMode=isNew&&cards.length===1;
+    find('[data-entry-counting-mode]').hidden=countingMode.disabled=!showCountingMode;
+   }
    setFieldset('[data-entry-copy]',createsCopy);
    find('[data-entry-copy-choice]').hidden=!received();
    copyChoice.disabled=!received();
@@ -127,6 +134,12 @@ export function initializePurchaseEntry(root:HTMLElement){
    onSelect:row=>{
     game=row.ref;
     gameType=normalizeType(row.type);
+    if(countingMode&&!countingModeEdited){
+     const accessory=row.ref.source==='notbgg'
+      ? !['boardgame','boardgameexpansion'].includes(row.type??'')
+      : gameType==='accessory';
+     countingMode.value=accessory?'not_required':'required';
+    }
     const picked=find('[data-entry-picked]');
     picked.querySelector('span')!.textContent=row.name+' · '+gameCatalogKey(row.ref);
     picked.hidden=false;
@@ -254,7 +267,8 @@ export function initializePurchaseEntry(root:HTMLElement){
    },
    body(duplicateConfirmation?:boolean){
     const {action,isNew,createsCopy}=render();
-    return {action,...(isNew?{ref:game,displayName:field('displayName').value,comment:field('comment').value,createCopy:createsCopy,confirmExisting}
+    return {action,...(isNew?{ref:game,displayName:field('displayName').value,comment:field('comment').value,createCopy:createsCopy,confirmExisting,
+     ...(cards.length===1&&countingModeEdited?{countingMode:countingMode.value}:{})}
      :{collectionId:target!.id,...(action==='copy'?{revision:target!.revision}:{}),
        ...(duplicateConfirmation===undefined?{}:{confirmDuplicate:duplicateConfirmation})}),
      ...(createsCopy?{seal:field('seal').value,trade:field('trade').value,language:field('language').value,edition:field('edition').value}:{})};
