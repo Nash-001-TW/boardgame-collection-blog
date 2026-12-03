@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { batchLimit, batchRow, ComponentBatch, parseBatchPaste, retryAfterMs } from '../src/lib/component-batch-controller';
-import { componentTypes, componentUnits, maxComponentQuantity } from '../src/lib/physical-component-values';
+import { componentKinds, componentUnits, maxComponentQuantity } from '../src/lib/physical-component-values';
 
 const row = (name: string, expected = '') => batchRow({ name, expected, type: '', unit: '' });
 const success = (id: number) => Response.json({ success: true, data: { id } }, { status: 201 });
@@ -100,7 +100,7 @@ test('A02: expected accepts blank, 1 and the shared maximum, and rejects values 
 
 test('A02: defaults and rows enforce the one-way card pairing (Q337) across all shared types and units', async () => {
     const { batch, log } = fixture();
-    for (const type of componentTypes) {
+    for (const { code: type } of componentKinds) {
         for (const unit of componentUnits) {
             const valid = type !== 'card' || unit === 'card';
             batch.defaults = { type, unit };

@@ -1,4 +1,3 @@
-export const componentTypes = ['card', 'token', 'miniature', 'tile', 'board', 'die', 'other'] as const;
 export const componentUnits = ['piece', 'card', 'tile', 'die', 'sheet', 'box', 'pack', 'set', 'other'] as const;
 export const maxComponentQuantity = 100_000;
 export const earliestCountDate = '2000-01-01';
@@ -54,9 +53,8 @@ export function findComponentKind(code: unknown) {
     return componentKinds.find(kind => kind.code === code);
 }
 
-export function displayedComponentKind(kind: string | null, legacyType: string) {
-    const fallback = legacyType === 'booklet' ? 'rulebook' : legacyType === 'sheet' ? 'score_pad' : legacyType;
-    return findComponentKind(kind ?? fallback) ?? findComponentKind('other')!;
+export function displayedComponentKind(code: string | null) {
+    return findComponentKind(code) ?? findComponentKind('other')!;
 }
 
 export function resolveComponentKind(value: string) {

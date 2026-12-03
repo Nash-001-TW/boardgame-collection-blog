@@ -8,7 +8,7 @@ import { evaluateBoxCompletion, projectBoxCompletionInput, readBoxCompletionInpu
 import { classifyStoredComponents } from '../src/lib/component-classifier-adapter.ts';
 import { writePhysicalComponent } from '../src/lib/physical-component-management.ts';
 import { accessFixture } from './helpers/notbgg-access-fixture.ts';
-import { isolatedNotBggD1, migrateIsolatedD1, migrationStatements } from './helpers/notbgg-local-d1.ts';
+import { isolatedNotBggD1, migrateIsolatedD1 } from './helpers/notbgg-local-d1.ts';
 
 const base: BoxCompletionInput = {
     archived: false, definitionIds: [1, 2], u: 0,
@@ -105,7 +105,6 @@ test('B07, B14 and B15: isolated Miniflare page and rows_read before/after', asy
     const auth = await accessFixture();
     try {
         await migrateIsolatedD1(db, '0029_box_completion_events.sql');
-        await assert.doesNotReject(async () => db.batch(migrationStatements(await readFile('migrations/0030_component_kinds.sql', 'utf8')).map(sql => db.prepare(sql))));
         await db.batch([
             db.prepare("INSERT INTO v2_collection_items(id,display_name,acquisition_status) VALUES(1,'Synthetic <box>','owned')"),
             db.prepare("INSERT INTO v2_owned_copies(id,collection_item_id,copy_label,seal_status) VALUES(1,1,'Open','unsealed'),(2,1,'Sealed','sealed')"),
@@ -227,11 +226,16 @@ test('B07, B14 and B15: isolated Miniflare page and rows_read before/after', asy
         const c1 = await pageRenderer(bindings, execFileSync('git', ['show', c1Baseline + ':' + panelPath], { encoding: 'utf8' }));
         const c1WriterSource = execFileSync('git', ['show', c1Baseline + ':src/lib/physical-component-management.ts'], { encoding: 'utf8' });
         const c1ApplicabilitySource = execFileSync('git', ['show', c1Baseline + ':src/lib/component-applicability.ts'], { encoding: 'utf8' });
+        // The historical writer must also use its own constants (CT replaced the old seven-type constant).
+        const c1ValuesSource = execFileSync('git', ['show', c1Baseline + ':src/lib/physical-component-values.ts'], { encoding: 'utf8' });
         const c1WriterBundle = await build({
             stdin: { contents: c1WriterSource, loader: 'ts', resolveDir: 'src/lib' },
             plugins: [{ name: 'c1-applicability', setup(bundle) {
                 bundle.onLoad({ filter: /[\\/]component-applicability\.ts$/ }, () => ({
                     contents: c1ApplicabilitySource, loader: 'ts',
+                }));
+                bundle.onLoad({ filter: /[\\/]physical-component-values\.ts$/ }, () => ({
+                    contents: c1ValuesSource, loader: 'ts',
                 }));
             } }],
             format: 'cjs', platform: 'node', bundle: true, packages: 'external', write: false,

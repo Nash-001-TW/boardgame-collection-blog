@@ -997,13 +997,11 @@ if (manager) {
             }
             const kind = form.elements.namedItem('type');
             if (!(kind instanceof HTMLSelectElement)) return;
-            const kindChanged = kind.value !== kind.dataset.initialKind;
             if (changed(form)) {
-                if (kindChanged) {
+                if (kind.value !== kind.dataset.initialKind) {
                     adviseSeparateKindSave(form, kind);
                     return;
                 }
-                body.type = kind.dataset.legacyType;
                 const reason = String(data.get('reason') ?? '').trim();
                 if (!reason) {
                     formNotice(form, errors.D1_QUANTITY_REASON_REQUIRED);
@@ -1017,7 +1015,6 @@ if (manager) {
                 await previewQuantity(form, body);
                 return;
             }
-            body.kindChanged = kindChanged;
         }
 
         const json = JSON.stringify(body);

@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -8,7 +7,7 @@ import { classifyStoredComponents } from '../src/lib/component-classifier-adapte
 import { writePhysicalComponent } from '../src/lib/physical-component-management.ts';
 import { dashboardPreview } from './helpers/admin-dashboard-preview.ts';
 import { accessFixture } from './helpers/notbgg-access-fixture.ts';
-import { isolatedNotBggD1, migrateIsolatedD1, migrationStatements } from './helpers/notbgg-local-d1.ts';
+import { isolatedNotBggD1, migrateIsolatedD1 } from './helpers/notbgg-local-d1.ts';
 
 const adapterPath = 'src/lib/component-classifier-adapter.ts';
 // Pin the pre-change HEAD so the comparison remains reproducible after commit.
@@ -39,7 +38,6 @@ function seed(db: D1Database, size: number, insert: string) {
 
 async function populate(db: D1Database, secret: string) {
     await migrateIsolatedD1(db, '0029_box_completion_events.sql');
-    await assert.doesNotReject(async () => db.batch(migrationStatements(await readFile('migrations/0030_component_kinds.sql', 'utf8')).map(sql => db.prepare(sql))));
     await db.batch([
         seed(db, 260, "INSERT INTO v2_collection_items(id, display_name, acquisition_status) SELECT n, 'Collection '||n, 'owned' FROM seq"),
         seed(db, 256, "INSERT INTO collection_items(id, source_key, display_name) SELECT n, 'evr-'||n, 'Legacy '||n FROM seq"),

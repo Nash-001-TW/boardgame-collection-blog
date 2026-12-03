@@ -219,8 +219,7 @@ try {
     }, edit);
     await until(() => submissions.length === before + 1, 'quantity preview');
     assert.equal(submissions[before].action, 'quantity-preview');
-    assert.equal(submissions[before].type, 'other');
-    assert.equal(Object.hasOwn(submissions[before], 'kindChanged'), false);
+    assert.equal(submissions[before].type, 'playmat');
     // Reload to dismiss the preview, then save just the kind.
     await cdp('Page.reload');
     await until(() => evaluate(selector => document.readyState === 'complete'
@@ -230,10 +229,10 @@ try {
         form.elements.namedItem('type').value = 'currency';
         form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     }, edit);
-    await until(() => fixture.sqlite.prepare('SELECT component_kind FROM v2_component_definitions WHERE id=?').get(mat).component_kind
+    await until(() => fixture.sqlite.prepare('SELECT component_type FROM v2_component_definitions WHERE id=?').get(mat).component_type
         === 'currency', 'ordinary edit persisted');
     assert.equal(submissions[before + 1].action, 'edit');
-    assert.equal(submissions[before + 1].kindChanged, true);
+    assert.equal(submissions[before + 1].type, 'currency');
     console.log('6 language/viewport combinations, K14 and all 3 K15 branches passed');
 } finally {
     socket?.close();

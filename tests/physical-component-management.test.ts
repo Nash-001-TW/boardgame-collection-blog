@@ -87,7 +87,6 @@ test('physical component workflow through Admin API, real SQLite and Astro rende
         sqlite.exec(read('0024_component_applicability.sql'));
         sqlite.exec(read('0026_count_date.sql'));
         sqlite.exec(read('0029_box_completion_events.sql'));
-        assert.doesNotThrow(() => sqlite.exec(read('0030_component_kinds.sql')));
         assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM v2_physical_component_sources').get()?.n, 0);
         assert.equal(sqlite.prepare('SELECT component_definition_id FROM v2_sleeve_requirements WHERE source_key=?')
             .get('historical')?.component_definition_id, legacyBefore.definition);

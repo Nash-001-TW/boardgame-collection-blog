@@ -45,7 +45,8 @@ export async function publicCollectionFixture(){
             (3,1,NULL,NULL,'in_collection','PRIVATE_UNLABELLED','PRIVATE_UNLABELLED_NOTE'),
             (4,2,'ja',NULL,'in_collection','PRIVATE_OTHER_COPY','PRIVATE_OTHER_COPY_NOTE');
         INSERT INTO v2_sleeve_sizes VALUES(1,630,880),(2,450,680),(3,700,1000);
-        INSERT INTO v2_component_definitions VALUES
+        INSERT INTO v2_component_definitions
+            (id,collection_item_id,notes,physical_creation_token,component_name,component_type,quantity_unit) VALUES
             (10,1,NULL,NULL,'Confirmed cards','card','card'),
             (11,1,'{"migration":"0012","legacy_table":"collection_components","legacy_id":5,"legacy_component_type":"expansion"}',NULL,'PRIVATE_LEGACY_NAME','other','other'),
             (12,1,NULL,NULL,'PRIVATE_UNKNOWN_NAME','card','card'),

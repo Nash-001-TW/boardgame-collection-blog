@@ -19,7 +19,6 @@ async function fixture(t: TestContext, auth: Awaited<ReturnType<typeof accessFix
     t.after(() => sql.close());
     for (const name of migrations) sql.exec(readFileSync('migrations/' + name, 'utf8').replace(/^\uFEFF/, ''));
     sql.exec(readFileSync('migrations/0029_box_completion_events.sql', 'utf8'));
-    assert.doesNotThrow(() => sql.exec(readFileSync('migrations/0030_component_kinds.sql', 'utf8')));
     sql.exec("INSERT INTO v2_collection_items(id, display_name) VALUES (1, 'Synthetic collection')");
     const db = sqliteD1(sql);
     await writePhysicalComponent(db, secret, actor, 'synthetic-create', {

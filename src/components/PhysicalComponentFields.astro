@@ -2,11 +2,11 @@
 import { componentKinds, displayedComponentKind, componentUnits, maxComponentQuantity } from '../lib/physical-component-values';
 interface Props {
     en: boolean;
-    component?: { component_name: string; component_type: string; component_kind: string | null; expected_quantity: number | null; quantity_unit: string };
+    component?: { component_name: string; component_type: string; expected_quantity: number | null; quantity_unit: string };
 }
 const { en, component } = Astro.props;
 const t = (zh: string, english: string) => en ? english : zh;
-const kind = displayedComponentKind(component?.component_kind ?? null, component?.component_type ?? 'card');
+const kind = displayedComponentKind(component?.component_type ?? 'card');
 const units = {
     piece: t('件', 'Piece'), card: t('張', 'Card'), tile: t('塊', 'Tile'), die: t('顆', 'Die'),
     sheet: t('頁', 'Sheet'), box: t('盒', 'Box'), pack: t('包', 'Pack'), set: t('組', 'Set'), other: t('其他', 'Other'),
@@ -14,7 +14,7 @@ const units = {
 ---
 <label>{t('名稱', 'Name')} <input name="name" required maxlength="160" value={component?.component_name} /></label>
 <label>{t('類型', 'Type')}
-    <select name="type" data-initial-kind={kind.code} data-legacy-type={component?.component_type}>
+    <select name="type" data-initial-kind={kind.code}>
         {componentKinds.map(option =>
             <option value={option.code} selected={option.code === kind.code} data-default-unit={option.default_unit}>
                 {t(option.name_zh, option.name_en)}
@@ -46,7 +46,7 @@ const units = {
             else manuallySelectedUnits.set(unit, unit.value);
         }
         if (select === kind) {
-            const original = kind.dataset.legacyType && kind.value === kind.dataset.initialKind
+            const original = kind.value === kind.dataset.initialKind
                 ? Array.from(unit.options).find(option => option.defaultSelected)?.value : undefined;
             unit.value = kind.value === 'card' ? 'card'
                 : manuallySelectedUnits.get(unit) ?? original ?? kind.selectedOptions[0].dataset.defaultUnit!;
