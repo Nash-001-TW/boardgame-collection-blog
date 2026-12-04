@@ -314,7 +314,28 @@ test('R06 and v2 service results and persisted business fields agree with 0022',
         }
         return { results, copy, copyEdit, condition, collection, collectionReplay, purchase, purchaseEdit, projection };
     }
-    assert.deepEqual(await exercise(database(t, smallSeed)), await exercise(database(t, smallSeed, true)));
+    async function normalizedExercise(sql: DatabaseSync) {
+        // The service records whole Unix seconds, so both bounds use the same precision.
+        const startedAt = Math.floor(Date.now() / 1000);
+        const result = await exercise(sql);
+        const finishedAt = Math.floor(Date.now() / 1000);
+
+        for (const index of [3, 4]) {
+            const count = result.results[index];
+            const path = `results[${index}].box.confirmedAt`;
+            assert.ok(count && 'box' in count && count.box && typeof count.box === 'object'
+                && 'confirmedAt' in count.box, path);
+            const { confirmedAt } = count.box;
+            assert.ok(typeof confirmedAt === 'number' && Number.isSafeInteger(confirmedAt),
+                `${path} must be an integer Unix timestamp in seconds`);
+            assert.ok(confirmedAt >= startedAt && confirmedAt <= finishedAt,
+                `${path} (${confirmedAt}) must be within exercise() [${startedAt}, ${finishedAt}]`);
+            count.box.confirmedAt = 0;
+        }
+        return result;
+    }
+
+    assert.deepEqual(await normalizedExercise(database(t, smallSeed)), await normalizedExercise(database(t, smallSeed, true)));
 });
 
 test('0023 admission rejects the review-scale classification universe without a partial write', async t => {

@@ -55,12 +55,26 @@ const render=await dashboardPreview(bindings);
 let browser,server,ws;
 const delay=ms=>new Promise(resolveDelay=>setTimeout(resolveDelay,ms));
 const until=async(fn,label)=>{
- for(let i=0;i<220;i++){
-  const result=await fn();
-  if(result)return result;
-  await delay(75);
+ const timeoutMs=45_000;
+ const deadline=performance.now()+timeoutMs;
+ let lastResult;
+ const timeoutError=()=>new Error(('Timed out: '+label+'; last result: '+String(JSON.stringify(lastResult))).slice(0,300));
+ let timer;
+ const timeout=new Promise((_,reject)=>{
+  timer=setTimeout(()=>reject(timeoutError()),timeoutMs);
+ });
+ try{
+  while(performance.now()<deadline){
+   lastResult=await Promise.race([fn(),timeout]);
+   const remaining=deadline-performance.now();
+   if(remaining<=0)break;
+   if(lastResult)return lastResult;
+   await delay(Math.min(75,remaining));
+  }
+  throw timeoutError();
+ }finally{
+  clearTimeout(timer);
  }
- throw new Error('Timed out: '+label);
 };
 try{
  server=createServer(async(req,res)=>{
@@ -162,8 +176,20 @@ try{
  const value=()=>evaluate('document.querySelector("[name=countingMode]").value');
  const selectGame=async id=>{
   await input('[name=q]','BGG:'+id);
-  await click('[data-picker-form] button');
-  await wait('document.querySelector("[data-game-results] button")?.textContent.includes("'+id+'")','game '+id);
+  // The page's run() ignores actions while the previous selection is still busy, so a single search
+  // click can be dropped. Resubmit (at most once a second) until this game's result is shown.
+  // Clear old results first so a result left over from an earlier search cannot satisfy the wait.
+  await evaluate('document.querySelector("[data-game-results]").replaceChildren()');
+  const shown='document.querySelector("[data-game-results] button")?.textContent.includes("'+id+'")';
+  let lastSubmit=-Infinity;
+  await until(async()=>{
+   if(await evaluate(shown))return true;
+   if(performance.now()-lastSubmit>=1000){
+    lastSubmit=performance.now();
+    await click('[data-picker-form] button');
+   }
+   return false;
+  },'game '+id);
   await click('[data-game-results] button');
  };
  const verifyControl=async (width,lang)=>{

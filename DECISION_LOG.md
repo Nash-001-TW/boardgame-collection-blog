@@ -298,3 +298,5 @@
 | 2026-12-03 | COPYUI-20261203-02 | 授權 Codex 本機實作 `COPYUI-20261203-02`（§15：只改 copies.astro 手機版 CSS 與標題標記、新腳本與截圖）；提交、推送、部署另行授權，版面須使用者看截圖確認 | 使用者 | Claude Code 對話「都採 A，交 Codex」 | 已授權 |
 | 2026-12-03 | COPYUI-Q363～Q364 | 手機版卡片視覺調整（docs/workflow-batch3-plan-20261202.md §16.1）：Q363 手機版語言與版本合併為無欄位名稱的次標題「語言 · 版本」，**修改** Q361 A 與 §14.7 第 4 點（只限手機版的語言與版本；其他欄位仍保留名稱）；「到組件頁」連結保留（Q355 A 不變）；Q364 做 a（名稱左、值靠右）、b（分隔線）、c（在藏狀態配色）、d（副本檢查配色）、g（手機隱藏說明文字），不做 e、f、h | 使用者 | Claude Code 對話（逐項決定） | 已採納 |
 | 2026-12-03 | COPYUI-20261203-03 | 授權 Codex 本機實作 `COPYUI-20261203-03`（§16：只改 copies.astro 手機版標記與 CSS、新腳本斷言與截圖）；提交、推送、部署另行授權，版面須使用者看截圖確認 | 使用者 | Claude Code 對話（逐項決定後交辦） | 已授權 |
+| 2026-12-04 | TEST-20261204-01 | 授權 Codex 本機實作 `TEST-20261204-01`（docs/test-stability-20261204.md §3：只改 `tests/d1-0023-review.test.ts` 第 317 行比對與輔助函式、`tests/counting-mode-browser.mjs` 的 `until()`；不改 `src/`）；提交、推送另行授權 | 使用者 | Claude Code 對話「授權實作」 | 已授權 |
+| 2026-12-04 | TEST-20261204-01-EXT | 擴大 `TEST-20261204-01` 允許範圍：`tests/counting-mode-browser.mjs` 的 `selectGame()` 也可修改（頁面忙碌時搜尋點擊會被忽略，需重送；docs/test-stability-20261204.md §3.6）；由 Claude 直接實作；仍不改 `src/`，提交、推送另行授權 | 使用者 | Claude Code 對話「擴大範圍，你直接修」 | 已授權 |
