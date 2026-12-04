@@ -1325,3 +1325,10 @@ CREATE TABLE v2_copy_inventory_events (
 - 驗證：`copy-page-browser` exit 0（12 張手機截圖、8 張電腦版比對全數相同）；`astro check` 0 errors、0 warnings；`git diff --check` 乾淨。英文版截圖沒有變化。
 - 截圖：`docs/COPYUI-screenshots/mobile-v4-*`（只有變動的 4 張中文截圖；`mobile-v3-*` 保留為 §16 證據）。
 - 狀態：已實作、已驗證（本機）；使用者看過截圖確認版面可以，授權本機提交（2026-12-04）；推送、部署未授權。
+
+### 16.10 推送與部署結果（2026-12-04，Claude 執行，使用者授權「推送並部署」）
+
+- **推送**（台北 08:55）：`git push origin main`，`474ac61..58dfbe8`。不需要 Migration。
+- **Workers Builds 自動部署**：新版本 `cbf65bb9-6677-4ed2-ad07-3bd1a04497f8`，台北 08:56:52 接手全部流量。
+- **路由抽查**（不登入）：`/`、`/en/`、`/collection/`、`/games/bgg/466375` 回 200；`/admin/`、`/admin/collection/264/copies`、`/api/admin/collection/264/copies` 回 302 轉到 Access；`/dev/ui-kit` 回 404。
+- **待使用者驗收**：用手機登入副本頁，看清點摘要是否只在「・」前後換行（例如「尚未判定」不再斷開）。
