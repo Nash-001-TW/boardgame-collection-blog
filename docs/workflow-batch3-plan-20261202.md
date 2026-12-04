@@ -1332,3 +1332,8 @@ CREATE TABLE v2_copy_inventory_events (
 - **Workers Builds 自動部署**：新版本 `cbf65bb9-6677-4ed2-ad07-3bd1a04497f8`，台北 08:56:52 接手全部流量。
 - **路由抽查**（不登入）：`/`、`/en/`、`/collection/`、`/games/bgg/466375` 回 200；`/admin/`、`/admin/collection/264/copies`、`/api/admin/collection/264/copies` 回 302 轉到 Access；`/dev/ui-kit` 回 404。
 - **待使用者驗收**：用手機登入副本頁，看清點摘要是否只在「・」前後換行（例如「尚未判定」不再斷開）。
+
+### 16.11 使用者手機驗收（2026-12-04 09:02 Asia/Taipei，Worker `cbf65bb9`）
+
+- 使用者登入正式副本頁，依 §16.10 檢查清點摘要換行，回報「手機驗收完成」，未提出修改。
+- 驗收項目不需儲存，未要求寫入正式資料。COPYUI-20261204-01（§16.9）結案。
