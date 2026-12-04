@@ -308,6 +308,8 @@ const componentsHref = '/admin/collection/'+collectionId+'/components?scope='+sc
         .copy-card .copy-info dt { font-weight: 400; color: var(--ink-muted); }
         .copy-card .copy-info dd { min-inline-size: 0; margin: 0; text-align: end; }
         .copy-card .copy-count a { margin-inline-start: 0; padding-inline: 6px; }
+        /* CJK phrases such as 未完成 break only at the spaces around the separators; an overlong token may still wrap. */
+        .copy-card .copy-count dd { word-break: keep-all; overflow-wrap: anywhere; }
 
         .copy-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
         .copy-card .copy-actions button { inline-size: 100%; align-self: stretch; padding-inline: 6px; }
