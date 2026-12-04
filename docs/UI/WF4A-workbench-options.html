@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-TW">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>WF4-A 待辦工作台版面比較</title>
+<style>
+  :root { --app:#fdf4e7; --surface:#fffbf5; --sunken:#f7dfc2; --soft:#eadacd; --strong:#d9c3a5; --ink:#2b1914; --body:#4a3b33; --muted:#725e50; --purple:#674080; --purple-soft:#ede4f2; --ok:#276e44; --ok-soft:#e8f3e3; --warn:#945407; --warn-soft:#fef2dd; --danger:#a3352b; --danger-soft:#fbe7e4; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#e9dccb; color:var(--body); font:400 15px/1.6 "Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif; overflow-wrap:anywhere; }
+  .tools { position:sticky; top:0; z-index:5; display:flex; flex-wrap:wrap; gap:8px 20px; align-items:center; padding:10px 16px; background:#fff; border-bottom:2px solid var(--strong); }
+  .tools fieldset { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; border:0; margin:0; padding:0; min-width:0; }
+  .tools legend { float:left; font-weight:700; margin-right:8px; padding:0; }
+  .tools label { display:inline-flex; gap:4px; align-items:center; min-height:36px; }
+  .note { color:var(--muted); font-size:13px; }
+  .frame { margin:16px auto; background:var(--app); border-inline:1px dashed var(--strong); min-height:100vh; }
+  body[data-width="1280"] .frame { width:1280px; }
+  body[data-width="768"] .frame { width:768px; }
+  body[data-width="375"] .frame { width:375px; }
+  main { padding:24px; display:grid; gap:20px; }
+  body[data-width="375"] main { padding:16px 12px; }
+  h1 { margin:0; color:var(--ink); font-size:26px; line-height:1.3; }
+  h2 { margin:0; color:var(--ink); font-size:19px; }
+  h3 { margin:0; color:var(--ink); font-size:16px; display:flex; gap:8px; align-items:baseline; }
+  .head { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px 16px; align-items:center; }
+  .head p { margin:4px 0 0; color:var(--muted); }
+  .btn { display:inline-flex; align-items:center; min-height:44px; padding:8px 16px; border:1px solid var(--strong); border-radius:10px; background:#fff; color:var(--ink); font:inherit; text-decoration:none; cursor:pointer; }
+  .tiles { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; }
+  body[data-width="768"] .tiles { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  body[data-width="375"] .tiles { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .tile { display:flex; align-items:center; justify-content:center; min-height:64px; padding:8px; border:1px solid var(--soft); border-radius:12px; background:var(--surface); color:var(--ink); font-weight:600; text-align:center; }
+  .todo { display:grid; gap:12px; }
+  .todo-groups { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; align-items:start; }
+  body[data-width="375"] .todo-groups { grid-template-columns:minmax(0,1fr); }
+  .group { padding:16px; border:1px solid var(--soft); border-radius:12px; background:var(--surface); display:grid; gap:10px; min-width:0; }
+  .count { display:inline-block; min-width:28px; padding:0 8px; border-radius:999px; background:var(--purple-soft); color:var(--purple); font-size:13px; font-weight:700; text-align:center; }
+  .count.zero { background:var(--ok-soft); color:var(--ok); }
+  .rows { margin:0; padding:0; list-style:none; display:grid; }
+  .rows li + li { border-top:1px solid var(--soft); }
+  .rows a { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 12px; align-items:center; min-height:48px; padding:8px 4px; color:var(--body); text-decoration:none; }
+  .rows a:hover { background:var(--sunken); }
+  .name { color:var(--ink); font-weight:600; }
+  .meta { color:var(--muted); font-size:13px; }
+  .go { color:var(--purple); font-weight:700; white-space:nowrap; }
+  .chips { display:flex; flex-wrap:wrap; gap:4px; grid-column:1 / -1; }
+  .chip { padding:1px 8px; border-radius:999px; background:var(--warn-soft); color:var(--warn); font-size:12px; font-weight:600; }
+  .sub { margin:6px 0 0; color:var(--muted); font-size:13px; font-weight:700; display:flex; gap:6px; align-items:center; }
+  .more { justify-self:start; min-height:44px; padding:6px 12px; border:0; background:none; color:var(--purple); font:inherit; font-weight:700; cursor:pointer; }
+  .empty { margin:0; color:var(--ok); }
+  .overview { padding:16px; border:1px dashed var(--strong); border-radius:12px; color:var(--muted); text-align:center; }
+  [hidden] { display:none !important; }
+  /* ?shot=1: screenshot mode without the comparison toolbar, so the window width equals the frame width. */
+  body[data-shot] .tools { display:none; }
+  body[data-shot] .frame { margin:0; border:0; }
+</style>
+</head>
+<body data-layout="A" data-width="1280" data-lang="zh">
+<div class="tools" aria-label="比較工具">
+  <fieldset><legend>版面</legend>
+    <label><input type="radio" name="layout" value="A" checked /> A 每個收藏一列＋階段標籤</label>
+    <label><input type="radio" name="layout" value="B" /> B 依階段分小節</label></fieldset>
+  <fieldset><legend>寬度</legend>
+    <label><input type="radio" name="width" value="1280" checked /> 1280</label>
+    <label><input type="radio" name="width" value="768" /> 768</label>
+    <label><input type="radio" name="width" value="375" /> 375</label></fieldset>
+  <fieldset><legend>語言</legend>
+    <label><input type="radio" name="lang" value="zh" checked /> 中文</label>
+    <label><input type="radio" name="lang" value="en" /> English</label></fieldset>
+  <span class="note">合成資料，只供比較版面；連結不會動作</span>
+</div>
+<div class="frame"><main id="page"></main></div>
+<script>
+  // Synthetic data only. Stage order matches evaluateCollectionProgress(): copy, seal, count, sleeve.
+  const stages = { copy:['缺副本','No copy'], seal:['封膜未知','Seal unknown'], count:['待清點','To count'], sleeve:['待套卡套','To sleeve'] };
+  const collections = [
+    { zh:'小小史詩：克蘇魯 豪華版', en:'Tiny Epic Cthulhu Deluxe', stages:['seal','count'], copy:'#1' },
+    { zh:'混亂教團 擴充', en:'Chaos Cult expansion', stages:['count'], copy:'#2' },
+    { zh:'璀璨寶石', en:'Splendor', stages:['seal'], copy:'#1' },
+    { zh:'卡卡頌', en:'Carcassonne', stages:['count','sleeve'], copy:'#1' },
+    { zh:'阿瓦隆', en:'Avalon', stages:['copy'] },
+    { zh:'殖民火星', en:'Terraforming Mars', stages:['sleeve'], copy:'#1' },
+    { zh:'詭鎮奇談 第三版', en:'Arkham Horror 3rd ed.', stages:['seal','count','sleeve'], copy:'#1' },
+    { zh:'農家樂', en:'Agricola', stages:['count'], copy:'#2' },
+  ];
+  const arrivals = [
+    { kind:'pre', zh:'沙丘：帝國 新擴充', en:'Dune: Imperium new expansion' },
+    { kind:'loan', zh:'璀璨寶石', en:'Splendor', copy:'#2', date:'2026-11-20', days:14 },
+    { kind:'loan', zh:'阿瓦隆', en:'Avalon', copy:'#1', date:'2026-12-01', days:3 },
+  ];
+  const purchases = [ ['待核 1 筆','Needs review: 1','訂單 #12','Order #12'], ['未分攤 TWD 1,200','Unallocated TWD 1,200','2 筆訂單','2 orders'] ];
+  const maintenance = [ ['BGG 同步失敗 2 筆','BGG sync failures: 2','BGG 管理','BGG management'], ['卡套庫存不足 1 種尺寸','Sleeve shortages: 1 size','卡套管理','Sleeves'] ];
+
+  function render() {
+    const en = document.body.dataset.lang === 'en', layout = document.body.dataset.layout;
+    const t = (zh, e) => en ? e : zh;
+    const name = item => en ? item.en : item.zh;
+    const chip = s => `<span class="chip">${t(...stages[s])}</span>`;
+    const row = (title, meta, go, chips = '') => `<li><a href="#"><span><span class="name">${title}</span>${meta ? `<br><span class="meta">${meta}</span>` : ''}</span><span class="go">${go} ›</span>${chips}</a></li>`;
+    const more = (shown, total) => total > shown ? `<button class="more" type="button">${t(`顯示全部（${total}）`, `Show all (${total})`)}</button>` : '';
+    const group = (title, total, body) => `<section class="group"><h3>${title}<span class="count${total ? '' : ' zero'}">${total}</span></h3>${body}</section>`;
+    const first = c => c.stages[0];
+    const goLabel = s => ({ copy:t('新增副本','Add copy'), seal:t('設定封膜','Set seal'), count:t('去清點','Count'), sleeve:t('套卡套','Sleeve') })[s];
+    const total = 23;
+
+    let collectionBody;
+    if (layout === 'A') {
+      const list = collections.slice(0, 5).map(c => row(name(c), c.copy ? t(`副本 ${c.copy}`, `Copy ${c.copy}`) : '', goLabel(first(c)), `<span class="chips">${c.stages.map(chip).join('')}</span>`)).join('');
+      collectionBody = `<ul class="rows">${list}</ul>${more(5, total)}`;
+    } else {
+      collectionBody = Object.keys(stages).map(s => {
+        const hit = collections.filter(c => c.stages.includes(s));
+        if (!hit.length) return '';
+        const n = { copy:1, seal:6, count:12, sleeve:7 }[s];
+        return `<p class="sub">${t(...stages[s])}<span class="count">${n}</span></p><ul class="rows">${hit.slice(0, 3).map(c => row(name(c), c.copy ? t(`副本 ${c.copy}`, `Copy ${c.copy}`) : '', goLabel(s))).join('')}</ul>${more(3, n)}`;
+      }).join('');
+    }
+
+    const arrivalRows = arrivals.map(a => a.kind === 'pre'
+      ? row(name(a), t('預購待到貨', 'Preordered, awaiting arrival'), t('登錄到貨', 'Record arrival'))
+      : row(name(a), t(`副本 ${a.copy}・借出 ${a.date}・已 ${a.days} 天`, `Copy ${a.copy} · loaned ${a.date} · ${a.days} days`), t('歸還', 'Return'))).join('');
+
+    document.documentElement.lang = en ? 'en' : 'zh-TW';
+    document.getElementById('page').innerHTML = `
+      <div class="head"><div><h1>${t('管理工作台','Management Dashboard')}</h1><p>${t('日常管理、資料維護與待處理事項總覽','Daily administration, data maintenance, and pending work')}</p></div>
+        <span class="note">${t('更新時間','Updated')} 2026/12/4 15:30　<a class="btn" href="#">${t('重新整理','Refresh')}</a></span></div>
+      <section><h2>${t('快捷操作','Quick actions')}</h2><div class="tiles" style="margin-top:8px">${[['新增收藏','Add collection'],['查詢收藏','Find collections'],['新增採購','Add purchase'],['卡套管理','Manage sleeves'],['BGG 同步','BGG sync']].map(x => `<div class="tile">${t(...x)}</div>`).join('')}</div></section>
+      <section class="todo"><h2>${t('待辦','To do')}</h2><div class="todo-groups">
+        ${group(t('收藏與副本','Collections and copies'), total, collectionBody)}
+        ${group(t('到貨與借出','Arrivals and loans'), arrivals.length, `<ul class="rows">${arrivalRows}</ul>`)}
+        ${group(t('採購','Purchases'), purchases.length, `<ul class="rows">${purchases.map(p => row(t(p[0],p[1]), t(p[2],p[3]), t('查看','View'))).join('')}</ul>`)}
+        ${group(t('資料維護','Data maintenance'), maintenance.length, `<ul class="rows">${maintenance.map(p => row(t(p[0],p[1]), '', t(p[2],p[3]))).join('')}</ul>`)}
+      </div></section>
+      <div class="overview">${t('（收藏與資料概況：統計卡、採購卡、狀況卡，內容不變，往下移）','(Collection and data overview: stat, purchase and status cards, unchanged, moved down)')}</div>`;
+  }
+  if (new URLSearchParams(location.search).has('shot')) document.body.dataset.shot = '';
+  for (const key of ['layout', 'width', 'lang']) {
+    // ?layout=B&width=375&lang=en opens a specific view, used for the screenshots.
+    const preset = new URLSearchParams(location.search).get(key);
+    document.querySelectorAll('[name=' + key + ']').forEach(r => {
+      if (r.value === preset) { r.checked = true; document.body.dataset[key] = preset; }
+      r.onchange = () => { document.body.dataset[key] = r.value; render(); };
+    });
+  }
+  render();
+</script>
+</body>
+</html>
