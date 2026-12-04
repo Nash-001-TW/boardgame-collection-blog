@@ -1,6 +1,6 @@
 # 操作流程第四批：待辦工作台與導覽｜規劃（2026-12-04，決策已採納）
 
-狀態：Q365～Q371 **已採納**（2026-12-04 全採 A，DECISION_LOG WF4-Q365～Q371）。Q365 於同日依使用者設計圖修訂為「待辦放在概況下方」（WF4-Q365-REV），Q372 採 A（§9.7）。下一步是 WF4-A 工作命令。只做靜態閱讀，沒有讀取正式 D1，也沒有修改程式。四批的順序「一 → 二 → 三 → 四」已採納（[第一批規劃 §1](workflow-batch1-plan-20261201.md)），第三批已於 2026-12-03 全部上線。
+狀態：Q365～Q371 **已採納**（2026-12-04 全採 A，DECISION_LOG WF4-Q365～Q371）。Q365 於同日依使用者設計圖修訂為「待辦放在概況下方」（WF4-Q365-REV），Q372 採 A（§9.7）。WF4-A 工作命令 `WF4A-20261205-01`（§10）已起草，**待授權**。只做靜態閱讀，沒有讀取正式 D1，也沒有修改程式。四批的順序「一 → 二 → 三 → 四」已採納（[第一批規劃 §1](workflow-batch1-plan-20261201.md)），第三批已於 2026-12-03 全部上線。
 
 ## 1. 目標
 
@@ -179,3 +179,97 @@ WF4-B 的細節等 WF4-A 上線、使用者實際用過工作台後再決定（Q
   - 「顯示全部（N）」放在組卡片最下方。
 - 比較頁最下方的虛線說明框只是比較頁用的，不實作。
 - 下一步：寫工作命令 `WF4A-20261204-01`（或實際日期）。
+
+## 10. 工作命令 `WF4A-20261205-01` 首頁待辦工作台（2026-12-05 起草，待授權）
+
+範圍：後台首頁 `/admin` 在「收藏與資料概況」下方加入四組待辦，移除原「警示」與「待處理項目」（§4、§9、§9.7；DECISION_LOG WF4-Q365～Q372、WF4-Q365-REV）。執行者：Codex（本機、不連網）；Claude 審查並以原 `tsx` 重跑。**不需要 Migration，沒有任何寫入**；只新增讀取。
+
+### 10.1 核對到的事實（2026-12-05，靜態閱讀）
+
+- `src/pages/admin/index.astro`（197 行）：快捷操作 → 警示（`AlertBanner`）→ 概況（`StatCard`、採購卡、`StatusListCard`）→ 待處理項目（`PendingList`，只有 BGG 失敗、卡套不足／不完整）。資料全部來自 `readAdminDashboardSummary(env.DB)`，各區塊各自失敗關閉。
+- `src/lib/collection-progress.ts`：`collectionProgressSql` 是 8 句 SQL 的常數陣列，每句都內嵌 `active`（`WHERE c.id=? AND c.record_scope=? AND m.archived_at IS NULL`），綁定 `(id, scope)`。`evaluateCollectionProgress(data, scope)` 是純函式，回傳 `{steps, copies, primary, secondary}`；`required` 的動作只有 `copy`、`seal`、`count`、`sleeve` 四種（`arrival` 是 `blocked`，`purchase`、`component` 是 `optional`）。
+- 動作連結 `href()` 寫在 `src/components/admin/CollectionProgress.astro` 第 37～47 行，沒有匯出。
+- `v2_collection_items` 有 `updated_at`。借出日期在 `v2_copy_inventory_events`（0032）`to_status='loaned'` 的 `occurred_on`。
+- `rows_read` 量測的前例：`tests/box-completion.test.ts` B15（Miniflare，`result.meta.rows_read` 加總）、`tests/public-read-budget.test.ts`。
+- 既有測試：`tests/admin-dashboard-summary.test.ts`、`tests/admin-dashboard.test.ts`、`tests/admin-dashboard-browser.mjs`（需要輸出目錄參數）、`tests/collection-progress.test.ts`、`tests/collection-progress-browser.mjs`。
+- 插畫：`public/images/admin/` 已有 `fn-collection`、`fn-purchases`、`fn-dashboard`、`fn-alerts`、`fn-sleeves`、`fn-components`、`fn-game-data`、`empty-*` 等 webp。
+
+### 10.2 已批准規格
+
+DECISION_LOG：WF4-Q365（經 WF4-Q365-REV 修訂為待辦放在概況下方）、WF4-Q366～Q371、WF4-Q372（A）。版面依據 [UI/WF4A-approved-design.webp](UI/WF4A-approved-design.webp) 與 §9.7；比較頁最下方的虛線說明框不實作。
+
+### 10.3 規格
+
+1. **共用判定**（只有一份規則）：
+   - 把 `collectionProgressSql` 改成由「目標收藏」條件產生的函式（例如 `progressSql(target)`），單一收藏版本仍匯出為 `collectionProgressSql`，**語意不變**、綁定參數不變，`readCollectionProgress` 與 `evaluateCollectionProgress` 的行為不變。
+   - 工作台版本的目標是「`record_scope='production'` 且未封存的所有收藏」，每列多回傳 `collection_item_id`；不帶參數。
+   - 注意第 5 句（已清點）的子查詢：跨收藏時必須限定在**同一個收藏**的組件定義（例如以 `c.collection_item_id` 關聯），不能因為目標變成多個收藏而算進別的收藏的組件。
+   - 動作連結抽到新檔 `src/lib/collection-progress-links.ts`（輸入收藏 id、scope、lang、動作），`CollectionProgress.astro` 改為呼叫它，產生的網址不變。
+2. **讀取**：新增 `src/lib/admin-workbench.ts`，`readAdminWorkbench(db)`：
+   - 一個 `db.batch`：工作台版的 8 句 + 預購 1 句 + 借出 1 句（共 10 句，數量固定，不隨收藏數增加）。遊戲名稱的取法沿用收藏清單既有的顯示名稱規則（`display_name`／遊戲名稱，實作前先找出既有寫法，不另訂規則）。
+   - 在程式裡依 `collection_item_id` 分組，組成每個收藏的 `CollectionProgressData`，逐一交給**既有的** `evaluateCollectionProgress(data, 'production')`。
+   - 8 秒逾時（與 `readCollectionProgress` 相同）；batch 失敗、結果不完整、逾時都回傳 `undefined`（失敗關閉），並以 `console.error` 記錄錯誤名稱，不吞例外。
+   - 採購、BGG、卡套**不重讀**，沿用 `readAdminDashboardSummary()` 的結果。
+3. **收藏與副本組**（Q366、Q372 A）：
+   - 收錄條件：`evaluateCollectionProgress()` 有任何 `required` 階段的收藏（缺副本、封膜未知、待清點、待套卡套）。`optional`、`blocked`、`unavailable` 不列。
+   - 每個收藏一列：第一行遊戲名稱；第二行 `primary` 動作的副本標籤（`copy_label`，沒有時用既有副本頁的預設標示；缺副本的列沒有副本），後面接該收藏所有 `required` 階段的標籤；右側是 `primary` 的動作文字加「›」，整列連到 `primary` 的連結（與收藏進度引導的主要按鈕相同）。
+   - 排序：先依第一個 `required` 階段（副本 → 封膜 → 清點 → 卡套），同階段依 `updated_at` 由新到舊，再依 id 由大到小。
+4. **到貨與借出組**（Q368）：
+   - 預購待到貨：`acquisition_status='preordered'`、正式、未封存的收藏；顯示遊戲名稱，連到到貨頁（與 `href()` 的 `arrival` 相同）。不顯示等待天數。
+   - 借出中：`inventory_status='loaned'` 的副本（正式、未封存的收藏）；顯示遊戲名稱、副本標籤、借出日期（該副本最新一筆 `to_status='loaned'` 事件的 `occurred_on`）、已借出天數（以台北今天計算；當天為 0 天）；沒有事件的借出副本日期顯示「—」，不推算。連到副本頁該副本（`#copy-<id>`）。**不讀、不顯示** `counterparty` 與 `note`。
+   - 排序：借出依借出日期由舊到新（最久的在前），預購依 `updated_at` 由舊到新。兩類在同一組內分兩小段，各自計數。
+5. **採購組**：待核、不一致、未分攤、超額，沿用首頁採購卡已有的數字與連結；為 0 的類別不列。
+6. **資料維護組**：BGG 同步失敗、卡套庫存不足、卡套資料不完整，沿用原「警示」與「待處理項目」的數字與連結；為 0 的類別不列。原「警示」區與「待處理項目」區移除，同一件事不出現兩次。
+7. **共同規則**（§9.2、Q367）：
+   - 組標題：圖示、名稱、筆數徽章；沒有待辦顯示「沒有待辦」；讀取失敗顯示「無法取得」，徽章不顯示 0。
+   - 收藏與副本、到貨與借出：伺服器最多輸出 50 筆與總數；先顯示 5 筆，「顯示全部（N）」在同一頁展開，不再讀取；超過 50 筆時顯示「另有 N 筆，請從收藏清單查看」。沒有 JavaScript 時也要能看到前 5 筆（展開可以用 `<details>` 或漸進增強）。
+   - 工作台讀取失敗時，只有收藏與副本、到貨與借出顯示「無法取得」；概況、採購、資料維護照常顯示（各自沿用 `readAdminDashboardSummary()` 的失敗關閉）。
+8. **版面**（§9.7、設計圖）：
+   - 順序：總覽大圖（`AdminLayout`，不改）→ 頁首 → 快捷操作 → 收藏與資料概況 → 分隔線 → 待辦。
+   - 1280：左欄收藏與副本；右欄上方到貨與借出，下方採購與資料維護並排。768 以下單欄，順序為收藏與副本 → 到貨與借出 → 採購 → 資料維護。
+   - 組卡片右上角用 `public/images/admin/` 既有插畫（裝飾用，`alt=""`），不新增圖檔。沿用現有 admin-kit 樣式與元件，不引入新套件。
+   - 中英文、1280／768／375、鍵盤可操作、點擊目標 44px、無水平溢出。
+9. **不得改變**：概況各卡的數字與失敗關閉、`readAdminDashboardSummary()`、側欄（WF4-B 另議）、其他頁面、公開網站、任何寫入。
+
+### 10.4 允許修改
+
+| 檔案 | 範圍 |
+| --- | --- |
+| 新增 `src/lib/admin-workbench.ts` | 第 2～6 點的讀取與整理 |
+| `src/lib/collection-progress.ts` | 只做第 1 點的 SQL 產生函式；`evaluateCollectionProgress`、`readCollectionProgress` 的行為不變 |
+| 新增 `src/lib/collection-progress-links.ts`；`src/components/admin/CollectionProgress.astro` | 第 1 點，只把 `href()` 換成共用函式 |
+| `src/pages/admin/index.astro` | 第 7、8 點 |
+| 新增 `src/components/admin/` 下的工作台元件（需要時）、`src/lib/admin-labels.ts`（需要時） | 第 3～8 點 |
+| 測試：新增 `tests/admin-workbench.test.ts`、`tests/admin-workbench-browser.mjs`、`tests/helpers/` 下的合成資料；`tests/admin-dashboard*.{test.ts,mjs}` 中**只針對被移除的警示與待處理項目**調整斷言，其餘不變，每一處在回報中列出 | 驗收 |
+| `docs/WF4A-screenshots/`、本文件 §10.6 | 截圖、回報 |
+
+不得修改：`admin-dashboard-summary.ts`、`AdminLayout.astro`、`admin-shell-controller.ts`、`collection-v2-management.ts`、清點、卡套、採購、副本的寫入檔、公開端、授權、限流、`migrations/`、`wrangler.json`、`astro.config.mjs`、依賴。原有元件（`AlertBanner`、`PendingList` 等）不再使用時**保留檔案**，在回報中列出。發現非改不可時停下來回報。
+
+### 10.5 驗收
+
+| 編號 | 情境 |
+| --- | --- |
+| W01 | 判定一致：合成資料涵蓋 7 個階段的各種狀態（含免清點、借出、售出、未知、封膜未知、部分拆封、舊卡套紀錄、不適用例外），對每一個收藏，工作台得到的 `required` 階段與 `primary` 等於 `readCollectionProgress` + `evaluateCollectionProgress` 的結果 |
+| W02 | 單一收藏的 `collectionProgressSql` 重構前後，`readCollectionProgress` 對 `collection-progress.test.ts` 既有資料的輸出相同；既有測試不改斷言而通過 |
+| W03 | 跨收藏隔離：兩個收藏的組件、清點、卡套需求、不適用例外互不影響（特別是第 5 句已清點） |
+| W04 | 收錄條件：只有 `required` 進清單；封存、`record_scope='test'` 的收藏不出現；預購（`blocked` 的 `arrival`）不在收藏與副本組，而在到貨組 |
+| W05 | 排序與連結：依第 3、4 點排序；每列連結等於 `CollectionProgress.astro` 的主要按鈕連結（中英文都測） |
+| W06 | 借出：日期取最新一筆借出事件；歸還後再借出取新的那筆；沒有事件顯示「—」；天數以台北日期計算（測跨午夜）；輸出不含對象與備註 |
+| W07 | 筆數：0、5、6、50、51 筆的顯示、展開與「另有 N 筆」；展開不發出新請求 |
+| W08 | 失敗關閉：工作台 batch 失敗、結果不完整、逾時時兩組顯示「無法取得」且不顯示 0；概況、採購、資料維護照常；反過來概況失敗時工作台照常 |
+| W09 | 讀取量：合成資料「收藏 300、副本 400、組件定義 3,000、清點紀錄 6,000、卡套需求 300、借出 20、預購 15」在 Miniflare 量測首頁一次載入的 `rows_read` 總和（摘要＋工作台），列出改動前後；新版 ≤ **20,000**。另以收藏 30 筆與 300 筆比較：工作台送出的 SQL 句數相同。超過上限時停下回報，不自行改成快取 |
+| W10 | 移除：首頁不再有「警示」與「待處理項目」區；BGG 失敗、卡套不足／不完整只出現在資料維護組 |
+| W11 | 版面：1280 兩欄（右欄上下、下方兩組並排）、768 與 375 單欄；中英文；鍵盤 Tab 可到每一列與「顯示全部」；44px；無水平溢出；沒有 JavaScript 時可看到前 5 筆 |
+| W12 | 收藏詳細頁的進度引導在改動前後輸出相同（`collection-progress-browser.mjs` 通過） |
+
+基準：Node `--test-concurrency=4` 0 失敗（`p3-stage1` 照舊排除；Miniflare 並行 `ECONNRESET` 的檔案單獨重跑確認並列出），`npm run astro -- check` 0 錯誤。瀏覽器：新腳本、`admin-dashboard-browser.mjs`、`collection-progress-browser.mjs`。
+
+截圖放 `docs/WF4A-screenshots/`（檔名前綴 `impl-`，不覆蓋既有比較圖）：正常資料的中文 1280、768、375，英文 1280、375；中文 1280 的「全部沒有待辦」「工作台讀取失敗」「展開後」各一張。**版面要先給使用者看截圖確認**（AGENTS.md §5 UI），確認前不提交。
+
+### 10.6 限制
+
+不連網、不碰正式 D1、不提交、不推送、不部署；不用 worktree、`reset`、`checkout --`、`clean`、`stash`；不讀 `.env`、`.dev.vars`、`backups/`、`*.sql` 備份；不跑 `npm run build`。`counting-mode-browser.mjs` 會覆寫 `docs/WF3B-screenshots`，本工作不需要跑；若要跑，先備份、跑完還原。
+
+### 10.7 Codex 執行回報
+
+（待填）
