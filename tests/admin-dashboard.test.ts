@@ -11,13 +11,13 @@ import { sqliteD1 } from './helpers/sqlite-d1.ts';
 const languages = [
     {
         lang: 'zh-TW', suffix: '',
-        headings: ['管理工作台', '快捷操作', '收藏與資料概況', '待處理項目'],
+        headings: ['管理工作台', '快捷操作', '收藏與資料概況', '待辦'],
         unavailable: '無法取得', sources: ['BGG 資料', 'NotBGG 資料'],
         purchase: '已記錄採購成本', sleeve: '卡套狀況', components: '組件狀況',
     },
     {
         lang: 'en', suffix: '?lang=en',
-        headings: ['Management Dashboard', 'Quick actions', 'Collection and data overview', 'Pending work'],
+        headings: ['Management Dashboard', 'Quick actions', 'Collection and data overview', 'To-do'],
         unavailable: 'Unavailable', sources: ['BGG records', 'NotBGG records'],
         purchase: 'Recorded purchase costs', sleeve: 'Sleeve status', components: 'Component status',
     },
@@ -63,7 +63,8 @@ test('R01 renders the real bilingual dashboard and management links behind Acces
             const renderedHeadings = [...main.matchAll(/<h[12]\b[^>]*>([^<]*)<\/h[12]>/g)]
                 .map(([, heading]) => heading.trim());
             assert.deepEqual(renderedHeadings, [...headings], lang);
-            assert.ok(!main.includes(unavailable), lang);
+            assert.ok(!section(main, 'dashboard-overview').includes(unavailable), lang);
+            assert.ok(!section(main, 'workbench-maintenance').includes(unavailable), lang);
 
             const actions = section(main, 'quick-actions');
             for (const route of ['/admin/collection/new', ...managementRoutes]) {
@@ -133,7 +134,7 @@ test('R01 keeps both languages usable with real missing tables after migration 0
             assert.ok(row?.[1].includes(unavailable), lang + ': ' + label);
         }
         assert.ok(card(overview, purchase).includes(unavailable), lang + ': ' + purchase);
-        assert.ok(section(html, 'pending-work').includes(unavailable), lang + ': pending work');
+        assert.ok(section(html, 'workbench-maintenance').includes(unavailable), lang + ': data maintenance');
 
         // These blocks use tables already present in 0013.
         const collection = card(overview, lang === 'en' ? 'Total collections' : '收藏總數');

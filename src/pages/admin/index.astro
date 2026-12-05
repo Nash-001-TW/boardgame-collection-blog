@@ -4,11 +4,11 @@ import AdminLayout from '../../layouts/AdminLayout.astro';
 import AdminIcon from '../../components/admin/AdminIcon.astro';
 import PageHeader from '../../components/admin/PageHeader.astro';
 import QuickActionTile from '../../components/admin/QuickActionTile.astro';
-import AlertBanner from '../../components/admin/AlertBanner.astro';
 import StatCard from '../../components/admin/StatCard.astro';
 import StatusListCard from '../../components/admin/StatusListCard.astro';
-import PendingList from '../../components/admin/PendingList.astro';
-import EmptyState from '../../components/admin/EmptyState.astro';
+import WorkbenchCard from '../../components/admin/WorkbenchCard.astro';
+import { readAdminWorkbench } from '../../lib/admin-workbench';
+import { collectionProgressHref } from '../../lib/collection-progress-links';
 import { readAdminDashboardSummary } from '../../lib/admin-dashboard-summary';
 
 export const prerender = false;
@@ -19,7 +19,10 @@ const href = (path: string, params: Record<string, string> = {}) => {
     if (lang === 'en') query.set('lang', lang);
     return query.size ? path + '?' + query.toString() : path;
 };
-const summary = await readAdminDashboardSummary(env.DB);
+const [summary, workbench] = await Promise.all([
+    readAdminDashboardSummary(env.DB),
+    readAdminWorkbench(env.DB),
+]);
 const { collection, sleeves, components, sources, purchases, sync } = summary;
 const title = t('管理工作台', 'Management Dashboard');
 const unavailable = t('無法取得', 'Unavailable');
@@ -30,15 +33,11 @@ const localTime = new Intl.DateTimeFormat(lang, {
     dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Taipei',
 });
 const picture = (name: string) => '/images/admin/' + name + '.webp';
-const failed = sync?.failed ?? null;
 const failedLabel = t('BGG 同步失敗', 'BGG sync failures');
 const failedHref = href('/admin/bgg', { state: 'failed' });
-const pending = failed ? [{ href: failedHref, label: failedLabel, count: failed, tone: 'warning' as const }] : [];
 const sleeveHref = (status: string) => href('/admin/sleeves', { view: 'sizes', status });
 const shortageLabel = t('庫存不足', 'Stock shortages');
 const incompleteLabel = t('資料不完整', 'Incomplete data');
-if (sleeves?.shortage) pending.push({ href: sleeveHref('shortage'), label: shortageLabel, count: sleeves.shortage, tone: 'warning' });
-if (sleeves?.incomplete) pending.push({ href: sleeveHref('incomplete'), label: incompleteLabel, count: sleeves.incomplete, tone: 'warning' });
 const purchaseHref = href('/admin/purchases');
 const money = ({ currency, amount }: { currency: string; amount: number }) => {
     if (!/^[A-Z]{3}$/.test(currency) || !Intl.supportedValuesOf('currency').includes(currency)) return null;
@@ -88,6 +87,62 @@ const warnings = [
     { label: t('不一致', 'Inconsistent'), ids: purchases?.inconsistent, tone: 'danger' },
     { label: t('待核', 'Needs review'), ids: purchases?.review, tone: 'warning' },
 ];
+const copyLabel = (id: number, label: string | null) => `#${id} ${label || t('未命名', 'Unnamed')}`;
+const stageLabels = {
+    copy: t('缺副本', 'Missing copy'), seal: t('封膜未知', 'Seal status unknown'),
+    count: t('待清點', 'Needs counting'), sleeve: t('待套卡套', 'Needs sleeves'),
+    purchase: t('採購', 'Purchase'), unbox: t('開箱', 'Unboxing'), component: t('組件', 'Components'),
+};
+const actionLabels = {
+    copy: t('新增副本', 'Add copy'), seal: t('設定封膜', 'Set seal status'),
+    count: t('繼續清點', 'Continue counting'), sleeve: t('查看卡套', 'Review sleeves'),
+    purchase: t('登錄採購', 'Record purchase'), component: t('建立組件', 'Create components'),
+    arrival: t('登錄到貨', 'Record arrival'),
+};
+const progressLink = (id: number, action: Parameters<typeof collectionProgressHref>[3]) =>
+    collectionProgressHref(String(id), 'production', lang, action);
+const collectionRows = workbench?.collections.items.map(item => ({
+    title: item.game_name, href: progressLink(item.collection_item_id, item.primary),
+    detail: item.primary.copyId === undefined ? undefined : copyLabel(item.primary.copyId, item.copy_label),
+    tags: item.stages.map(stage => stageLabels[stage]), action: actionLabels[item.primary.kind],
+})) ?? [];
+const deliveryRows = workbench ? [
+    ...workbench.deliveries.preorders.map(item => ({
+        title: item.game_name, href: progressLink(item.collection_item_id, { kind: 'arrival' }),
+        section: t(`預購待到貨（${number.format(workbench.deliveries.preorderTotal)}）`, `Awaiting delivery (${number.format(workbench.deliveries.preorderTotal)})`),
+        action: actionLabels.arrival,
+    })),
+    ...workbench.deliveries.loans.map(item => ({
+        title: item.game_name, href: progressLink(item.collection_item_id, { kind: 'seal', copyId: item.copy_id }),
+        section: t(`借出中（${number.format(workbench.deliveries.loanTotal)}）`, `On loan (${number.format(workbench.deliveries.loanTotal)})`),
+        detail: copyLabel(item.copy_id, item.copy_label) + ' · ' + (item.loaned_on ?? '—') +
+            (item.days === null ? '' : t(` · 已 ${number.format(item.days)} 天`, ` · ${number.format(item.days)} days`)),
+        action: t('查看副本', 'View copy'),
+    })),
+] : [];
+const purchaseRows = purchases ? [
+    ...[warnings[1], warnings[0]].flatMap(({ label, ids }) => ids?.length ? [{
+        title: t(`${label} ${number.format(ids.length)} 筆`, `${label} (${number.format(ids.length)})`),
+        href: ids.length === 1 ? href('/admin/purchases', { id: String(ids[0]) }) : purchaseHref,
+        detail: ids.length === 1 ? t(`訂單 #${ids[0]}`, `Order #${ids[0]}`) : undefined,
+    }] : []),
+    ...[
+        { label: t('未分攤金額', 'Unallocated amount'), amounts: purchases.unallocated },
+        { label: t('超額分攤', 'Overallocated'), amounts: purchases.excess },
+    ].flatMap(({ label, amounts }) => amounts.length ? [{
+        title: label, href: purchaseHref,
+        detail: amounts.map(row => (money(row) ?? row.currency + ' —') +
+            ('count' in row && typeof row.count === 'number' ? t(` · ${number.format(row.count)} 筆`, ` · ${number.format(row.count)} orders`) : '')).join(' · '),
+    }] : []),
+].map(row => ({ ...row, action: t('查看', 'View') })) : [];
+const maintenanceRows = [
+    { title: failedLabel, count: sync?.failed, href: failedHref, action: t('BGG 管理', 'Manage BGG') },
+    { title: shortageLabel, count: sleeves?.shortage, href: sleeveHref('shortage'), action: t('卡套管理', 'Manage sleeves') },
+    { title: incompleteLabel, count: sleeves?.incomplete, href: sleeveHref('incomplete'), action: t('卡套管理', 'Manage sleeves') },
+].flatMap(({ title, count, ...row }) => count ? [{
+    ...row, title, detail: number.format(count),
+}] : []);
+
 ---
 <AdminLayout lang={lang} title={title}>
   <main class="admin-kit dashboard" id="editor-content" tabindex="-1">
@@ -102,17 +157,6 @@ const warnings = [
         {actions.map(action => <QuickActionTile {...action} />)}
       </div>
     </section>
-
-    {(failed !== 0 || !!sleeves?.shortage) && <section aria-label={t('警示', 'Alerts')}>
-      {failed !== 0 && <AlertBanner title={failedLabel} tone="warning" href={failedHref} linkLabel={t('查看詳情', 'View details')}
-        unavailableLabel={unavailable} description={failed === null ? undefined :
-          t(`目前有 ${number.format(failed)} 筆同步失敗`, `${number.format(failed)} records currently failed`)} />}
-      {!!sleeves?.shortage && <AlertBanner
-        title={t(`${number.format(sleeves.shortage)} 種尺寸庫存不足`, `${number.format(sleeves.shortage)} sizes with stock shortages`)}
-        description={sleeves.incomplete ? t(`另有 ${number.format(sleeves.incomplete)} 種尺寸資料不完整，無法判定`,
-          `${number.format(sleeves.incomplete)} other sizes have incomplete data`) : ''}
-        tone="warning" href={sleeveHref('shortage')} linkLabel={t('查看不足尺寸', 'View shortages')} unavailableLabel={unavailable} />}
-    </section>}
 
     <section class="dashboard-overview" aria-labelledby="dashboard-overview">
       <h2 id="dashboard-overview">{t('收藏與資料概況', 'Collection and data overview')}</h2>
@@ -165,13 +209,23 @@ const warnings = [
       </div>
     </section>
 
-    <section class="admin-kit-panel" aria-labelledby="pending-work">
-      <h2 id="pending-work">{t('待處理項目', 'Pending work')}</h2>
-      {pending.length > 0 && <PendingList locale={lang} items={pending} />}
-      {(failed === null || !sleeves) ? <p><span aria-hidden="true">—</span><span class="admin-kit-sr">{unavailable}</span></p> :
-        !pending.length &&
-        <EmptyState illustration={picture('empty-no-result')} reason={t('目前沒有待處理項目。', 'There is no pending work.')}
-          href={href('/admin/bgg')} action={t('查看 BGG 管理', 'View BGG management')} />}
+    <section class="workbench" aria-labelledby="workbench-title">
+      <h2 id="workbench-title">{t('待辦', 'To-do')}</h2>
+      <div class="workbench-grid">
+        <WorkbenchCard id="workbench-collections" title={t('收藏與副本', 'Collections and copies')}
+          icon="dice" image="fn-collection" {lang} rows={collectionRows} total={workbench?.collections.total} />
+        <div class="workbench-right">
+          <WorkbenchCard id="workbench-deliveries" title={t('到貨與借出', 'Deliveries and loans')}
+            icon="clipboard-check" image="fn-dashboard" {lang} rows={deliveryRows} total={workbench?.deliveries.total} />
+          <div class="workbench-secondary">
+            <WorkbenchCard id="workbench-purchases" title={t('採購', 'Purchases')}
+              icon="cart" image="fn-purchases" {lang} rows={purchaseRows} total={purchases ? purchaseRows.length : undefined} />
+            <WorkbenchCard id="workbench-maintenance" title={t('資料維護', 'Data maintenance')}
+              icon="database" image="fn-alerts" {lang} rows={maintenanceRows}
+              total={sync && sleeves ? maintenanceRows.length : undefined} />
+          </div>
+        </div>
+      </div>
     </section>
   </main>
 </AdminLayout>
@@ -190,7 +244,13 @@ const warnings = [
   .dashboard time, .dashboard :global(.admin-kit-stat-content) { font-variant-numeric: tabular-nums; }
   .dashboard details { margin-block: var(--space-2); }
   .dashboard details summary { cursor: pointer; }
-  .dashboard :global(.admin-kit-empty) { border: 0; box-shadow: none; }
+  .workbench { border-top: 1px solid var(--admin-kit-border, #dfd5c8); padding-top: var(--space-4); }
+  .workbench-grid, .workbench-right, .workbench-secondary { display: grid; gap: var(--space-3); min-width: 0; }
+  .workbench-grid { align-items: start; }
+  .workbench-right { align-content: start; align-self: start; }
+  @media (min-width: 769px) {
+    .workbench-grid, .workbench-secondary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
   @media (min-width: 768px) {
     .dashboard .dashboard-panels { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   }

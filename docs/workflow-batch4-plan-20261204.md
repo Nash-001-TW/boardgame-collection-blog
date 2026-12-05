@@ -1,6 +1,6 @@
 # 操作流程第四批：待辦工作台與導覽｜規劃（2026-12-04，決策已採納）
 
-狀態：Q365～Q371 **已採納**（2026-12-04 全採 A，DECISION_LOG WF4-Q365～Q371）。Q365 於同日依使用者設計圖修訂為「待辦放在概況下方」（WF4-Q365-REV），Q372 採 A（§9.7）。WF4-A 工作命令 `WF4A-20261205-01`（§10）已起草，**待授權**。只做靜態閱讀，沒有讀取正式 D1，也沒有修改程式。四批的順序「一 → 二 → 三 → 四」已採納（[第一批規劃 §1](workflow-batch1-plan-20261201.md)），第三批已於 2026-12-03 全部上線。
+狀態：Q365～Q371 **已採納**（2026-12-04 全採 A，DECISION_LOG WF4-Q365～Q371）。Q365 於同日依使用者設計圖修訂為「待辦放在概況下方」（WF4-Q365-REV），Q372 採 A（§9.7）。WF4-A 工作命令 `WF4A-20261205-01`（§10）已授權本機實作（2026-12-05）。只做靜態閱讀，沒有讀取正式 D1，也沒有修改程式。四批的順序「一 → 二 → 三 → 四」已採納（[第一批規劃 §1](workflow-batch1-plan-20261201.md)），第三批已於 2026-12-03 全部上線。
 
 ## 1. 目標
 
@@ -180,7 +180,7 @@ WF4-B 的細節等 WF4-A 上線、使用者實際用過工作台後再決定（Q
 - 比較頁最下方的虛線說明框只是比較頁用的，不實作。
 - 下一步：寫工作命令 `WF4A-20261204-01`（或實際日期）。
 
-## 10. 工作命令 `WF4A-20261205-01` 首頁待辦工作台（2026-12-05 起草，待授權）
+## 10. 工作命令 `WF4A-20261205-01` 首頁待辦工作台（2026-12-05 起草；2026-12-05 使用者授權本機實作）
 
 範圍：後台首頁 `/admin` 在「收藏與資料概況」下方加入四組待辦，移除原「警示」與「待處理項目」（§4、§9、§9.7；DECISION_LOG WF4-Q365～Q372、WF4-Q365-REV）。執行者：Codex（本機、不連網）；Claude 審查並以原 `tsx` 重跑。**不需要 Migration，沒有任何寫入**；只新增讀取。
 
@@ -257,7 +257,7 @@ DECISION_LOG：WF4-Q365（經 WF4-Q365-REV 修訂為待辦放在概況下方）�
 | W06 | 借出：日期取最新一筆借出事件；歸還後再借出取新的那筆；沒有事件顯示「—」；天數以台北日期計算（測跨午夜）；輸出不含對象與備註 |
 | W07 | 筆數：0、5、6、50、51 筆的顯示、展開與「另有 N 筆」；展開不發出新請求 |
 | W08 | 失敗關閉：工作台 batch 失敗、結果不完整、逾時時兩組顯示「無法取得」且不顯示 0；概況、採購、資料維護照常；反過來概況失敗時工作台照常 |
-| W09 | 讀取量：合成資料「收藏 300、副本 400、組件定義 3,000、清點紀錄 6,000、卡套需求 300、借出 20、預購 15」在 Miniflare 量測首頁一次載入的 `rows_read` 總和（摘要＋工作台），列出改動前後；新版 ≤ **20,000**。另以收藏 30 筆與 300 筆比較：工作台送出的 SQL 句數相同。超過上限時停下回報，不自行改成快取 |
+| W09 | 讀取量（門檻依 WF4-Q370-REV 改為 30,000，見 §10.8）：合成資料「收藏 300、副本 400、組件定義 3,000、清點紀錄 6,000、卡套需求 300、借出 20、預購 15」在 Miniflare 量測首頁一次載入的 `rows_read` 總和（摘要＋工作台），列出改動前後；新版 ≤ **30,000**。另以收藏 30 筆與 300 筆比較：工作台送出的 SQL 句數相同。超過上限時停下回報，不自行改成快取 |
 | W10 | 移除：首頁不再有「警示」與「待處理項目」區；BGG 失敗、卡套不足／不完整只出現在資料維護組 |
 | W11 | 版面：1280 兩欄（右欄上下、下方兩組並排）、768 與 375 單欄；中英文；鍵盤 Tab 可到每一列與「顯示全部」；44px；無水平溢出；沒有 JavaScript 時可看到前 5 筆 |
 | W12 | 收藏詳細頁的進度引導在改動前後輸出相同（`collection-progress-browser.mjs` 通過） |
@@ -272,4 +272,106 @@ DECISION_LOG：WF4-Q365（經 WF4-Q365-REV 修訂為待辦放在概況下方）�
 
 ### 10.7 Codex 執行回報
 
-（待填）
+2026-12-05（Asia/Taipei）。**已實作於本機，W09 未通過，工作單尚未驗收。** 依 §10.5 的停止條件保留實作供審查，停止效能修改。
+
+- 新增 `src/lib/admin-workbench.ts`（10 句單批讀取、分組、排序與逾時失敗關閉）、`src/lib/collection-progress-links.ts`（共用動作網址）、`src/components/admin/WorkbenchCard.astro`（待辦卡和原生展開）。
+- 修改 `src/lib/collection-progress.ts`（共用 SQL 產生器，工作台清點只計副本所屬收藏的組件）、`src/components/admin/CollectionProgress.astro`（改用共用網址）、`src/pages/admin/index.astro`（概況下方四組待辦）。保留 `AlertBanner.astro`、`PendingList.astro`，沒有刪除檔案。
+- 新增 `tests/admin-workbench.test.ts`、`tests/admin-workbench-browser.mjs`、`tests/helpers/admin-workbench-preview.ts`，以及下列八張截圖。本文件僅補 §10.7，依 §10.4 的白名單保留獨立交接文件原狀。
+- 既有測試調整逐項如下。
+  - `tests/admin-dashboard.test.ts` 將中英文「待處理項目」標題預期更新成「待辦」，正常情境的可用性斷言改檢查概況和資料維護，早期 Schema 情境則將原待處理區的無法取得斷言移到資料維護。既有 R01 fixture 的複合查詢限制會使兩組新工作台讀取失敗，正常與失敗的工作台讀取由新測試的隔離 fixture 驗證。
+  - `tests/admin-dashboard-browser.mjs` 將中英文標題預期更新成「待辦」，將警示文字斷言改為警示已移除，將 BGG 失敗文字與連結移到資料維護斷言，將空狀態文字改為「沒有待辦」。採購警告、概況與導覽斷言保留。
+- 顯示沿用收藏清單分組名稱的 NotBGG 名稱、遊戲主名稱、收藏顯示名稱依序回退。無借出事件的副本排在有日期者之後，日期相同用副本 ID 由小到大。展開與收合使用原生 `<details>`。
+
+#### 本機驗證
+
+- `node --import tsx --test --test-concurrency=4 <91 個 tests/*.test.ts，排除 p3-stage1>` 的原始執行為 0 通過、91 個檔案啟動失敗。Windows 的 `os.userInfo()` 在 tsx 載入時回傳 `uv_os_get_passwd ENOMEM`。以僅在帳戶查詢失敗時提供測試用帳戶資料的暫時 preload 重跑，816 項中 814 通過、2 失敗、0 跳過。兩項失敗為 W09 超額，以及 `relation-import-plan.test.ts` 的 CLI 子程序未繼承 preload。經 `NODE_OPTIONS` 將同一 preload 傳給子程序後，單獨重跑 `node --import tsx --test tests/relation-import-plan.test.ts`，17 通過、0 失敗。全量相容性重跑未觀察到 Miniflare `ECONNRESET`。既有 `collection-progress.test.ts` 隨全量相容性重跑通過，未修改其斷言。
+- `npm run astro -- check` 關閉 Astro 與 Wrangler 遙測後通過，458 個檔案，0 錯誤、0 警告、31 提示。第一次未停用 Astro 遙測的執行嘗試建立使用者目錄設定，因 `EPERM` 未進入檢查。
+- `node tests/admin-workbench-browser.mjs` 通過 11 項，產出 8 張截圖。涵蓋筆數 0／5／6／50／51、無 JavaScript 的首五列與鍵盤展開、無新頁面請求、中英文桌機與手機版面，以及兩種讀取故障隔離。
+- `node tests/admin-dashboard-browser.mjs <暫存輸出目錄>` 通過 7 項，暫存目錄產出 7 張既有測試截圖。
+- `node tests/collection-progress-browser.mjs <暫存輸出目錄>` 通過 WF1-B 瀏覽器斷言。三支腳本均使用本機 Edge 測試模式。
+- 未執行 `p3-stage1`、`npm run build`、`tests/counting-mode-browser.mjs`，均依工作單排除。驗證使用隔離合成資料，未查正式 D1、未提交、未推送、未部署。
+
+#### W09 Miniflare 讀取量
+
+| 收藏筆數 | 改動前（首頁摘要） | 改動後（摘要＋工作台） | 工作台 SQL 句數 |
+| ---: | ---: | ---: | ---: |
+| 30 | 3,780 | 8,780 | 10 |
+| 300 | 14,215 | 41,560 | 10 |
+
+300 筆情境驗證了 400 份副本、3,000 筆組件定義、6,000 筆清點紀錄、300 筆卡套需求、20 份借出副本、15 筆預購。新版工作台增加 27,345 `rows_read`，其中第 5 句的已清點讀取為 11,677。首頁合計比 20,000 上限多 21,560。W09 單獨重跑同樣失敗，未引入快取。
+
+#### 版面審查截圖
+
+- 中文 [1280](WF4A-screenshots/impl-zh-1280.png)、[768](WF4A-screenshots/impl-zh-768.png)、[375](WF4A-screenshots/impl-zh-375.png)
+- 英文 [1280](WF4A-screenshots/impl-en-1280.png)、[375](WF4A-screenshots/impl-en-375.png)
+- 中文 1280 [空狀態](WF4A-screenshots/impl-zh-1280-empty.png)、[工作台失敗](WF4A-screenshots/impl-zh-1280-failure.png)、[展開](WF4A-screenshots/impl-zh-1280-expanded.png)
+
+### 10.8 Claude 審查（2026-12-05，第一輪）與補充（使用者授權「優化並放寬到30000」）
+
+**審查**：W09 以外的實作與測試沒有發現實質缺陷；Claude 單獨重跑 W09，結果與 §10.7 相同（300 筆：14,215 → 41,560）。工作台 10 句在 300 筆時的 `rows_read` 依序為 1,200、1,899、3,302、4,099、11,677、900、1,499、1,500、330、939。浪費主要來自兩處：
+
+- 第 2～8 句每句都重新以 `active`（收藏＋管理表）篩選目標收藏，每句多讀約 600 列。
+- 第 5 句（已清點）以 `(collection_item_id, id) IN (組件定義)` 判斷，讀了全部組件定義加全部清點紀錄。
+
+**決策**：DECISION_LOG WF4-Q370-REV，上限改為 **30,000**。§10.5 W09 的門檻同步改為 30,000，其餘不變。
+
+**補充工作（`WF4A-20261205-01` 第二輪，同一授權範圍與限制）**：
+
+1. **優化工作台查詢**，目標是在 300 筆合成資料下整頁 ≤ 30,000，並盡量壓低：
+   - 工作台的子表查詢（副本、採購、組件、清點、例外、卡套需求、卡套套用）可以不再各自重篩 `active`，改為讀全部或只以簡單條件篩選，再在程式裡只保留第 1 句回傳的收藏（正式、未封存）。
+   - 第 5 句改寫成以清點紀錄為起點（例如 `v2_copy_components` 只取 `checked`，關聯副本與同收藏、有 `physical_creation_token` 的組件定義，依副本分組）。沒有清點的副本不必回傳，`evaluateCollectionProgress` 對缺少的副本已以 0 計。
+   - 工作台的 SQL 可以不再由 `collectionProgressSql` 的產生器產生（可留在 `admin-workbench.ts`）；**判定仍只用 `evaluateCollectionProgress()`**，W01、W03 的等價測試必須通過。若改回，`collectionProgressSql` 要與重構前**完全相同的語意**，`collection-progress.test.ts` 不改斷言。
+   - 不得用快取、不得減少待辦的種類或改變收錄條件。
+2. **W09 回報**：列出每一句優化前後的 `rows_read`、30 與 300 筆的總數、句數。
+3. **版面小修**：1280 寬時右欄「到貨與借出」與下方「採購」「資料維護」之間不要有被拉伸的空白（右欄上下兩區緊接，左右兩欄各自依內容高度，不互相拉伸）。重拍 `impl-` 截圖。
+4. 其餘照 §10.3～§10.6；回報寫入 §10.9。
+
+後續（使用者指示「之後後續再簡化」，不在本工作命令內）：WF4-A 上線後再評估進一步簡化工作台的讀取或內容，另行規劃。
+
+### 10.9 Codex 執行回報（第二輪）
+
+2026-12-05（Asia/Taipei）。**已於本機實作，W09 通過修訂後的 30,000 列門檻。** 300 筆收藏的首頁讀取量為 29,271 列，較第一輪減少 12,289 列，低於上限 729 列。
+
+- 修改 `src/lib/admin-workbench.ts`。工作台查詢移到此檔，第 1 句決定正式且未封存的收藏集合，第 2～8 句直接讀取子表，再以第 1 句的 ID 過濾結果。第 5 句按在藏副本的索引範圍計算已清點紀錄，一次建立同收藏且有實體建立 token 的定義配對集合，以免每筆清點都重查副本和定義。採此計數方式，保留每個在藏副本的零值結果。待辦判定繼續使用 `evaluateCollectionProgress()`。
+- `src/lib/collection-progress.ts` 的單筆查詢還原，整份檔案與 Git HEAD 相同。`tests/collection-progress.test.ts` 未修改。
+- 修改 `src/pages/admin/index.astro` 與 `src/components/admin/WorkbenchCard.astro`，讓 1280 版面的左右欄各自依照內容定高，並覆寫工作台卡片繼承的通用區塊外距。右欄兩排間距等於格線間距，已用瀏覽器斷言驗證。
+- 修改 `tests/admin-workbench.test.ts` 的工作台 SQL 引用與 W09 門檻。修改 `tests/admin-workbench-browser.mjs`，加入右欄間距斷言，允許指定暫存截圖目錄。八張驗證後的 `impl-` 截圖已替換回 `docs/WF4A-screenshots/`。本文件同步修正 §10.5 殘留的舊門檻並新增本節。
+
+#### W09 Miniflare 讀取量
+
+使用同一組合成資料與摘要讀取基準。300 筆情境含 400 份副本、3,000 筆組件定義、6,000 筆清點紀錄、300 筆卡套需求、20 份借出副本及 15 筆預購。
+
+| 收藏筆數 | 原始首頁摘要 | 第一輪首頁合計 | 第二輪首頁合計 | 工作台 SQL 句數（第一輪 → 第二輪） |
+| ---: | ---: | ---: | ---: | ---: |
+| 30 | 3,780 | 8,780 | 7,321 | 10 → 10 |
+| 300 | 14,215 | 41,560 | 29,271 | 10 → 10 |
+
+| 工作台 SQL | 30 筆第一輪 | 30 筆第二輪 | 300 筆第一輪 | 300 筆第二輪 |
+| --- | ---: | ---: | ---: | ---: |
+| 1 收藏 | 120 | 60 | 1,200 | 600 |
+| 2 副本 | 364 | 130 | 1,899 | 400 |
+| 3 採購 | 417 | 5 | 3,302 | 5 |
+| 4 組件定義 | 404 | 300 | 4,099 | 3,000 |
+| 5 已清點 | 2,947 | 2,739 | 11,677 | 9,479 |
+| 6 不適用例外 | 90 | 1 | 900 | 1 |
+| 7 卡套需求 | 149 | 30 | 1,499 | 300 |
+| 8 卡套套用 | 235 | 2 | 1,500 | 2 |
+| 9 預購 | 60 | 60 | 330 | 330 |
+| 10 借出 | 214 | 214 | 939 | 939 |
+| 工作台合計 | 5,000 | 3,541 | 27,345 | 15,056 |
+
+#### 驗證
+
+- `node --import tsx --test --test-concurrency=4 <91 個 tests/*.test.ts，排除 p3-stage1>` 通過 816 項，0 失敗、0 跳過，包含 W01、W03、W09 與原有 `collection-progress.test.ts`。原始 tsx 啟動探測重現 `uv_os_get_passwd ENOMEM`，因此以暫時 preload 僅在帳戶查詢出錯時提供測試用帳戶資料，並透過 `NODE_OPTIONS` 讓子程序繼承。全量執行未發生 Miniflare `ECONNRESET`。
+- `npm run astro -- check` 在停用 Astro 與 Wrangler 遙測後通過，458 個檔案，0 錯誤、0 警告、31 提示。
+- `node tests/admin-workbench-browser.mjs` 通過 11 項，中英文 1280 版都通過右欄間距驗證。截圖包括中文 [1280](WF4A-screenshots/impl-zh-1280.png)、[768](WF4A-screenshots/impl-zh-768.png)、[375](WF4A-screenshots/impl-zh-375.png)，英文 [1280](WF4A-screenshots/impl-en-1280.png)、[375](WF4A-screenshots/impl-en-375.png)，以及中文 1280 [空狀態](WF4A-screenshots/impl-zh-1280-empty.png)、[失敗](WF4A-screenshots/impl-zh-1280-failure.png)、[展開](WF4A-screenshots/impl-zh-1280-expanded.png)。
+- `node tests/admin-dashboard-browser.mjs <暫存目錄>` 通過 7 項。`node tests/collection-progress-browser.mjs <暫存目錄>` 通過 WF1-B 瀏覽器斷言。三支腳本皆使用本機 Edge 測試模式。
+- 依工作單排除 `p3-stage1`、`npm run build`、`tests/counting-mode-browser.mjs`。驗證使用本機隔離資料，未查詢正式 D1、未提交、未推送、未部署。
+
+### 10.10 Claude 審查（2026-12-05，第二輪，本機）：通過，待使用者確認版面
+
+- 程式：工作台 SQL 移到 `admin-workbench.ts`，子表查詢以第 1 句的收藏過濾；逐句核對與 HEAD 的 `collectionProgressSql` 語意相同（採購以「收藏＋訂單」去重、已清點只算同收藏且有 `physical_creation_token` 的定義、不適用例外與卡套套用限在藏副本）。`collection-progress.ts` 與 HEAD 相同。判定只用 `evaluateCollectionProgress()`。
+- Node 全量（原 `tsx`，排除 `p3-stage1`，`--test-concurrency=4`）：816 通過、0 失敗；本機沒有出現 `uv_os_get_passwd ENOMEM`，不需要 Codex 的暫時 preload。W09：30 筆 3,780 → 7,321；300 筆 14,215 → **29,271**（上限 30,000），工作台 10 句。
+- `npm run astro -- check`：0 錯誤、0 警告、31 提示。
+- 瀏覽器：`admin-workbench-browser.mjs`（`WF4A_SCREENSHOT_DIR` 指向暫存目錄）11 項通過；`admin-dashboard-browser.mjs` 7 項通過；`collection-progress-browser.mjs`（`D1_A3_EDGE_LOCAL_TEST_MODE=1`）通過。輸出中的「unavailable」是 W08 等失敗注入情境的預期日誌。
+- 截圖：1280 右欄空白已修；768、375 為單欄。待使用者確認版面後提交。

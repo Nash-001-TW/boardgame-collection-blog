@@ -1,0 +1,88 @@
+---
+import AdminIcon from './AdminIcon.astro';
+import type { ComponentProps } from 'astro/types';
+
+interface Row {
+ href: string;
+ title: string;
+ detail?: string;
+ tags?: string[];
+ action: string;
+ section?: string;
+}
+interface Props {
+ id: string;
+ title: string;
+ icon: ComponentProps<typeof AdminIcon>['name'];
+ image: string;
+ lang: 'zh-TW' | 'en';
+ rows: Row[];
+ total?: number;
+ partial?: boolean;
+}
+const {id, title, icon, image, lang, rows, total, partial} = Astro.props;
+const t = (zh: string, en: string) => lang === 'en' ? en : zh;
+const number = new Intl.NumberFormat(lang);
+const more = Math.max(0, (total ?? 0) - rows.length);
+const lists = [rows.slice(0, 5), rows.slice(5)];
+---
+<section class="admin-kit-panel workbench-card" aria-labelledby={id}>
+  <header>
+    <h3 id={id}><AdminIcon name={icon} size={20} /> {title}
+      {total !== undefined && <span class="workbench-badge">{number.format(total)}</span>}
+    </h3>
+    <img src={'/images/admin/' + image + '.webp'} alt="" width="56" height="56" />
+  </header>
+  {(total === undefined || partial) && <p>{t('無法取得', 'Unavailable')}</p>}
+  {total === 0 && !partial && <p>{t('沒有待辦', 'No tasks')}</p>}
+  {lists.map((list, part) => {
+    const content = <ul>
+      {list.map((row, index) => <li>
+        {row.section && row.section !== (index ? list[index - 1].section : part ? lists[0].at(-1)?.section : undefined)
+          && <h4>{row.section}</h4>}
+        <a href={row.href}>
+          <span>
+            <strong>{row.title}</strong>
+            {(row.detail || row.tags?.length) && <span class="workbench-detail">
+              {row.detail && <span>{row.detail}</span>}
+              {row.tags?.map(tag => <span class="workbench-tag">{tag}</span>)}
+            </span>}
+          </span>
+          <span class="workbench-action">{row.action} <span aria-hidden="true">›</span></span>
+        </a>
+      </li>)}
+    </ul>;
+    return list.length === 0 ? null : part === 0 ? content : <details>
+      <summary>
+        <span class="expand">{t(`顯示全部（${number.format(total ?? 0)}）`, `Show all (${number.format(total ?? 0)})`)}</span>
+        <span class="collapse">{t('收合', 'Show fewer')}</span>
+      </summary>
+      {content}
+    </details>;
+  })}
+  {more > 0 && <p>{t(`另有 ${number.format(more)} 筆，請從收藏清單查看`, `${number.format(more)} more. See the collection list.`)}</p>}
+</section>
+
+<style>
+  .workbench-card { min-width: 0; overflow-wrap: anywhere; }
+  :global(.admin-kit) .workbench-card { margin-block: 0; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 44px; }
+  header img { width: 44px; height: 44px; flex: none; object-fit: contain; }
+  h3, h4, ul { margin: 0; }
+  h3 { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; font-size: 1rem; }
+  h4 { padding-block: .45rem .15rem; font-size: .875rem; }
+  ul { padding: 0; list-style: none; }
+  li { border-bottom: 1px solid var(--admin-kit-border, #dfd5c8); }
+  li a { min-height: 44px; padding: .35rem .2rem; display: grid; align-items: center; gap: .4rem;
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto); color: inherit; text-decoration: none; }
+  li a:hover strong, li a:focus-visible strong { text-decoration: underline; }
+  .workbench-action { color: var(--admin-kit-accent, #623786); font-weight: 700; text-align: end; }
+  .workbench-detail { display: flex; gap: .25rem .5rem; flex-wrap: wrap; font-size: .85rem; }
+  .workbench-tag, .workbench-badge { padding: 0 .5em; border-radius: .65em; }
+  .workbench-tag { background: #fff0c9; color: #58420a; }
+  .workbench-badge { background: #eee5f5; color: #4e2b68; }
+  summary { min-height: 44px; cursor: pointer; display: flex; align-items: center; font-weight: 700; color: var(--admin-kit-accent, #623786); }
+  summary::-webkit-details-marker { display: none; }
+  details[open] .expand, details:not([open]) .collapse { display: none; }
+  @media (max-width: 440px) { li a { grid-template-columns: minmax(0, 1fr) fit-content(36%); } }
+</style>

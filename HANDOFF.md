@@ -655,6 +655,7 @@ node --import tsx --test tests/public-site-data.test.ts tests/public-site-sqlite
 - **2026-12-04（Asia/Taipei）**：Q365～Q371 全採 A（DECISION_LOG WF4-Q365～Q371）。WF4-A 設計細節寫入第四批規劃 §9（首頁新順序、四組待辦、共用 `evaluateCollectionProgress()` 的聚合讀取、讀取量量測）；版面比較頁 docs/UI/WF4A-workbench-options.html 與 6 張截圖（docs/WF4A-screenshots/）。新增候選 Q372（收藏待辦排法 A／B）待使用者決定。此紀錄已在本機提交，尚未推送。
 - **2026-12-04（Asia/Taipei）**：使用者提供 WF4-A 設計圖（docs/UI/WF4A-approved-design.webp）並決定待辦放在概況下方，**修改** Q365 A（DECISION_LOG WF4-Q365-REV；Claude 已說明手機版待辦會被推到概況之後）；Q372 採 A。規劃 §9.7 記錄定稿版面。此紀錄已在本機提交，尚未推送。
 - **2026-12-05（Asia/Taipei）**：起草工作命令 `WF4A-20261205-01`（第四批規劃 §10）：首頁待辦工作台，共用 `evaluateCollectionProgress()`、工作台一個 batch 10 句、讀取上限 20,000 `rows_read`、驗收 W01～W12；不需要 Migration、沒有寫入。狀態：候選，待使用者授權。此紀錄已在本機提交，尚未推送。
+- **2026-12-05（Asia/Taipei）**：`WF4A-20261205-01` 授權後交 Codex 實作。第一輪 W09 超過上限（300 筆 41,560 列），依規定停下；使用者決定優化並把 Q370 放寬到 30,000（DECISION_LOG WF4-Q370-REV），之後再簡化（CURRENT_TASK #50）。第二輪 29,271 列。Claude 本機重跑：Node 816 通過、`astro check` 0 錯誤、3 支瀏覽器腳本通過（第四批規劃 §10.7～§10.10）。使用者確認版面後提交，尚未推送部署。
   - 通過：#264、#265 已改為免清點；#264 進度卡的組件與清點顯示「不需要（免清點）」。
   - 封膜：使用者想把 #264 副本 #3 設為未拆封，被既有規則擋下（有確認的清點紀錄就不能設為未拆封，與 WF3-B 無關），畫面訊息誤導，列入 CURRENT_TASK #48 (4)。使用者確認實際已拆封，改為已拆封後儲存成功。
   - 未在正式環境驗證：新增收藏頁選配件時的預設值。

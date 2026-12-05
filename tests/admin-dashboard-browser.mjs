@@ -163,7 +163,7 @@ try {
             panels: [...main.querySelectorAll('.dashboard-panels')].map(grid =>
                 getComputedStyle(grid).gridTemplateColumns.split(' ').length),
             alert: main.querySelector('.admin-kit-alert')?.innerText ?? '',
-            pending: main.querySelector('[aria-labelledby=pending-work]').textContent,
+            maintenance: main.querySelector('[aria-labelledby=workbench-maintenance]').textContent,
             text: main.innerText,
             warnings: [...main.querySelectorAll('.admin-kit-notice')].map(element => [
                 element.querySelector('summary').textContent.trim(),
@@ -182,7 +182,7 @@ try {
         assert.equal(result.status, 200);
         assert.deepEqual([result.width, result.tiles, result.stats], [width, tiles, stats]);
         assert.deepEqual(result.panels, width === 375 ? [1, 1] : [3, 3]);
-        assert.deepEqual(result.headings, ['管理工作台', '快捷操作', '收藏與資料概況', '待處理項目']);
+        assert.deepEqual(result.headings, ['管理工作台', '快捷操作', '收藏與資料概況', '待辦']);
         assert.deepEqual(result.actions, ['/admin/collection/new', '/admin/collection', '/admin/purchases', '/admin/sleeves', '/admin/bgg']);
         assert.deepEqual(result.counts, ['3', '2', '1', '1']);
         assert.equal(result.alert, '');
@@ -197,25 +197,25 @@ try {
 
     await navigate('/admin?fixture=warning');
     let result = await inspect();
-    assert.match(result.alert, /目前有 1 筆同步失敗/);
-    assert.match(result.pending, /BGG 同步失敗/);
+    assert.equal(result.alert, '');
+    assert.match(result.maintenance, /BGG 同步失敗/);
     assert.deepEqual(result.warnings, [
         ['不一致 5 筆', [7, 9, 11, 12, 13].map(id => '/admin/purchases?id=' + id)],
         ['待核 2 筆', [8, 10].map(id => '/admin/purchases?id=' + id)],
     ]);
-    assert.ok(await evaluate(() => document.querySelector('.admin-kit-pending a').getAttribute('href') === '/admin/bgg?state=failed'));
+    assert.ok(await evaluate(() => document.querySelector('[aria-labelledby=workbench-maintenance] a').getAttribute('href') === '/admin/bgg?state=failed'));
     await evaluate(() => { for (const details of document.querySelectorAll('main details')) details.open = true; });
     await capture('r01-warnings');
-    pass('BGG alert and pending link, both R10 warning categories and order links');
+    pass('BGG maintenance link, both R10 warning categories and order links');
 
     await navigate('/admin?fixture=empty');
     result = await inspect();
     assert.deepEqual(result.counts, ['0', '0', '0', '0']);
     assert.equal(result.alert, '');
-    assert.match(result.pending, /目前沒有待處理項目/);
+    assert.match(result.maintenance, /沒有待辦/);
     assert.equal((result.text.match(/尚未記錄/g) ?? []).length, 2);
     await capture('r01-empty');
-    pass('real zero counts, no BGG alert, no recorded costs and empty pending work');
+    pass('real zero counts, no BGG alert, no recorded costs and empty data maintenance');
 
     await navigate('/admin?fixture=failure');
     result = await inspect();
@@ -229,7 +229,7 @@ try {
     await navigate('/admin?lang=en');
     result = await inspect();
     assert.equal(result.lang, 'en');
-    assert.deepEqual(result.headings, ['Management Dashboard', 'Quick actions', 'Collection and data overview', 'Pending work']);
+    assert.deepEqual(result.headings, ['Management Dashboard', 'Quick actions', 'Collection and data overview', 'To-do']);
     assert.ok(result.actions.every(href => href.endsWith('?lang=en')));
     await capture('r01-en');
     pass('English content and language-preserving links');
