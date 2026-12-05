@@ -1,0 +1,37 @@
+---
+import type { readCollectionSets } from '../../lib/collection-sets';
+interface Props {
+  rows: Awaited<ReturnType<typeof readCollectionSets>>;
+  parent?: number | null;
+  selected?: number;
+  href: (id: number) => string;
+  en: boolean;
+}
+const { rows, parent = null, selected, href, en } = Astro.props;
+const children = rows.filter(row => row.parent_set_id === parent && !row.archived_at);
+---
+<ul class="set-tree-list">
+  {children.map(row => {
+    const hasChildren = rows.some(child => child.parent_set_id === row.id && !child.archived_at);
+    return <li data-set-node data-name={row.name}>
+      <div class="set-tree-entry">
+        {hasChildren && <button type="button" class="admin-kit-button" data-branch aria-expanded="true"
+          aria-label={(en ? 'Toggle children of ' : '展開或收合子套組：') + row.name}>▾</button>}
+        <a href={href(row.id)} aria-current={row.id === selected ? 'page' : undefined}>
+          <span>{row.name}</span><small>{row.subtree.owned}／{row.subtree.total}</small>
+        </a>
+      </div>
+      {hasChildren && <div data-branch-children><Astro.self rows={rows} parent={row.id} selected={selected} href={href} en={en}/></div>}
+    </li>;
+  })}
+</ul>
+<style>
+  ul { list-style: none; padding: 0; margin: 0; }
+  li div[data-branch-children] { margin-inline-start: .75rem; padding-inline-start: .5rem; border-inline-start: 1px solid var(--border-soft); }
+  .set-tree-entry { display: flex; gap: .2rem; align-items: center; }
+  .set-tree-entry button { flex: none; min-block-size: 44px; min-inline-size: 44px; padding: 0; }
+  a { min-block-size: 44px; min-inline-size: 0; flex: 1; display: flex; align-items: center; justify-content: space-between;
+    gap: .4rem; padding: .35rem .5rem; border-radius: .4rem; overflow-wrap: anywhere; }
+  a[aria-current] { background: var(--brand-purple-soft); font-weight: 700; }
+  small { flex: none; }
+</style>

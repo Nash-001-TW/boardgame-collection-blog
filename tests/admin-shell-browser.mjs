@@ -275,7 +275,7 @@ try {
         language: Object.fromEntries(new URL(document.querySelector('[data-language-switch]').href).searchParams),
     }));
     // Q135 (#35) adds the collection combinations entry to the collection group.
-    assert.deepEqual(targets.links, ['', '?tab=owned', '?tab=wishlist', '?tab=preordered', '?view=relations&domain=collection', '']);
+    assert.deepEqual(targets.links, ['', '?tab=owned', '?tab=wishlist', '?tab=preordered', '', '?view=relations&domain=collection', '']);
     assert.equal(targets.current, '?tab=owned');
     assert.deepEqual(targets.language, { status: 'owned', scope: 'test', q: 'synthetic', lang: 'en' });
     await navigate('/admin/bgg?view=relations&lang=en');

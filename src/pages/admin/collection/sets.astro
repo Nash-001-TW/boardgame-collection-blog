@@ -1,0 +1,229 @@
+---
+import { env } from 'cloudflare:workers';
+import AdminLayout from '../../../layouts/AdminLayout.astro';
+import CollectionSetTree from '../../../components/admin/CollectionSetTree.astro';
+import GamePicker from '../../../components/admin/GamePicker.astro';
+import { readCollectionSets } from '../../../lib/collection-sets';
+import { adminGameTypeLabel } from '../../../lib/admin-labels';
+
+export const prerender = false;
+const lang = Astro.url.searchParams.get('lang') === 'en' ? 'en' : 'zh-TW';
+const en = lang === 'en', t = (zh: string, english: string) => en ? english : zh;
+const title = t('收藏套組', 'Collection sets');
+const archived = Astro.url.searchParams.get('archived') === '1';
+const requested = Astro.url.searchParams.get('set');
+let rows: Awaited<ReturnType<typeof readCollectionSets>> | undefined;
+try {
+    rows = await readCollectionSets(env.DB, { archived });
+} catch (error) {
+    console.error('Collection sets page unavailable', error instanceof Error ? error.name : 'Unknown error');
+    Astro.response.status = 503;
+}
+const active = rows?.filter(row => !row.archived_at) ?? [];
+const selected = active.find(row => String(row.id) === requested) ?? active.find(row => row.parent_set_id === null);
+const children = selected ? active.filter(row => row.parent_set_id === selected.id) : [];
+const ancestors = [];
+for (let row = selected; row; row = active.find(parent => parent.id === row?.parent_set_id)) ancestors.unshift(row);
+const href = (id?: number, showArchived = archived) => {
+    const query = new URLSearchParams();
+    if (en) query.set('lang', lang);
+    if (id !== undefined) query.set('set', String(id));
+    if (showArchived) query.set('archived', '1');
+    return '/admin/collection/sets' + (query.size ? '?' + query : '');
+};
+const labels = { owned: t('已收藏', 'Owned'), preordered: t('預購中', 'Preordered'),
+    wishlist: t('願望清單', 'Wishlist'), not_owned: t('未收藏', 'Uncollected') };
+const activePeers = active.filter(row => row.parent_set_id === selected?.parent_set_id);
+const peerIndex = activePeers.findIndex(row => row.id === selected?.id);
+const archiveRows = rows?.filter(row => row.archived_at) ?? [];
+const targets = selected ? active.filter(row => row.id !== selected.id) : [];
+// The server guards depth and cycles. Limit the parent selector to valid candidates for this subtree.
+const branch = new Set(selected ? [selected.id] : []);
+let branchDepth = selected?.depth ?? 1;
+for (const level of [2, 3]) {
+    for (const row of rows ?? []) if (row.depth === level && row.parent_set_id !== null && branch.has(row.parent_set_id)) {
+        branch.add(row.id);
+        branchDepth = Math.max(branchDepth, row.depth);
+    }
+}
+const parents = targets.filter(row => !branch.has(row.id) && row.id !== selected?.parent_set_id
+    && row.depth + 1 + branchDepth - (selected?.depth ?? 1) <= 3);
+const navigation = { ...(selected ? { set: String(selected.id) } : {}), ...(archived ? { archived: '1' } : {}) };
+---
+<AdminLayout lang={lang} title={title} languageParams={navigation}>
+  <main id="editor-content" class="sets-page" data-collection-sets data-lang={lang}
+    data-id={selected?.id} data-revision={selected?.revision}>
+    <header class="set-heading">
+      <h1>{title}</h1>
+      {rows && <div class="set-actions">
+        <a class="admin-kit-button" href={href(selected?.id, !archived)}>{archived ? t('隱藏封存', 'Hide archived') : t('顯示封存', 'Show archived')}</a>
+        <button class="admin-kit-button" data-variant="primary" data-set-action="create">{t('＋ 套組', '+ Set')}</button>
+      </div>}
+    </header>
+    <p data-set-message role="status" tabindex="-1" hidden></p>
+    {!rows && <p role="alert">{t('無法讀取收藏套組，請稍後重試。', 'Could not load collection sets. Try again later.')}</p>}
+    {rows && requested !== null && String(selected?.id) !== requested &&
+      <p role="status">{t('指定的套組無法顯示，已切換至第一個可用的最上層套組。', 'The requested set is unavailable. The first available top-level set is selected.')}</p>}
+    {rows && !selected && <p>{t('目前沒有套組。請先新增套組。', 'There are no sets yet. Add a set to begin.')}</p>}
+    {selected && <>
+      <details class="set-mobile admin-kit-panel" data-set-nav>
+        <summary><span>{t('目前套組', 'Current set')}<br/><strong>{selected.name}</strong></span><span>{t('切換套組', 'Switch set')} ▾</span></summary>
+        <input type="search" data-set-search aria-label={t('搜尋套組', 'Search sets')} placeholder={t('搜尋套組', 'Search sets')}/>
+        <CollectionSetTree rows={active} selected={selected.id} href={href} en={en}/>
+      </details>
+      <div class="set-columns">
+        <nav class="set-desktop admin-kit-panel" aria-label={t('套組導覽', 'Set navigation')} data-set-nav>
+          <input type="search" data-set-search aria-label={t('搜尋套組', 'Search sets')} placeholder={t('搜尋套組', 'Search sets')}/>
+          <div class="set-actions">
+            <button class="admin-kit-button" data-branches="open">{t('全部展開', 'Expand all')}</button><button class="admin-kit-button" data-branches="close">{t('全部收合', 'Collapse all')}</button>
+          </div>
+          <CollectionSetTree rows={active} selected={selected.id} href={href} en={en}/>
+        </nav>
+        <section class="set-detail admin-kit-panel">
+          <nav class="set-crumb" aria-label={t('套組路徑', 'Set path')}>
+            {title}{ancestors.map(row => <span> ／ {row.id === selected?.id ? row.name : <a href={href(row.id)}>{row.name}</a>}</span>)}
+          </nav>
+          <header class="set-heading">
+            <div><h2>{selected.name}</h2><span>{t('第 ' + selected.depth + ' 層', 'Level ' + selected.depth)}</span></div>
+            <div class="set-actions">
+              <button class="admin-kit-button" data-set-action="update">{t('編輯', 'Edit')}</button>
+              <details class="set-menu"><summary class="admin-kit-button">{t('更多', 'More')} ▾</summary>
+                <div>
+                  <button class="admin-kit-button" data-set-action="move" disabled={selected.parent_set_id === null && parents.length === 0}>{t('移動到其他父層', 'Move to another parent')}</button>
+                  <button class="admin-kit-button" data-set-action="reorder" disabled={activePeers.length < 2}>{t('調整排序', 'Change order')}</button>
+                  <button class="admin-kit-button" data-variant="danger" data-set-action="archive">{t('封存', 'Archive')}</button>
+                </div>
+              </details>
+            </div>
+          </header>
+          {selected.notes && <p class="set-notes">{selected.notes}</p>}
+          <div class="set-stats">
+            <span>{labels.owned} <strong>{selected.subtree.owned}／{selected.subtree.total}</strong></span>
+            <progress aria-label={labels.owned} value={selected.subtree.owned} max={selected.subtree.total || 1}></progress>
+            <span>{t('預購', 'Preordered')} {selected.subtree.preordered} ・ {labels.wishlist} {selected.subtree.wishlist}</span>
+          </div>
+          <section class="set-section">
+            <header class="set-heading"><h3>{t('子套組', 'Child sets')} ({children.length})</h3>
+              {selected.depth < 3 && <button class="admin-kit-button" data-set-action="create" data-parent={selected.id}>{t('＋ 子套組', '+ Child set')}</button>}
+            </header>
+            {children.length === 0 && <p>{t('沒有子套組。', 'No child sets.')}</p>}
+            <div class="set-children">
+              {children.map(child => <a href={href(child.id)}><strong>{child.name}</strong><br/>{labels.owned} {child.subtree.owned}／{child.subtree.total}</a>)}
+            </div>
+          </section>
+          <section class="set-section">
+            <header class="set-heading"><h3>{t('直屬成員', 'Direct members')} ({selected.direct.total})</h3>
+              <div class="set-actions">
+                <select data-member-filter aria-label={t('收藏狀態篩選', 'Filter by collection status')}>
+                  <option value="">{t('全部收藏狀態', 'All collection statuses')}</option>
+                  {Object.entries(labels).map(([status, label]) => <option value={status}>{label}</option>)}
+                </select>
+                <button class="admin-kit-button" data-set-action="member_add">{t('＋ 成員', '+ Member')}</button>
+              </div>
+            </header>
+            {selected.members.length === 0 && <p>{t('沒有直屬成員。', 'No direct members.')}</p>}
+            <p data-filter-empty hidden>{t('沒有符合篩選條件的成員。', 'No members match the filter.')}</p>
+            {selected.members.map((member, position) => <div class="set-member" data-member-status={member.status}>
+              <div>{member.collection_id ? <a href={'/admin/collection/' + member.collection_id + '?lang=' + lang}>{member.name}</a> : <span>{member.name}</span>}
+                <small>{member.identity}</small></div>
+              <span>{adminGameTypeLabel(member.type, en)}</span>
+              <span class="set-status" data-status={member.status}>{labels[member.status]}{member.collection_count > 1 && ' (' + member.collection_count + ')'}</span>
+              <details class="set-menu"><summary class="admin-kit-button member-menu" aria-label={t('成員操作', 'Member actions')}>⋯</summary>
+                <div>
+                  <button class="admin-kit-button" data-set-action="member_reorder" data-member={member.id} data-direction="up" disabled={position === 0}>{t('上移', 'Move up')}</button>
+                  <button class="admin-kit-button" data-set-action="member_reorder" data-member={member.id} data-direction="down" disabled={position === (selected?.members.length ?? 0) - 1}>{t('下移', 'Move down')}</button>
+                  <button class="admin-kit-button" data-set-action="member_move" data-member={member.id} disabled={!targets.length}>{t('移到其他套組', 'Move to another set')}</button>
+                  <button class="admin-kit-button" data-variant="danger" data-set-action="member_remove" data-member={member.id}>{t('從套組移除', 'Remove from set')}</button>
+                </div>
+              </details>
+            </div>)}
+          </section>
+        </section>
+      </div>
+    </>}
+    {archived && rows && <section class="admin-kit-panel set-archives"><h2>{t('已封存套組', 'Archived sets')}</h2>
+      {!archiveRows.length && <p>{t('沒有已封存套組。', 'No archived sets.')}</p>}
+      {archiveRows.map(row => <div class="set-heading"><span>{row.name}</span>
+        <button class="admin-kit-button" data-set-action="restore" data-id={row.id} data-revision={row.revision}>{t('還原', 'Restore')}</button></div>)}
+    </section>}
+    {rows && <dialog data-set-dialog aria-labelledby="set-dialog-title">
+      <h2 id="set-dialog-title" data-set-dialog-title>{title}</h2>
+      <div data-picker-wrap hidden><GamePicker lang={lang}/><p data-selected-game role="status"></p></div>
+      <p data-set-dialog-message role="alert" hidden></p>
+      <form data-set-form>
+        <fieldset data-fields="name" hidden><label>{t('套組名稱', 'Set name')}<input name="name" maxlength="80" required value={selected?.name}/></label>
+          <label>{t('備註', 'Notes')}<textarea name="notes" maxlength="2000">{selected?.notes ?? ''}</textarea></label></fieldset>
+        <fieldset data-fields="parent" hidden><label>{t('移動到其他父層', 'Move to another parent')}
+          <select name="parentSetId" required><option value="">{t('選擇父層', 'Select a parent')}</option>
+            {selected?.parent_set_id !== null && <option value="root">{t('最上層', 'Top level')}</option>}
+            {parents.map(row => <option value={row.id}>{'— '.repeat(row.depth - 1)}{row.name}</option>)}
+          </select></label></fieldset>
+        <fieldset data-fields="direction" hidden><label>{t('調整排序', 'Change order')}
+          <select name="direction" required><option value="up" disabled={peerIndex <= 0}>{t('上移', 'Move up')}</option>
+            <option value="down" disabled={peerIndex >= activePeers.length - 1}>{t('下移', 'Move down')}</option></select></label></fieldset>
+        <fieldset data-fields="target" hidden><label>{t('移到其他套組', 'Move to another set')}
+          <select name="targetId" required><option value="">{t('選擇套組', 'Select a set')}</option>
+            {targets.map(row => <option value={row.id} data-revision={row.revision}>{'— '.repeat(row.depth - 1)}{row.name}</option>)}
+          </select></label></fieldset>
+        <p data-confirmation hidden></p>
+        <div class="set-actions"><button type="button" data-set-cancel>{t('取消', 'Cancel')}</button>
+          <button class="admin-kit-button" data-variant="primary" data-set-save>{t('儲存', 'Save')}</button></div>
+      </form>
+    </dialog>}
+  </main>
+</AdminLayout>
+
+<script>
+  import { connectCollectionSets } from '../../../lib/collection-sets-controller';
+  const root = document.querySelector<HTMLElement>('[data-collection-sets]');
+  if (root) connectCollectionSets(root);
+</script>
+
+<style>
+  .sets-page { display: grid; gap: 1rem; min-inline-size: 0; padding: var(--space-5); }
+  .sets-page [hidden] { display: none !important; }
+  .set-columns { display: grid; grid-template-columns: minmax(12rem, 1fr) minmax(0, 2.5fr); gap: 1rem; align-items: start; }
+  .sets-page .admin-kit-panel { padding: .85rem; min-inline-size: 0; }
+  .set-desktop { display: grid; gap: .5rem; }
+  .set-mobile { display: none; }
+  .set-heading, .set-actions, .set-stats { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+  .set-heading { justify-content: space-between; }
+  h1, h2, h3, .set-crumb { margin: 0; overflow-wrap: anywhere; }
+  .set-crumb { margin-block-end: .7rem; }
+  .set-stats, .set-section { margin-block-start: 1rem; padding-block-start: .7rem; border-block-start: 1px solid var(--border-soft); }
+  .set-stats progress { flex: 1 1 6rem; max-inline-size: 100%; accent-color: var(--brand-purple); }
+  .sets-page .set-actions select { width: auto; }
+  .set-member > div:first-child { min-inline-size: 0; }
+  .set-notes { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .set-children { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .5rem; }
+  .set-children a { display: block; padding: .55rem; border: 1px solid var(--border-soft); border-radius: .45rem; min-block-size: 44px; overflow-wrap: anywhere; }
+  .set-member { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto auto; gap: .5rem;
+    align-items: center; border-block-start: 1px solid var(--border-soft); padding-block: .5rem; overflow-wrap: anywhere; }
+  .set-member a { display: inline-flex; align-items: center; min-block-size: 44px; }
+  .set-member small { display: block; }
+  .set-status { padding: .2rem .45rem; border-radius: .45rem; color: var(--ink); background: var(--neutral-soft); }
+  .set-status[data-status="owned"] { background: var(--success-soft); }
+  .set-status[data-status="preordered"] { background: var(--preorder-soft); }
+  .set-status[data-status="wishlist"] { background: var(--wish-soft); }
+  .set-menu { position: relative; }
+  .set-menu > div { position: absolute; inset-inline-end: 0; z-index: 2; width: max-content; max-inline-size: 12rem;
+    display: grid; gap: .25rem; background: var(--bg-surface); padding: .4rem; border: 1px solid var(--border-strong); border-radius: .45rem; }
+  .sets-page :is(button, select, input, summary, .admin-kit-button) { min-block-size: 44px; max-inline-size: 100%; }
+  .sets-page .member-menu { min-block-size: 36px; min-inline-size: 36px; justify-content: center; }
+  .sets-page summary { cursor: pointer; }
+  .sets-page dialog { inline-size: min(32rem, calc(100% - 2rem)); max-block-size: 85vh; overflow: auto;
+    background: var(--bg-surface); color: var(--ink); border: 1px solid var(--border-strong); border-radius: .65rem; padding: 1rem; }
+  fieldset { border: 0; padding: 0; margin: .5rem 0; min-inline-size: 0; }
+  fieldset label, fieldset :is(input, textarea, select) { display: block; inline-size: 100%; }
+  [data-set-message] { border: 1px solid var(--border-strong); border-radius: .4rem; padding: .65rem; overflow-wrap: anywhere; }
+  @media (max-width: 767px) {
+    .sets-page { padding: var(--space-3); }
+    .set-columns { grid-template-columns: minmax(0, 1fr); }
+    .set-desktop { display: none; }
+    .set-mobile { display: block; }
+    .set-mobile summary { display: flex; gap: .5rem; align-items: center; justify-content: space-between; overflow-wrap: anywhere; }
+    .set-mobile summary span:last-child { flex-shrink: 0; }
+    .set-member { grid-template-columns: minmax(0, 1fr) auto auto; }
+    .set-member > div:first-child { grid-column: 1 / -1; }
+  }
+</style>
