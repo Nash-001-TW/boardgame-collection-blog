@@ -375,3 +375,14 @@ DECISION_LOG：WF4-Q365（經 WF4-Q365-REV 修訂為待辦放在概況下方）�
 - `npm run astro -- check`：0 錯誤、0 警告、31 提示。
 - 瀏覽器：`admin-workbench-browser.mjs`（`WF4A_SCREENSHOT_DIR` 指向暫存目錄）11 項通過；`admin-dashboard-browser.mjs` 7 項通過；`collection-progress-browser.mjs`（`D1_A3_EDGE_LOCAL_TEST_MODE=1`）通過。輸出中的「unavailable」是 W08 等失敗注入情境的預期日誌。
 - 截圖：1280 右欄空白已修；768、375 為單欄。待使用者確認版面後提交。
+
+### 10.11 推送部署與 Claude 內建瀏覽器驗收（2026-12-06）
+
+- 使用者授權「推送並部署」。`fc39f08` 於 2026-12-06 02:06（台北）推送，Workers Builds 自動部署 Worker `b30ed461`（02:07，流量 100%）。不需要 Migration。
+- 使用者在內建瀏覽器登入 Access 後，Claude 只做讀取與點連結，沒有送出任何資料：
+  - 中文 `/admin`：順序為快捷操作 → 收藏與資料概況 → 待辦；「警示」「待處理項目」已移除；無水平溢出。
+  - 四組筆數：收藏與副本 256、到貨與借出 2（預購待到貨 2、借出 0）、採購 0、資料維護 0（後兩組顯示「沒有待辦」）。
+  - 「顯示全部（256）」展開為 50 筆，並顯示「另有 206 筆，請從收藏清單查看」。
+  - 一致性：第一筆（收藏 137）的連結 `/admin/collection/137/copies?scope=production&lang=zh-TW&add=1#add-copy` 與收藏詳細頁進度引導主要按鈕（`data-progress-primary="copy"`）完全相同。
+  - 英文 375：標題 To-do、四組名稱正確，單欄、無水平溢出。小於 44px 的只有概況區既有的「View purchases」文字連結（本次未改動）。
+- **觀察（待使用者決定，屬 CURRENT_TASK #50）**：正式環境 266 筆收藏中有 256 筆列為「缺副本」，因為大部分已收藏的收藏沒有建立副本紀錄（`evaluateCollectionProgress()` 對已收藏、沒有持有副本的收藏判為 `required`，收藏詳細頁也一樣）。待辦清單因此幾乎全是缺副本，其他種類的待辦會被淹沒。
