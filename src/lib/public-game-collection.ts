@@ -184,6 +184,9 @@ export async function handlePublicGameCollection(request:Request,bindings:{DB?:D
     try{
         return Response.json({success:true,data:await readPublicGameCollection(bindings.DB,key,bindings.PHYSICAL_COMPONENT_SIGNING_KEY)},{headers});
     }catch(error){
+        if (!(error instanceof PublicCollectionError) || error.status >= 500) {
+            console.error('Public game collection unavailable', error instanceof Error ? error.name : 'Unknown error');
+        }
         const status=error instanceof PublicCollectionError?error.status:503;
         const code=error instanceof PublicCollectionError?error.code:'PUBLIC_COLLECTION_UNAVAILABLE';
         return Response.json({success:false,error:{code}},{status,headers});

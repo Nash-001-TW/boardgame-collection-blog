@@ -54,7 +54,8 @@ if (cursor !== null && (!/^[1-9][0-9]*$/.test(cursor) || !Number.isSafeInteger(a
 } else {
     try {
         page = await loadAdminComponentClassification(env.DB, after, (env as unknown as Record<string, unknown>).PHYSICAL_COMPONENT_SIGNING_KEY);
-    } catch {
+    } catch (failure) {
+        console.error('Admin component classification unavailable', failure instanceof Error ? failure.name : 'Unknown error');
         Astro.response.status = 503;
         error = t('無法讀取組件定義。請稍後再試。', 'Component definitions could not be loaded. Try again later.');
     }

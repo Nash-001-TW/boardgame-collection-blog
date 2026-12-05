@@ -106,6 +106,7 @@ export async function readCrossLayerRelations(db: D1Database, games: Game[], dat
   }
  } catch (error) {
   if (error instanceof HttpError && error.code === 'RELATION_GAME_STATE_CHANGED') throw error;
+  console.error('Cross-layer relation evidence unavailable', error instanceof Error ? error.name : 'Unknown error');
   readFailed = true;
  }
 
@@ -143,6 +144,9 @@ export async function readCrossLayerRelations(db: D1Database, games: Game[], dat
    return {...check('addable',undefined,sourceGame),differentType,sourceName:gamesById.get(sourceGame)?.displayName ?? String(pair.a.primary_name),
     targetName:gamesById.get(targetGame)?.displayName ?? String(pair.b.primary_name)};
   } catch (error) {
+   if (!(error instanceof HttpError && error.status === 400)) {
+    console.error('Cross-layer game relation check unavailable', error instanceof Error ? error.name : 'Unknown error');
+   }
    return error instanceof HttpError && error.status === 400 ? check('blocked','missing_game',sourceGame) : check('unavailable','read_failed',sourceGame);
   }
  }
@@ -203,6 +207,9 @@ export async function readCrossLayerRelations(db: D1Database, games: Game[], dat
      if (from.id === to.id || !isRelationDirectionAllowed(type,pair.sourceType,pair.targetType)) reason = 'direction';
     } catch (error) {
      reason = error instanceof HttpError && error.status === 400 ? 'direction' : 'read_failed';
+     if (reason === 'read_failed') {
+      console.error('Cross-layer collection relation check unavailable', error instanceof Error ? error.name : 'Unknown error');
+     }
     }
    }
    pairs.push({from,to,type,existing,reason});

@@ -117,5 +117,7 @@ export async function loadPublicCatalog(bggGames: Game[], db:D1Database|undefine
         const records=all.filter(r=>!hidden.has(r.dataset.source==='bgg'?`BGG:${r.dataset.bggId}`:r.dataset.notBggId));
         return {payload:{records,mechanics:{...payload.mechanics,...custom.mechanics}},notBggAvailable:true};
     }
-    catch{return {payload,notBggAvailable:false};}
+    catch(error){
+     console.error('Public NotBGG catalog unavailable', error instanceof Error ? error.name : 'Unknown error');
+     return {payload,notBggAvailable:false};}
 }

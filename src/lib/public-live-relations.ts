@@ -113,5 +113,9 @@ export async function handlePublicLiveRelations(request:Request,db:D1Database|un
  const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
  if(request.method!=='GET')return Response.json({success:false,error:{code:'METHOD_NOT_ALLOWED'}},{status:405,headers});
  try{if(!db)throw new HttpError(503,'RELATIONS_UNAVAILABLE');const data=await readPublicLiveRelations(db,key,new URL(request.url).searchParams.get('lang')==='en'?'en':'zh-TW');return Response.json({success:true,data},{headers});}
- catch(error){return Response.json({success:false,error:{code:error instanceof HttpError?error.code:'RELATIONS_UNAVAILABLE'}},{status:error instanceof HttpError?error.status:503,headers});}
+ catch(error){
+  if (!(error instanceof HttpError) || error.status >= 500) {
+   console.error('Public live relations unavailable', error instanceof Error ? error.name : 'Unknown error');
+  }
+  return Response.json({success:false,error:{code:error instanceof HttpError?error.code:'RELATIONS_UNAVAILABLE'}},{status:error instanceof HttpError?error.status:503,headers});}
 }

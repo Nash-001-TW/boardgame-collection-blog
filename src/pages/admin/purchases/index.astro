@@ -1,5 +1,6 @@
 ---
 import { purchaseCountsTowardCost } from '../../../lib/purchase-status';
+import { HttpError } from '../../../lib/notbgg-admin-api';
 import {env} from 'cloudflare:workers';
 import AdminLayout from '../../../layouts/AdminLayout.astro';
 import PurchaseLine from '../../../components/admin/PurchaseLine.astro';
@@ -13,7 +14,11 @@ let prefillName:string|null=null;
 let data:Awaited<ReturnType<typeof readPurchases>>|undefined,detail:Awaited<ReturnType<typeof readPurchase>>|undefined,error='';
 try{data=await readPurchases(env.DB,params);if(id)detail=await readPurchase(env.DB,id);
  if(creating&&prefillId)prefillName=(await env.DB.prepare('SELECT display_name FROM v2_collection_items WHERE id=?').bind(prefillId).first<{display_name:string}>())?.display_name??null;
-}catch{Astro.response.status=503;error=t('無法載入採購資料。請檢查篩選條件或稍後重試。','Could not load purchases. Check filters or retry later.');}
+}catch(failure){
+ if (!(failure instanceof HttpError) || failure.status >= 500) {
+  console.error('Admin purchases unavailable', failure instanceof Error ? failure.name : 'Unknown error');
+ }
+ Astro.response.status=503;error=t('無法載入採購資料。請檢查篩選條件或稍後重試。','Could not load purchases. Check filters or retry later.');}
 const editable=creating||detail?.order.admin_managed===1&&!detail.locked;
 let canArrive=false;
 if(id&&!creating&&editable&&detail){

@@ -211,11 +211,13 @@ export async function handleComponentPhotoWrite(request: Request, bindings: Phot
             if (error instanceof PhotoTimeout) {
                 defer(commit.then(reconcile, reconcile)
                     .then(() => undefined, () => console.error('Component photo commit outcome unknown', { attempt })));
+                console.error('Component photo commit unavailable', error instanceof Error ? error.name : 'Unknown error');
                 bad(503, 'PHOTO_RESULT_UNKNOWN');
             }
             const observed = await reconcile();
             if (observed?.attempt === attempt) return success(false);
             if (observed) return replay(observed);
+            console.error('Component photo commit unavailable', error instanceof Error ? error.name : 'Unknown error');
             bad(503, 'PHOTO_SERVICE_UNAVAILABLE');
         }
         if (!committed.every(result => result.success) || committed[1]?.meta.changes !== 1) {

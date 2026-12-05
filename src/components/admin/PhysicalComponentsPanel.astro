@@ -120,7 +120,8 @@ try {
         history = await readQuantityHistory(db, collectionId, en);
         applicabilityHistory = await readApplicabilityHistory(db, collectionId);
     }
-} catch {
+} catch (failure) {
+    console.error('Physical components unavailable', failure instanceof Error ? failure.name : 'Unknown error');
     Astro.response.status = 503;
     error = t('無法讀取實體組件資料。', 'Physical component data could not be loaded.');
 }

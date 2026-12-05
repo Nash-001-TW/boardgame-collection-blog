@@ -1,5 +1,6 @@
 ---
 import { purchaseCountsTowardCost } from '../../lib/purchase-status';
+import { HttpError } from '../../lib/notbgg-admin-api';
 import { env } from 'cloudflare:workers';
 import { readPurchases } from '../../lib/purchase-admin';
 import { readCollectionSleeveGifts } from '../../lib/sleeve-admin';
@@ -17,7 +18,10 @@ if (after !== null) params.set('after', after);
 let data: Awaited<ReturnType<typeof readPurchases>> | undefined;
 try {
     data = await readPurchases(env.DB, params);
-} catch {
+} catch (error) {
+    if (!(error instanceof HttpError) || error.status >= 500) {
+        console.error('Collection purchases unavailable', error instanceof Error ? error.name : 'Unknown error');
+    }
     Astro.response.status = 503;
 }
 const costs = data?.costs.filter(row => Number(row.collection_item_id) === collectionId) ?? [];

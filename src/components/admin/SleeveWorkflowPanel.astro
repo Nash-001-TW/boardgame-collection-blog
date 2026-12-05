@@ -26,6 +26,9 @@ if (collectionId) try {
     if (cause instanceof HttpError && cause.status === 404 && cause.code === 'COLLECTION_UNAVAILABLE') {
         archived = true;
     } else {
+        if (!(cause instanceof HttpError) || cause.status >= 500) {
+            console.error('Collection sleeve workflow unavailable', cause instanceof Error ? cause.name : 'Unknown error');
+        }
         Astro.response.status=503;error=t('無法載入收藏卡套資料。','Collection sleeve data could not be loaded.');
     }
 }

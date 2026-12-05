@@ -28,6 +28,9 @@ try{
     if(scope!=='production'&&scope!=='test')throw new HttpError(400,'INVALID_SCOPE');
     data=await readCollectionCopies(env.DB,collectionId,scope,after);
 }catch(failure){
+    if (!(failure instanceof HttpError) || failure.status >= 500) {
+        console.error('Collection copies unavailable', failure instanceof Error ? failure.name : 'Unknown error');
+    }
     Astro.response.status=failure instanceof HttpError?failure.status:503;
     error=t('無法讀取副本，請確認收藏、資料範圍或稍後重試。','Could not load copies. Check the collection and scope, or retry later.');
 }

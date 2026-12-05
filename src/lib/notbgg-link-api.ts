@@ -20,6 +20,7 @@ export async function handleNotBggLinkRequest(request:Request,bindings:NotBggAdm
   return ok(await repo.execute(id,body as unknown as LinkCommand,auth.admin.subject));
  }catch(error){if(error instanceof HttpError)return response(error.status,{success:false,error:{code:error.code}});
   if(error instanceof LinkCommandError){const status=error.code==='SCHEMA_NOT_READY'?503:['NOT_FOUND','TARGET_NOT_FOUND'].includes(error.code)?404:['CONFLICT','ARCHIVED','INVALID_TRANSITION'].includes(error.code)?409:error.code==='STORAGE'?500:400;return response(status,{success:false,error:{code:error.code==='STORAGE'?'SERVICE_UNAVAILABLE':error.code}});}
+  console.error('NotBGG link service unavailable', error instanceof Error ? error.name : 'Unknown error');
   return response(500,{success:false,error:{code:'SERVICE_UNAVAILABLE'}});
  }
 }

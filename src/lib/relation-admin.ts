@@ -12,7 +12,7 @@ function model(domain:unknown){if(domain==='game')return {table:'v2_game_relatio
 function effectiveType(row:Record<string,unknown>){
  const declared=String(row.game_type??'unknown');
  const staticGame=getGames().find(g=>g.bggId===row.bgg_id)?.bgg;
- let cached:{gameType?:string}|undefined;try{cached=row.cache_json?JSON.parse(String(row.cache_json)):staticGame;}catch{}
+ let cached:{gameType?:string}|undefined;try{cached=row.cache_json?JSON.parse(String(row.cache_json)):staticGame;}catch{console.warn('BGG cache_json unreadable', typeof row.bgg_id === 'number' ? row.bgg_id : undefined);}
  const observed=cached?.gameType==='boardgameexpansion'?'expansion':cached?.gameType==='boardgame'?'base':'unknown';
  if((declared==='base'&&observed==='expansion')||(declared==='expansion'&&observed==='base'))return 'unknown';
  return declared!=='unknown'?declared:observed;

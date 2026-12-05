@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {sleeveWorkflowFixture} from './helpers/sleeve-workflow-fixture.ts';
 import {seedBggRelations,bggXml} from './helpers/bgg-sync-fixture.ts';
-import {readPublicBgg,readPublicBrowse,publicBggHref,bggRouteId,readPublicNotBgg,readPublicOverview} from '../src/lib/public-site-data.ts';
+import {readPublicBgg,readPublicBrowse,publicBggHref,bggRouteId,publicBggRoute,readPublicNotBgg,readPublicOverview} from '../src/lib/public-site-data.ts';
 import {syncBggBatch} from '../src/lib/bgg-sync-admin.ts';
 import {normalizePublicRoute} from '../src/lib/public-route-normalization.ts';
 import {NotBggRepository} from '../src/lib/notbgg-repository.ts';
@@ -11,6 +11,19 @@ import {readPublicLiveRelations} from '../src/lib/public-live-relations.ts';
 import {publicSitemap} from '../src/lib/public-sitemap.ts';
 import {publicSitePreview} from './helpers/public-site-preview.ts';
 import {getGames} from '../src/lib/games.ts';
+
+test('public BGG detail logs a D1 failure once and leaves 404 unlogged', async t => {
+ const log = t.mock.method(console, 'error', () => {});
+ const db = {
+  prepare() { throw new TypeError('synthetic D1 failure'); },
+ } as unknown as D1Database;
+ const url = new URL('https://example.test/en/games/bgg/900001');
+
+ assert.equal((await publicBggRoute(db, url, -1, 'en')).status, 404);
+ assert.equal(log.mock.callCount(), 0);
+ assert.equal((await publicBggRoute(db, url, 900001, 'en')).status, 503);
+ assert.deepEqual(log.mock.calls.map(call => call.arguments), [['Public BGG game unavailable', 'TypeError']]);
+});
 
 test('public site sources, bounded queries and dynamic routes',async t=>{
  const f=await sleeveWorkflowFixture();

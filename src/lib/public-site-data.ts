@@ -193,14 +193,20 @@ export async function readPublicBggIndex(db:D1Database){
 }
 export async function publicBggRoute(db:D1Database|undefined,url:URL,id:number|null,lang:'en'|'zh-TW'){
  let data:Awaited<ReturnType<typeof readPublicBgg>>=null,unavailable=false;
- try{if(id)data=await readPublicBgg(db,id,lang);}catch(error){if(!(error instanceof HttpError&&error.status===404))unavailable=true;}
+ try{if(id)data=await readPublicBgg(db,id,lang);}catch(error){
+  if(!(error instanceof HttpError&&error.status===404)){
+   console.error('Public BGG game unavailable', error instanceof Error ? error.name : 'Unknown error');
+   unavailable=true;
+  }}
  const canonical=data?.game?publicBggHref(data.game.bggId,lang):null;
  const redirect=data?.redirect??(canonical&&url.pathname.replace(/\/$/,'')!==canonical?canonical:null);
  return {data,unavailable,status:unavailable?503:data?.game?200:404,redirect:redirect?redirect+url.search:null};
 }
 export async function publicNotBggRoute(db:D1Database|undefined,url:URL,id:number,lang:'en'|'zh-TW'){
  let result:Awaited<ReturnType<typeof readPublicNotBgg>>|undefined,unavailable=false;
- try{result=await readPublicNotBgg(db,id,lang);}catch{unavailable=true;}
+ try{result=await readPublicNotBgg(db,id,lang);}catch(error){
+  console.error('Public NotBGG game unavailable', error instanceof Error ? error.name : 'Unknown error');
+  unavailable=true;}
  const canonical=result?.detail?(lang==='en'?'/en':'')+'/games/notbgg/'+String(id).padStart(6,'0'):null;
  const redirect=result?.redirect??(canonical&&url.pathname.replace(/\/$/,'')!==canonical?canonical:null);
  return {result,unavailable,status:unavailable?503:result?.detail?200:404,redirect:redirect?redirect+url.search:null};

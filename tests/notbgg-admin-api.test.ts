@@ -1,9 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { handleNotBggAdminRequest, adminRequestLimits } from '../src/lib/notbgg-admin-api.ts';
+import { handleNotBggAdminRequest, adminRequestLimits, readJson } from '../src/lib/notbgg-admin-api.ts';
 import { isNotBggAdminPath, authorizeAdminRequest } from '../src/lib/auth/admin-request.ts';
 import { isolatedNotBggD1, migrateIsolatedD1 } from './helpers/notbgg-local-d1.ts';
 import { accessFixture } from './helpers/notbgg-access-fixture.ts';
+
+test('Admin JSON accepts a UTF-8 BOM and rejects malformed UTF-8', async () => {
+    const request = (body: Uint8Array<ArrayBuffer>) => new Request('https://notbgg.test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+    });
+    const encoder = new TextEncoder();
+    assert.deepEqual(await readJson(request(encoder.encode('\uFEFF{"valid":true}'))), { valid: true });
+
+    const malformed = encoder.encode('{"value":"x"}');
+    malformed[10] = 0xff;
+    await assert.rejects(readJson(request(malformed)), { status: 400, code: 'INVALID_JSON' });
+});
 
 test('NotBGG admin security/API with signed JWTs and isolated D1', async t => {
     const fixture = await accessFixture(), local = await isolatedNotBggD1();

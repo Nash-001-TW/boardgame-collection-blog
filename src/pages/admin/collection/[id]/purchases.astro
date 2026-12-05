@@ -33,7 +33,8 @@ let missing = header === null;
 if (validScope && validId && header === undefined) {
     try {
         missing = !await new CollectionV2Writer(env.DB).get(collectionId, scope);
-    } catch {
+    } catch (error) {
+        console.error('Collection purchase scope unavailable', error instanceof Error ? error.name : 'Unknown error');
         scopeUnavailable = true;
         Astro.response.status = 503;
     }

@@ -9,7 +9,11 @@ interface Props{lang:'en'|'zh-TW';collection?:boolean}
 const{lang,collection=false}=Astro.props,en=lang==='en',t=(zh:string,english:string)=>en?english:zh;
 const title=collection?t('我的收藏','My collection'):t('遊戲資料庫','Game catalog');
 let data:Awaited<ReturnType<typeof readPublicBrowse>>|undefined,error='';
-try{data=await readPublicBrowse(env.DB,Astro.url.searchParams,lang,collection);}catch(failure){Astro.response.status=failure instanceof HttpError?failure.status:503;error=t('資料暫時無法載入，請檢查篩選條件或重試。','Data could not be loaded. Check the filters or retry.');}
+try{data=await readPublicBrowse(env.DB,Astro.url.searchParams,lang,collection);}catch(failure){
+ if (!(failure instanceof HttpError) || failure.status >= 500) {
+  console.error('Public browse unavailable', failure instanceof Error ? failure.name : 'Unknown error');
+ }
+ Astro.response.status=failure instanceof HttpError?failure.status:503;error=t('資料暫時無法載入，請檢查篩選條件或重試。','Data could not be loaded. Check the filters or retry.');}
 Astro.response.headers.set('Cache-Control','no-store');
 const params=Astro.url.searchParams,prefix=en?'/en':'',page=(p:number)=>{const q=new URLSearchParams(params);q.set('page',String(p));return '?'+q;};
 const returnTo=Astro.url.pathname+Astro.url.search;

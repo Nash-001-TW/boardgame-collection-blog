@@ -176,7 +176,8 @@ export async function classifyStoredComponents(
             }
             snapshot = candidate;
         }
-    } catch {
+    } catch (error) {
+        console.error('Component classification evidence unavailable', error instanceof Error ? error.name : 'Unknown error');
         // An unavailable or malformed read cannot prove provenance.
     }
     return classifyComponentDefinitions(definitionIds, snapshot);

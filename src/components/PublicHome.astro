@@ -6,7 +6,9 @@ import '../styles/public-ui.css';
 interface Props{lang:'en'|'zh-TW'}
 const{lang}=Astro.props,en=lang==='en',p=en?'/en':'',t=(zh:string,english:string)=>en?english:zh;
 let overview:Awaited<ReturnType<typeof readPublicOverview>>|undefined;
-try{overview=await readPublicOverview(env.DB);}catch{Astro.response.status=503;}
+try{overview=await readPublicOverview(env.DB);}catch(error){
+ console.error('Public home unavailable', error instanceof Error ? error.name : 'Unknown error');
+ Astro.response.status=503;}
 Astro.response.headers.set('Cache-Control','no-store');
 ---
 <Layout lang={lang} catalogPage title={t('Soma 的桌遊收藏','Soma’s board game collection')} description={t('探索 Soma 的桌遊收藏、版本、卡套需求與遊戲心得。','Explore Soma’s board game collection, editions, sleeve requirements and stories.')} noindex={!overview}>

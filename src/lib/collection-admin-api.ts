@@ -78,6 +78,7 @@ export async function handleCollectionAdminRequest(request:Request,bindings:NotB
   if(error instanceof CollectionWriteError){const status=error.code==='NOT_FOUND'?404:['CONFLICT','ARCHIVED','IDEMPOTENCY_CONFLICT','DUPLICATE_RELATION','SAME_GAME','TYPE_CHANGE_CONFIRMATION_REQUIRED'].includes(error.code)?409:error.code==='STORAGE'?500:400;return response(status,{success:false,error:{code:error.code==='STORAGE'?'SERVICE_UNAVAILABLE':error.code}});}
   // Identity/JSON validation failures get a controlled 400; SQL/internal exceptions stay generic.
   if(error instanceof Error&&/Invalid (?:game reference|NotBGG|serialized)/.test(error.message))return response(400,{success:false,error:{code:'INVALID_REFERENCE'}});
+  console.error('Collection admin service unavailable', error instanceof Error ? error.name : 'Unknown error');
   return response(500,{success:false,error:{code:'SERVICE_UNAVAILABLE'}});
  }
 }

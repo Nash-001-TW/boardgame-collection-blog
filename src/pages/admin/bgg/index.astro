@@ -1,5 +1,6 @@
 ---
 import {env} from 'cloudflare:workers';
+import { HttpError } from '../../../lib/notbgg-admin-api';
 import AdminLayout from '../../../layouts/AdminLayout.astro';
 import RelationRules from '../../../components/admin/RelationRules.astro';
 import RelationManager from '../../../components/admin/RelationManager.astro';
@@ -40,7 +41,11 @@ try{
    collectionPage=await collectionRelationPage(data,cross,filterId,gameState,after);
   }else reverse=await Promise.all(edges.rows.map(cross.reverse));
  }else cache=await readBggSync(env.DB,params);
-}catch{edges=undefined;Astro.response.status=503;error=t('無法載入資料，請檢查篩選或稍後重試。','Could not load data. Check filters or retry later.');}
+}catch(errorThrown){
+ if (!(errorThrown instanceof HttpError) || errorThrown.status >= 500) {
+  console.error('BGG admin data unavailable', errorThrown instanceof Error ? errorThrown.name : 'Unknown error');
+ }
+ edges=undefined;Astro.response.status=503;error=t('無法載入資料，請檢查篩選或稍後重試。','Could not load data. Check filters or retry later.');}
 const link=(changes:Record<string,string|null>)=>{const q=new URLSearchParams(params);for(const[k,v]of Object.entries(changes))v===null?q.delete(k):q.set(k,v);return '?'+q;};
 const states:Record<string,string>={unknown:t('時間／狀態未建立','Time / status not established'),success:t('同步成功','Sync succeeded'),failed:t('同步失敗／中斷','Sync failed / interrupted'),syncing:t('同步中','Syncing')};
 const game=domain==='game';

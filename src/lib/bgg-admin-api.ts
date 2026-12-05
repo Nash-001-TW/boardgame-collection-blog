@@ -14,5 +14,7 @@ export async function handleBggAdminRequest(request:Request,bindings:NotBggAdmin
   if(body.action==='sync'&&Object.keys(body).some(k=>!['action','ids'].includes(k)))throw new HttpError(400,'INVALID_BGG_QUERY');
   const result=body.action==='sync'?await syncBggBatch(bindings.DB,bindings.BGG_API_TOKEN,auth.admin.subject,request.headers.get('Idempotency-Key'),body.ids,deps):body.action==='save-with-game'||body.action==='add-game'?await writeCrossLayerRelation(bindings.DB,auth.admin.subject,request.headers.get('Idempotency-Key'),body):await writeRelation(bindings.DB,auth.admin.subject,request.headers.get('Idempotency-Key'),body);
   return response(result.replayed?200:201,{success:true,data:result});
- }catch(error){if(error instanceof HttpError)return response(error.status,{success:false,error:{code:error.code}});return response(503,{success:false,error:{code:'BGG_SERVICE_UNAVAILABLE'}});}
+ }catch(error){if(error instanceof HttpError)return response(error.status,{success:false,error:{code:error.code}});
+  console.error('BGG admin service unavailable', error instanceof Error ? error.name : 'Unknown error');
+  return response(503,{success:false,error:{code:'BGG_SERVICE_UNAVAILABLE'}});}
 }

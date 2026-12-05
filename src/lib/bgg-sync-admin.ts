@@ -40,7 +40,10 @@ export async function syncBggBatch(db:D1Database,secret:unknown,actor:string,key
      code=message==='INVALID_XML'?'BGG_XML_INVALID':message==='BGG_RESPONSE_TOO_LARGE'?'BGG_RESPONSE_TOO_LARGE':http?'BGG_HTTP_'+http
       :error instanceof Error&&['TimeoutError','AbortError'].includes(error.name)?'BGG_TIMEOUT':'BGG_FETCH_FAILED';
      game=undefined;
-     if(attempt===0&&(code==='BGG_TIMEOUT'||code==='BGG_FETCH_FAILED'||['202','429','500','502','503','504'].includes(http??'')))await sleep(2000);else break;
+     if(attempt===0&&(code==='BGG_TIMEOUT'||code==='BGG_FETCH_FAILED'||['202','429','500','502','503','504'].includes(http??'')))await sleep(2000);else {
+      console.error('BGG synchronization unavailable', error instanceof Error ? error.name : 'Unknown error');
+      break;
+     }
     }
    }
    const result=game?await db.prepare(`UPDATE bgg_games SET name=?,game_type=?,is_expansion=?,cache_json=?,last_success_at=CURRENT_TIMESTAMP,last_error_code=NULL,sync_status='success',updated_at=CURRENT_TIMESTAMP

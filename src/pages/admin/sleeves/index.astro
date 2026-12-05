@@ -24,7 +24,11 @@ let data: Awaited<ReturnType<typeof readSleeveAdmin>> | undefined;
 let error='';
 try {
     data=await readSleeveAdmin(env.DB,params,(env as unknown as Record<string,unknown>).PHYSICAL_COMPONENT_SIGNING_KEY);
-} catch (failure) { Astro.response.status=failure instanceof HttpError?failure.status:503;error=t('無法讀取卡套資料，請確認篩選條件、資料庫版本或稍後重試。','Sleeve data could not be loaded. Check filters and the database version, or retry later.'); }
+} catch (failure) {
+ if (!(failure instanceof HttpError) || failure.status >= 500) {
+  console.error('Admin sleeves unavailable', failure instanceof Error ? failure.name : 'Unknown error');
+ }
+ Astro.response.status=failure instanceof HttpError?failure.status:503;error=t('無法讀取卡套資料，請確認篩選條件、資料庫版本或稍後重試。','Sleeve data could not be loaded. Check filters and the database version, or retry later.'); }
 const link=(changes:Record<string,string|null>)=>{
     const query=new URLSearchParams(params);
     for(const [key,value] of Object.entries(changes)) {if(value===null)query.delete(key);else query.set(key,value);}

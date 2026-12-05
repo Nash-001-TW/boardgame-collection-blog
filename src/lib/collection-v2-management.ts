@@ -701,9 +701,11 @@ export class CollectionV2Writer {
    statements.push(collectionBggStatement(this.db,g.bggId,g.name,type));gameSql='SELECT id FROM v2_games WHERE bgg_id=?';gameArg=ref.bggId;
   }else{const n=await this.db.prepare('SELECT game_id,type FROM notbgg_games WHERE seq=? AND archived_at IS NULL').bind(Number(ref.notBggId.slice(7))).first<{game_id:number;type:string}>();if(!n)throw new CollectionWriteError('INVALID_REFERENCE');type=n.type==='boardgame'?'base':n.type==='boardgameexpansion'?'expansion':'accessory';gameSql='SELECT game_id FROM notbgg_games WHERE seq=? AND archived_at IS NULL';gameArg=Number(ref.notBggId.slice(7));}
   statements.push(...collectionCreateStatements(this.db,data,{gameSql,gameArg,type,scope,actor:context.actor,key,fingerprint,createCopy:context.createCopy,seal,trade,countingMode}));
-  try{await this.db.batch(statements);}catch{
+  try{await this.db.batch(statements);}catch(error){
    const replay=await this.db.prepare('SELECT collection_item_id,request_hash FROM v2_collection_management WHERE request_key=?').bind(key).first<{collection_item_id:number;request_hash:string}>();
-   if(replay){if(replay.request_hash!==fingerprint)throw new CollectionWriteError('IDEMPOTENCY_CONFLICT');return {collectionId:replay.collection_item_id,replayed:true};}throw new CollectionWriteError('STORAGE');
+   if(replay){if(replay.request_hash!==fingerprint)throw new CollectionWriteError('IDEMPOTENCY_CONFLICT');return {collectionId:replay.collection_item_id,replayed:true};}
+   console.error('Collection creation batch unavailable', error instanceof Error ? error.name : 'Unknown error');
+   throw new CollectionWriteError('STORAGE');
   }
   const created=await this.db.prepare('SELECT collection_item_id FROM v2_collection_management WHERE request_key=?').bind(key).first<{collection_item_id:number}>();return {collectionId:created!.collection_item_id,replayed:false};
  }
