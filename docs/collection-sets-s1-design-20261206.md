@@ -250,3 +250,77 @@
   2. `update` 操作未帶 `notes` 時會清空備註；目前畫面一律送出備註，屬 API 契約，記錄於此。
   3. 成員對應的 NotBGG 遊戲在套組封存期間也被封存時，套組無法還原，畫面顯示「找不到可用的遊戲身分」。
   4. 讀取查詢以字串取代重用 `eligibleCache` 的 SQL 片段，日後修改 `bgg-d1-catalog.ts` 時要一併確認。
+
+## 11. 正式套用 0033（2026-12-06，Claude 執行，使用者授權「授權 A1～A4」）：通過
+
+流程比照 0029／0032。檔案在 scratchpad `apply0033/`（不加入 Git）：
+
+- **套用檔** `0033-apply.sql`：Git `3a058a4` 的 0033（LF，SHA-256 `1f82fb64…3351`；工作樹為 CRLF／LF 混合，去掉 CR 後雜湊相同），再加上 `INSERT INTO d1_migrations(name) VALUES ('0033_collection_sets.sql');`。合併後 SHA-256 `5433853a0aedecd276e7d1d2203dab01c3411fa35dcc2f34ea9aca1c00261484`。
+- **演練腳本** `rehearse0033.mjs`：只輸出計數與 PASS／FAIL，不輸出資料內容。
+- **查詢** `q33.sql`，包括：
+  - ledger；
+  - schema 物件、資料表、觸發器；
+  - 0033 物件；
+  - 收藏、副本、NotBGG、副本事件；
+  - 世代列與總和。
+
+### 11.1 本機驗證（以 Git HEAD 的 0001～0032 建庫）：18／18 通過
+
+- 套用後只改變 ledger（+1）與 schema 物件（+18：3 張表、2 個自動索引、4 個索引、9 個觸發器）。
+- 既有物件定義的雜湊與既有資料表的資料雜湊都不變，新表 0 筆。
+- 重複套用被拒（`table v2_collection_sets already exists`），且沒有留下變更。
+- 外鍵檢查 0 筆，完整性檢查 ok。
+
+### 11.2 A1 唯讀預檢（台北 05:2x）：通過
+
+- 遠端操作：Metadata 1 次、SELECT 1 次（讀 2,504 列）、`PRAGMA foreign_key_check` 1 次；寫入 0。
+
+| 項目 | 結果 |
+| --- | --- |
+| 流量 | 100% `179f8b47` |
+| ledger／最後一筆／0033 筆數 | 32／`0032_copy_inventory_events.sql`／0 |
+| schema 物件／資料表／觸發器 | 326／63／160 |
+| 0033 物件 | 0 |
+| 收藏／副本／NotBGG／副本事件 | 266／10／1／0 |
+| 世代列／世代總和 | 266／630 |
+| 外鍵違反 | 0 |
+
+### 11.3 A2 備份與本機預演：通過
+
+- **官方 Export 1 次（唯讀）**：
+  - 位置：`D:/CodexHome/private-0033-backup-3893c26f5aa7/boardgame-collection-db-before-0033.sql`，2,309,915 bytes。
+  - SHA-256：`8789b1713437fdcc7d9665ac9cc0b90cf5b3d8d79021595eb90292827411654c`。
+  - 資料夾在專案外，已停用權限繼承，只有 `TRANMAX\031202` 有 FullControl；不加入 Git；備份內容沒有輸出。
+- **還原後**與 A1 相同。schema 是 325／62，正式環境是 326／63，差的是 D1 內部表 `_cf_KV`。
+- **在交易中套用**：18／18 通過，項目與 §11.1 相同。
+- **真實資料試寫**（在 savepoint 中執行，之後回滾）：
+  - 成功：建立套組、加入一筆真實收藏的 BGG 成員、寫入事件。
+  - 被擋：全形空白名稱、刪除事件。
+  - 回滾後新表是 0 筆。
+- 遠端操作：Export 1 次，寫入 0。
+
+### 11.4 A3 正式套用：成功
+
+- **套用前確認**：套用檔雜湊不變；流量 100% `179f8b47`；A1 查詢結果完全相同（SELECT 1 次）。
+- **正式寫入 1 次**（台北 05:32:24～05:32:30）：
+  - 指令：`wrangler d1 execute boardgame-collection-db --remote --json --yes --file 0033-apply.sql`，沒有使用 `migrations apply`。
+  - 結果：結束碼 0、`success: true`、`changed_db: true`。
+  - 執行 17 個查詢，讀 12 列、寫 24 列，`last_row_id` 33，大小 2.18 MB。
+
+### 11.5 A4 套用後唯讀對帳：通過
+
+| 項目 | 結果 | 預期 |
+| --- | --- | --- |
+| ledger／最後一筆／0033 筆數 | 33／`0033_collection_sets.sql`／1 | 相符 |
+| schema 物件／資料表／觸發器 | 344／66／169（A1 +18／+3／+9） | 相符 |
+| 0033 物件／觸發器／索引 | 18／9／6 | 相符 |
+| 新表筆數（套組／成員／事件） | 0／0／0 | 相符 |
+| 收藏／副本／NotBGG／副本事件、世代列／總和 | 與 A1 相同 | 相符 |
+| 外鍵違反 | 0 | 相符 |
+
+- **網站抽查**（不登入）：
+  - `/`、`/en/`、`/collection/`、`/en/collection/` 回 200。
+  - `/admin/`、`/admin/collection/sets`、`/api/admin/collection-sets` 回 302，轉到 Access。
+  - 流量仍是 `179f8b47`。舊程式不讀新表，不受影響。
+- **A1～A4 遠端操作合計**：Metadata 3、SELECT 6、`foreign_key_check` 2、Export 1、正式寫入 1、HTTP 7。
+- **S1 程式尚未推送部署**，需要另行授權。
