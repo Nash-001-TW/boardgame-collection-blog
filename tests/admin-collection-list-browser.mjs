@@ -235,10 +235,10 @@ try {
         counts.forEach(count => { count.textContent = '9999'; });
         const result = [...document.querySelectorAll('.admin-r02-tabs > a')].map(tab => {
             const count = tab.querySelector('[data-count]').getBoundingClientRect();
-            return { single: count.height <= 30, fits: tab.scrollWidth <= tab.clientWidth };
+            return { single: count.height <= 30, fits: tab.scrollWidth <= tab.clientWidth, oneLine: tab.getBoundingClientRect().height <= 46 };
         });
         counts.forEach((count, index) => { count.innerHTML = saved[index]; });
-        return result.every(tab => tab.single && tab.fits);
+        return result.every(tab => tab.single && tab.fits && tab.oneLine);
     });
     assert.ok(await longCountTabs(), 'zh-TW 375 tab counts stay on one line');
     await capture('wb50r2-collection-zh-375');
@@ -286,6 +286,9 @@ try {
     assert.equal((await optionState()).label, 'Filters (2)');
     assert.equal((await optionState()).settings, 'Individual records · Last updated · 20 per page');
     assert.ok(await longCountTabs(), 'en 375 tab counts stay on one line');
+    await resize(400);
+    assert.ok(await longCountTabs(), 'en 400 tab counts stay on one line');
+    await resize(375);
     await capture('wb50r2-collection-en-375');
     await resize(1280);
     await open(missingHref.slice(missingHref.indexOf('?')));
