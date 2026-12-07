@@ -8,8 +8,9 @@ import CollectionDetailHeader from './admin/CollectionDetailHeader.astro';
 import CollectionDetailTabs from './admin/CollectionDetailTabs.astro';
 import CollectionProgress from './admin/CollectionProgress.astro';
 import type { CollectionProgressData } from '../lib/collection-progress';
-interface Props { mode:'list'|'new'|'edit'|'relations'; id?:string; lang?:'zh-TW'|'en'; header?:CollectionHeader|null; detailStatus?:number; progress?:CollectionProgressData|null }
-const {mode,id='',lang='zh-TW',header,detailStatus=200,progress}=Astro.props,en=lang==='en',t=(zh:string,english:string)=>en?english:zh;
+import type { CollectionSetPath } from '../lib/collection-sets';
+interface Props { mode:'list'|'new'|'edit'|'relations'; id?:string; lang?:'zh-TW'|'en'; header?:CollectionHeader|null; detailStatus?:number; progress?:CollectionProgressData|null; setPaths?:CollectionSetPath[]|null }
+const {mode,id='',lang='zh-TW',header,detailStatus=200,progress,setPaths}=Astro.props,en=lang==='en',t=(zh:string,english:string)=>en?english:zh;
 const fields=[['displayName','收藏名稱','Collection name','text'],['personalRating','個人評分（0–10）','Personal rating (0–10)','number'],['playCount','遊玩次數','Play count','number'],['language','語言版本','Language','text'],['edition','版本','Edition','text']] as const;
 const notes=[['comment','個人評論','Personal comment'],['sleeveNotes','卡套備註','Sleeve notes'],['storageNotes','額外收納備註','Storage notes'],['accessoryNotes','附加配件備註','Accessory notes']] as const;
 const title = mode === 'list' ? t('收藏管理', 'Collection') : mode === 'new' ? t('新增收藏', 'New collection record')
@@ -27,7 +28,7 @@ const detailError = detailStatus===400?t('資料範圍無效。','Invalid record
 {/* With the editor still shown, the form section already carries the "edit" heading, so the
     header fallback names the record instead of repeating it. */}
 {edit && <CollectionDetailHeader header={header} scope={initialScope} lang={lang}
-  fallback={showEditor ? t('收藏','Collection')+' #'+id : title} error={detailError}/>}
+  fallback={showEditor ? t('收藏','Collection')+' #'+id : title} error={detailError} setPaths={setPaths}/>}
 {edit && showEditor && <CollectionProgress data={progress} id={id} scope={initialScope} lang={lang} expandCopies/>}
 {edit && showEditor && <CollectionDetailTabs id={id} scope={initialScope} lang={lang} active="details"/>}
 {showEditor && <>

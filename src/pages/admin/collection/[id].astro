@@ -3,6 +3,7 @@ import CollectionAdmin from '../../../components/CollectionAdmin.astro';
 import { env } from 'cloudflare:workers';
 import { readCollectionHeader } from '../../../lib/collection-v2-management';
 import { readCollectionProgress } from '../../../lib/collection-progress';
+import { loadCollectionSetPaths } from '../../../lib/collection-sets';
 export const prerender=false;
 const lang=Astro.url.searchParams.get('lang')==='en'?'en':'zh-TW';
 const id=Astro.params.id??'';
@@ -14,5 +15,6 @@ const status=!validScope?400:!validId||header===null?404:200;
 Astro.response.status=status;
 const progress=validScope&&validId&&status===200&&!header?.archived_at
   ?await readCollectionProgress(env.DB,Number(id),scope):null;
+const setPaths=header?await loadCollectionSetPaths(env.DB,Number(id),scope):undefined;
 ---
-<CollectionAdmin mode="edit" id={id} lang={lang} header={header} detailStatus={status} progress={progress}/>
+<CollectionAdmin mode="edit" id={id} lang={lang} header={header} detailStatus={status} progress={progress} setPaths={setPaths}/>

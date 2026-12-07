@@ -3,6 +3,7 @@ import AdminIcon from './AdminIcon.astro';
 import type { CollectionHeader } from '../../lib/collection-v2-management';
 import { adminGameTypeLabel, adminStatusLabel } from '../../lib/admin-labels';
 import { collectionCover } from '../../lib/collection-cover';
+import type { CollectionSetPath } from '../../lib/collection-sets';
 
 interface Props {
   header?: CollectionHeader | null;
@@ -10,8 +11,10 @@ interface Props {
   lang: 'zh-TW' | 'en';
   fallback: string;
   error?: string;
+  /** SET-Q405: undefined = not read on this page, null = read failed, [] = in no set. */
+  setPaths?: CollectionSetPath[] | null;
 }
-const {header, scope, lang, fallback, error} = Astro.props;
+const {header, scope, lang, fallback, error, setPaths} = Astro.props;
 const cover = collectionCover(header, lang === 'en');
 const t = (zh: string, en: string) => lang === 'en' ? en : zh;
 const tones: Record<string,string> = {owned:'success', wishlist:'wish', preordered:'preorder'};
@@ -73,6 +76,17 @@ const sourceHref = source ? prefix + (source[1] === 'BGG' ? '/games/bgg-' : '/ga
       <p role="alert">{error ?? t('無法取得收藏頁首。','Collection header unavailable.')}</p>
     </div>
   )}
+  {/* SET-Q410 R1-09: one row per path; every level links to its set. */}
+  {header && (setPaths === null ? <section class="admin-detail-sets" data-detail-sets="unavailable">
+      <h2><AdminIcon name="collection" size={16} />{t('所屬套組','Sets')}</h2><p>{t('無法取得','Unavailable')}</p></section>
+    : setPaths && setPaths.length > 0 && <section class="admin-detail-sets" data-detail-sets>
+      <h2><AdminIcon name="collection" size={16} />{t('所屬套組','Sets')}</h2>
+      <ul>{setPaths.map(path => <li class="admin-detail-set-path">
+        {path.map((step, position) => <>{position > 0 && <span class="admin-detail-set-sep" aria-hidden="true"><AdminIcon name="chevron-right" size={14} /></span>}
+          <a href={'/admin/collection/sets?' + new URLSearchParams({set: String(step.id), ...(lang === 'en' ? {lang} : {})})}
+            aria-current={position === path.length - 1 ? 'location' : undefined}>{step.name}</a></>)}
+      </li>)}</ul>
+    </section>)}
   {canRelink && <>
     <p data-relink-success role="status"></p>
     <dialog class="admin-kit-dialog collection-relink" data-relink id="collection-relink-dialog" aria-labelledby="collection-relink-title">
@@ -121,6 +135,20 @@ const sourceHref = source ? prefix + (source[1] === 'BGG' ? '/games/bgg-' : '/ga
   }
 </script>
 <style is:global>
+  /* SET-Q410 R1-09: a compact block under the identity; each path is a row of links. */
+  .admin-page .admin-detail-header .admin-detail-sets {
+    max-inline-size: 42rem; margin-block-start: var(--space-3); padding: .65rem .9rem;
+    border: 1px solid var(--border-strong); border-radius: .6rem; background: var(--bg-surface);
+  }
+  .admin-page .admin-detail-sets h2 { display: flex; align-items: center; gap: .35rem; margin: 0; font: var(--text-subtitle); color: var(--ink); }
+  .admin-page .admin-detail-sets h2 svg { color: var(--brand-purple); }
+  .admin-page .admin-detail-sets p { margin: .25rem 0 0; color: var(--ink-muted); }
+  .admin-page .admin-detail-sets ul { list-style: none; margin: 0; padding: 0; }
+  .admin-page .admin-detail-set-path { display: flex; flex-wrap: wrap; align-items: center; column-gap: .25rem; overflow-wrap: anywhere; }
+  .admin-page .admin-detail-set-path + .admin-detail-set-path { border-block-start: 1px solid var(--border-soft); }
+  .admin-page .admin-detail-set-path a { display: inline-flex; align-items: center; min-block-size: 44px; }
+  .admin-page .admin-detail-set-path a[aria-current] { font-weight: 700; }
+  .admin-page .admin-detail-set-sep { display: inline-flex; color: var(--ink-muted); }
   .admin-page .admin-detail-header button[data-relink-history-open] {
     min-height: 44px;
     padding-inline: .65rem;

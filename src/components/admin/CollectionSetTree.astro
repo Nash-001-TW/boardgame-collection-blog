@@ -1,5 +1,6 @@
 ---
 import type { readCollectionSets } from '../../lib/collection-sets';
+import AdminIcon from './AdminIcon.astro';
 interface Props {
   rows: Awaited<ReturnType<typeof readCollectionSets>>;
   parent?: number | null;
@@ -17,8 +18,11 @@ const children = rows.filter(row => row.parent_set_id === parent && !row.archive
       <div class="set-tree-entry">
         {hasChildren && <button type="button" class="admin-kit-button" data-branch aria-expanded="true"
           aria-label={(en ? 'Toggle children of ' : '展開或收合子套組：') + row.name}>▾</button>}
+        {!hasChildren && <span class="set-tree-spacer" aria-hidden="true"></span>}
         <a href={href(row.id)} aria-current={row.id === selected ? 'page' : undefined}>
-          <span>{row.name}</span><small>{row.subtree.owned}／{row.subtree.total}</small>
+          <AdminIcon name="collection" size={16}/>
+          <span class="set-tree-name">{row.name}</span>
+          <small>{row.subtree.owned}/{row.subtree.total}</small>
         </a>
       </div>
       {hasChildren && <div data-branch-children><Astro.self rows={rows} parent={row.id} selected={selected} href={href} en={en}/></div>}
@@ -30,8 +34,14 @@ const children = rows.filter(row => row.parent_set_id === parent && !row.archive
   li div[data-branch-children] { margin-inline-start: .75rem; padding-inline-start: .5rem; border-inline-start: 1px solid var(--border-soft); }
   .set-tree-entry { display: flex; gap: .2rem; align-items: center; }
   .set-tree-entry button { flex: none; min-block-size: 44px; min-inline-size: 44px; padding: 0; }
-  a { min-block-size: 44px; min-inline-size: 0; flex: 1; display: flex; align-items: center; justify-content: space-between;
-    gap: .4rem; padding: .35rem .5rem; border-radius: .4rem; overflow-wrap: anywhere; }
-  a[aria-current] { background: var(--brand-purple-soft); font-weight: 700; }
-  small { flex: none; }
+  /* SET-Q410 R1-02: the arrow only expands or collapses; the name switches the set. */
+  .set-tree-spacer { flex: none; inline-size: 1.5rem; }
+  /* Qualified so the admin theme's underlined links do not win on specificity. */
+  .set-tree-entry a { min-block-size: 44px; min-inline-size: 0; flex: 1; display: flex; align-items: center;
+    gap: .4rem; padding: .35rem .5rem; border-radius: .4rem; overflow-wrap: anywhere; color: var(--ink-body); text-decoration: none; }
+  .set-tree-entry a > :global(svg) { flex: none; color: var(--brand-purple); }
+  .set-tree-entry a:hover { background: var(--bg-app); }
+  .set-tree-entry a[aria-current] { background: var(--brand-purple-soft); color: var(--brand-purple-strong); font-weight: 700; }
+  .set-tree-name { flex: 1; min-inline-size: 0; text-align: start; }
+  small { flex: none; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--brand-purple); }
 </style>

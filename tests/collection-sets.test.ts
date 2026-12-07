@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readCollectionSets, SetMemberElsewhere, writeCollectionSet } from '../src/lib/collection-sets';
+import { loadCollectionSetPaths, readCollectionSetPaths, readCollectionSets, SetMemberElsewhere, writeCollectionSet } from '../src/lib/collection-sets';
 import { handleCollectionSetsRequest } from '../src/lib/collection-sets-api';
 import { accessFixture } from './helpers/notbgg-access-fixture';
 import { isolatedNotBggD1, migrateIsolatedD1 } from './helpers/notbgg-local-d1';
@@ -118,6 +118,89 @@ test('S05 derives status, linked ID and count and deduplicates a subtree', async
     } finally { sqlite.close(); }
 });
 
+test('S2-01/02/03 spending: order status, copy allocations, sold collections, dedup, estimates, missing', async () => {
+    const { db, sqlite, bggId } = await sleeveWorkflowFixture();
+    try {
+        sqlite.exec(`INSERT INTO v2_collection_sets(id,parent_set_id,depth,name) VALUES(1,NULL,1,'Root'),(2,1,2,'Child');
+            INSERT INTO v2_games(id,bgg_id,primary_name) VALUES(20,910020,'Sold'),(21,910021,'Owned no cost'),
+              (22,910022,'Preordered no cost'),(23,910023,'Wishlist');
+            INSERT INTO v2_collection_items(id,game_id,display_name,acquisition_status,record_scope) VALUES
+              (20,20,'Sold copy','sold','production'),(21,20,'Test scope','owned','test'),(22,20,'Archived','owned','production'),
+              (23,21,'Owned','owned','production'),(24,22,'Preorder','preordered','production'),(25,23,'Wish','wishlist','production');
+            INSERT INTO v2_collection_management(collection_item_id,archived_at) VALUES(1,NULL),(20,NULL),(21,NULL),(22,'archived'),
+              (23,NULL),(24,NULL),(25,NULL);
+            INSERT INTO v2_purchase_orders(id,currency_code,item_subtotal_minor,status) VALUES
+              (1,'TWD',1500,'paid'),(2,'TWD',9999,'open'),(3,'TWD',8888,'cancelled'),(4,'USD',45,'completed'),(5,'TWD',20000,'partially_received');
+            INSERT INTO v2_purchase_allocations(purchase_order_id,collection_item_id,owned_copy_id,allocated_minor,allocation_method) VALUES
+              (1,1,NULL,1000,'manual'),(1,NULL,1,500,'weighted'),(2,1,NULL,9999,'manual'),(3,1,NULL,8888,'manual'),
+              (4,20,NULL,45,'direct'),(5,21,NULL,7777,'manual'),(5,22,NULL,6666,'manual'),(5,20,NULL,300,'weighted');
+            -- The API blocks one identity in two sets (Q378); the tables allow it, so the parent total must deduplicate.
+            INSERT INTO v2_collection_set_members(set_id,bgg_id,sort_order) VALUES(1,${bggId},1),(1,910021,2),
+              (2,${bggId},1),(2,910020,2),(2,910022,3),(2,910023,4)`);
+        const before = sqlite.prepare('SELECT count(*) AS n FROM v2_purchase_allocations').get();
+        const [root, child] = await readCollectionSets(db, { archived: false });
+        assert.deepEqual(root.members[0].costs, [{ currency: 'TWD', amount: 1500, estimated: 500 }]);
+        assert.deepEqual(root.members[1].costs, []);
+        assert.deepEqual(child.members.map(member => member.costs), [
+            [{ currency: 'TWD', amount: 1500, estimated: 500 }],
+            [{ currency: 'TWD', amount: 300, estimated: 300 }, { currency: 'USD', amount: 45, estimated: 0 }],
+            [], [],
+        ]);
+        assert.deepEqual(root.directSpending, { costs: [{ currency: 'TWD', amount: 1500, estimated: 500 }], missing: 1 });
+        assert.deepEqual(child.directSpending, { costs: [{ currency: 'TWD', amount: 1800, estimated: 800 },
+            { currency: 'USD', amount: 45, estimated: 0 }], missing: 1 });
+        assert.deepEqual(root.subtreeSpending, { costs: [{ currency: 'TWD', amount: 1800, estimated: 800 },
+            { currency: 'USD', amount: 45, estimated: 0 }], missing: 2 });
+        assert.deepEqual(sqlite.prepare('SELECT count(*) AS n FROM v2_purchase_allocations').get(), before);
+
+        // Two safe-integer allocations whose sum is not safe: the reader must refuse rather than round.
+        sqlite.exec(`INSERT INTO v2_purchase_orders(id,currency_code,item_subtotal_minor,status) VALUES
+              (6,'TWD',${Number.MAX_SAFE_INTEGER},'paid'),(7,'TWD',${Number.MAX_SAFE_INTEGER},'paid');
+            INSERT INTO v2_purchase_allocations(purchase_order_id,collection_item_id,allocated_minor) VALUES
+              (6,23,${Number.MAX_SAFE_INTEGER}),(7,1,${Number.MAX_SAFE_INTEGER})`);
+        await assert.rejects(readCollectionSets(db, { archived: false }), /out of range/);
+    } finally { sqlite.close(); }
+});
+
+test('S2-04 set paths for the collection header', async () => {
+    const { db, sqlite, bggId } = await sleeveWorkflowFixture();
+    try {
+        sqlite.exec(`INSERT INTO v2_collection_sets(id,parent_set_id,depth,name) VALUES
+              (1,NULL,1,'Root'),(2,1,2,'Child'),(3,2,3,'Leaf'),(4,NULL,1,'Other'),(5,NULL,1,'Archived');
+            INSERT INTO v2_collection_set_members(set_id,bgg_id) VALUES(3,${bggId}),(4,${bggId}),(5,${bggId}),(1,${bggId});
+            -- Archived set (its member archived with it) and a removed member must not show.
+            UPDATE v2_collection_set_members SET archived_at='2026-12-07', archived_with_set=1 WHERE set_id=5;
+            UPDATE v2_collection_sets SET archived_at='2026-12-07' WHERE id=5;
+            UPDATE v2_collection_set_members SET archived_at='2026-12-07' WHERE set_id=1;
+            BEGIN;
+            INSERT INTO v2_games(id,bgg_id,primary_name) VALUES(30,NULL,'NotBGG');
+            INSERT INTO notbgg_ids(seq,request_key,request_hash) VALUES(7,'fixture','fixture');
+            INSERT INTO notbgg_games(seq,game_id,name,type) VALUES(7,30,'NotBGG game','boardgame');
+            INSERT INTO notbgg_game_revisions(seq,revision,snapshot_json,actor) VALUES(7,1,'{}','fixture');
+            COMMIT;
+            INSERT INTO v2_collection_items(id,game_id,display_name,acquisition_status,record_scope) VALUES
+              (30,30,'NotBGG copy','owned','production'),(31,1,'Test copy','owned','test');
+            INSERT INTO v2_collection_set_members(set_id,notbgg_seq) VALUES(2,7)`);
+        assert.deepEqual(await readCollectionSetPaths(db, 1), [
+            [{ id: 4, name: 'Other' }],
+            [{ id: 1, name: 'Root' }, { id: 2, name: 'Child' }, { id: 3, name: 'Leaf' }],
+        ]);
+        assert.deepEqual(await readCollectionSetPaths(db, 30), [[{ id: 1, name: 'Root' }, { id: 2, name: 'Child' }]]);
+        assert.deepEqual(await readCollectionSetPaths(db, 31), []);
+        assert.deepEqual(await readCollectionSetPaths(db, 2), []);
+        assert.deepEqual(await loadCollectionSetPaths(db, 1, 'test'), []);
+
+        const original = console.error;
+        const calls: unknown[][] = [];
+        console.error = (...args) => { calls.push(args); };
+        try {
+            const broken = { prepare: () => { throw new TypeError('private database detail'); } } as unknown as D1Database;
+            assert.equal(await loadCollectionSetPaths(broken, 1, 'production'), null);
+            assert.deepEqual(calls, [['Collection set paths unavailable', 'TypeError']]);
+        } finally { console.error = original; }
+    } finally { sqlite.close(); }
+});
+
 test('S06 API Access, same origin, conflicts, and a redacted 503', async () => {
     const auth = await accessFixture();
     const { db, sqlite } = await sleeveWorkflowFixture();
@@ -151,7 +234,7 @@ test('S06 API Access, same origin, conflicts, and a redacted 503', async () => {
     } finally { auth.restore(); sqlite.close(); }
 });
 
-test('S09 measures the actual GET for 50 sets, 500 members, and 300 collections in local D1', async t => {
+test('S09/S2-06 measures the actual GET for 50 sets, 500 members, 300 collections and 600 allocations in local D1', async t => {
     const { db, dispose } = await isolatedNotBggD1();
     const auth = await accessFixture();
     try {
@@ -163,6 +246,13 @@ test('S09 measures the actual GET for 50 sets, 500 members, and 300 collections 
             db.prepare(`${range(300)} INSERT INTO v2_games(id,bgg_id,primary_name) SELECT i,920000+i,'Game '||i FROM n`),
             db.prepare(`${range(300)} INSERT INTO v2_collection_items(id,game_id,display_name,acquisition_status) SELECT i,i,'Collection '||i,'owned' FROM n`),
             db.prepare('INSERT INTO v2_collection_management(collection_item_id) SELECT id FROM v2_collection_items'),
+            // S2-06: 300 copies and 600 allocations (half collection level, half copy level) on 60 paid orders.
+            db.prepare(`${range(300)} INSERT INTO v2_owned_copies(id,collection_item_id,copy_label) SELECT i,i,'Copy '||i FROM n`),
+            db.prepare(`${range(60)} INSERT INTO v2_purchase_orders(id,item_subtotal_minor,status) SELECT i,1000,'paid' FROM n`),
+            db.prepare(`${range(300)} INSERT INTO v2_purchase_allocations(purchase_order_id,collection_item_id,allocated_minor,allocation_method)
+                SELECT 1+(i-1)%60,i,100,'manual' FROM n`),
+            db.prepare(`${range(300)} INSERT INTO v2_purchase_allocations(purchase_order_id,owned_copy_id,allocated_minor,allocation_method)
+                SELECT 1+(i-1)%60,i,50,'weighted' FROM n`),
         ]);
         const counts: number[] = [];
         const measured = {
@@ -180,11 +270,22 @@ test('S09 measures the actual GET for 50 sets, 500 members, and 300 collections 
         assert.equal(data.length, 50);
         assert.equal(data.reduce((sum, row) => sum + row.direct.total, 0), 500);
         assert.equal(data.reduce((sum, row) => sum + row.direct.owned, 0), 300);
-        assert.equal(counts.length, 2);
+        assert.equal(counts.length, 3);
+        assert.deepEqual(data.reduce((sum, row) => sum + (row.directSpending.costs[0]?.amount ?? 0), 0), 300 * 150);
         assert.ok(counts.every(Number.isSafeInteger));
         const total = counts.reduce((sum, count) => sum + count, 0);
         t.diagnostic(`GET rows_read: ${counts.join(' + ')} = ${total}`);
         assert.ok(total <= 30_000, `rows_read ${total} exceeds 30,000`);
+        // S2-06: the collection header path read, for a member of a set (collection 1 is in set 1).
+        let pathRows = -1;
+        const pathDb = { prepare: (sql: string) => ({ bind: (...values: unknown[]) => ({ async all<T>() {
+            const result = await db.prepare(sql).bind(...values).all<T>();
+            pathRows = result.meta.rows_read;
+            return result;
+        } }) }) } as unknown as D1Database;
+        assert.deepEqual(await readCollectionSetPaths(pathDb, 1), [[{ id: 1, name: 'Set 1' }]]);
+        t.diagnostic(`header path rows_read: ${pathRows}`);
+        assert.ok(pathRows >= 0 && pathRows <= 100, `path rows_read ${pathRows}`);
         // Exercise the production D1 batch for a write and replay as well.
         const result = await writeCollectionSet(db, null, 'fixture', 'real-d1', { action: 'create', revision: 0, name: 'D1' });
         assert.equal(result.id, 51);

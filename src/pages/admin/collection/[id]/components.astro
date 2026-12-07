@@ -6,6 +6,7 @@ import CollectionDetailTabs from '../../../../components/admin/CollectionDetailT
 import CollectionProgress from '../../../../components/admin/CollectionProgress.astro';
 import { readCollectionProgress } from '../../../../lib/collection-progress';
 import PhysicalComponentsPanel from '../../../../components/admin/PhysicalComponentsPanel.astro';
+import { loadCollectionSetPaths } from '../../../../lib/collection-sets';
 import { readCollectionHeader } from '../../../../lib/collection-v2-management';
 
 export const prerender = false;
@@ -30,11 +31,12 @@ if (!validScope || !validId) {
 }
 const progress = validScope && validId && !error && !header?.archived_at
     ? await readCollectionProgress(env.DB, collectionId, scope) : null;
+const setPaths = header ? await loadCollectionSetPaths(env.DB, collectionId, scope) : undefined;
 ---
 <AdminLayout lang={lang} title={title} languageParams={{scope}}>
     <main id="editor-content" class="admin-page admin-kit admin-detail" tabindex="-1">
         <CollectionDetailHeader header={header} scope={validScope ? scope : 'production'} lang={lang}
-            fallback={validId && !error ? t('收藏 #', 'Collection #') + id : title} error={error} />
+            fallback={validId && !error ? t('收藏 #', 'Collection #') + id : title} error={error} setPaths={setPaths} />
         {validScope && validId && !error && <>
             <PhysicalComponentsPanel collectionId={collectionId} scope={scope} lang={lang} progress={progress}>
                 <CollectionProgress slot="progress" data={progress} id={id} scope={scope} lang={lang} />

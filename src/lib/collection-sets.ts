@@ -1,6 +1,7 @@
 import { eligibleCache, gameFromCache, readSyncedBggGame } from './bgg-d1-catalog';
 import { getGames } from './games';
 import { HttpError } from './notbgg-admin-api';
+import { safeImage } from './notbgg-public';
 
 type SetRow = {
     id: number; parent_set_id: number | null; depth: number; name: string; notes: string | null;
@@ -12,18 +13,52 @@ type MemberRow = Identity & {
 };
 type Status = 'owned' | 'preordered' | 'wishlist' | 'not_owned';
 type MemberData = MemberRow & {
-    cache_json: string | null; notbgg_name: string | null; notbgg_type: string | null;
+    cache_json: string | null; notbgg_name: string | null; notbgg_type: string | null; notbgg_image: string | null;
     status: Status; collection_count: number; collection_id: number | null;
 };
 const identityKey = (member: Identity) => member.bgg_id !== null
     ? 'BGG:' + member.bgg_id : 'NotBGG:' + String(member.notbgg_seq).padStart(6, '0');
 
+/** One allocation reachable from one member; the same allocation may appear under several members. */
+type CostRow = { member_id: number; allocation_id: number; currency_code: string; allocated_minor: number; allocation_method: string };
+/** Amounts are minor units per currency; `estimated` is the weighted (proportional) share of `amount`. */
+export type SetCost = { currency: string; amount: number; estimated: number };
+
+function exactAmount(value: bigint) {
+    const amount = Number(value);
+    if (!Number.isSafeInteger(amount)) throw new Error('Collection set amount out of range');
+    return amount;
+}
+
+// SET-Q402: sum each allocation once, however many members or sets reach it.
+function sumCosts(rows: Iterable<CostRow>): SetCost[] {
+    const unique = new Map<number, CostRow>();
+    for (const row of rows) unique.set(row.allocation_id, row);
+    const totals = new Map<string, { amount: bigint; estimated: bigint }>();
+    for (const row of unique.values()) {
+        if (!Number.isSafeInteger(row.allocated_minor)) throw new Error('Collection set amount out of range');
+        const total = totals.get(row.currency_code) ?? { amount: 0n, estimated: 0n };
+        total.amount += BigInt(row.allocated_minor);
+        // SET-Q403: weighted allocations are proportional estimates, not amounts entered per item.
+        if (row.allocation_method === 'weighted') total.estimated += BigInt(row.allocated_minor);
+        totals.set(row.currency_code, total);
+    }
+    return [...totals].sort(([a], [b]) => a.localeCompare(b)).map(([currency, total]) =>
+        ({ currency, amount: exactAmount(total.amount), estimated: exactAmount(total.estimated) }));
+}
+
+// Members visible on the page; shared by the member and cost reads so both see the same rows.
+const visibleMembers = `v2_collection_sets s JOIN v2_collection_set_members m ON m.set_id = s.id
+    WHERE (s.archived_at IS NULL AND m.archived_at IS NULL)
+        OR (?1 AND s.archived_at IS NOT NULL AND m.archived_with_set = 1)`;
+
 export async function readCollectionSets(db: D1Database, { archived }: { archived: boolean }) {
-    const [sets, members] = await db.batch([
+    const [sets, members, costs] = await db.batch([
         db.prepare(`SELECT * FROM v2_collection_sets
             WHERE ? OR archived_at IS NULL ORDER BY sort_order, id`).bind(+archived),
         db.prepare(`WITH visible AS (
             SELECT m.*, n.name AS notbgg_name, n.type AS notbgg_type,
+                coalesce(n.thumbnail_url, n.image_url) AS notbgg_image,
                 b.cache_json, coalesce(g.id, n.game_id) AS game_id
             FROM v2_collection_sets s JOIN v2_collection_set_members m ON m.set_id = s.id
             LEFT JOIN notbgg_games n ON n.seq = m.notbgg_seq
@@ -44,21 +79,50 @@ export async function readCollectionSets(db: D1Database, { archived }: { archive
             FROM visible v
         )
         SELECT m.id, m.set_id, m.bgg_id, m.notbgg_seq, m.sort_order, m.archived_at,
-            m.notbgg_name, m.notbgg_type, m.cache_json, m.collection_id, m.collection_count,
+            m.notbgg_name, m.notbgg_type, m.notbgg_image, m.cache_json, m.collection_id, m.collection_count,
             CASE WHEN i.acquisition_status IN ('owned','preordered','wishlist')
                 THEN i.acquisition_status ELSE 'not_owned' END AS status
         FROM matched m LEFT JOIN v2_collection_items i ON i.id = m.collection_id
         ORDER BY m.sort_order, m.id`).bind(+archived),
+        // SET-Q401: every production, managed, unarchived collection of the identity counts, whatever
+        // its acquisition status (money spent on a sold copy was still spent). Order statuses must
+        // stay aligned with readPurchases (admin-dashboard-summary.ts) and series-spending.ts.
+        db.prepare(`WITH scoped AS (
+            SELECT m.id AS member_id, coalesce(g.id, n.game_id) AS game_id
+            FROM ${visibleMembers.replace('WHERE', `LEFT JOIN notbgg_games n ON n.seq = m.notbgg_seq
+                LEFT JOIN v2_games g ON g.bgg_id = m.bgg_id WHERE`)}
+        ), items AS (
+            SELECT s.member_id, i.id AS item_id
+            FROM scoped s JOIN v2_collection_items i INDEXED BY idx_v2_collection_game ON i.game_id = s.game_id
+            JOIN v2_collection_management c ON c.collection_item_id = i.id AND c.archived_at IS NULL
+            WHERE i.record_scope = 'production'
+        ), reached AS (
+            -- CROSS JOIN pins the join order: walk member -> collection -> copy -> allocation by index.
+            -- Left to the planner, the copy branch scans every paid order's allocations per member.
+            SELECT it.member_id, a.id AS allocation_id, a.purchase_order_id, a.allocated_minor, a.allocation_method
+            FROM items it CROSS JOIN v2_purchase_allocations a ON a.collection_item_id = it.item_id
+            UNION ALL
+            SELECT it.member_id, a.id, a.purchase_order_id, a.allocated_minor, a.allocation_method
+            FROM items it CROSS JOIN v2_owned_copies o ON o.collection_item_id = it.item_id
+            CROSS JOIN v2_purchase_allocations a ON a.owned_copy_id = o.id
+        )
+        SELECT r.member_id, r.allocation_id, p.currency_code, r.allocated_minor, r.allocation_method
+        FROM reached r CROSS JOIN v2_purchase_orders p ON p.id = r.purchase_order_id
+        WHERE p.status IN ('paid','partially_received','completed')`).bind(+archived),
     ]);
-    if (!sets.success || !members.success) throw new Error('Collection set read failed');
+    if (!sets.success || !members.success || !costs.success) throw new Error('Collection set read failed');
+    const costsByMember = Map.groupBy(costs.results as CostRow[], row => row.member_id);
     const catalog = new Map(getGames().filter(game => game.bgg).map(game => [game.bggId, game]));
     const decorated = (members.results as MemberData[]).map(member => {
-        const { cache_json, notbgg_name, notbgg_type, ...fields } = member;
+        const { cache_json, notbgg_name, notbgg_type, notbgg_image, ...fields } = member;
         const game = member.bgg_id === null ? null : catalog.get(member.bgg_id) ??
             (cache_json ? gameFromCache({ bgg_id: member.bgg_id, cache_json }) : null);
         const identity = identityKey(member);
         return { ...fields, identity, name: game?.name ?? notbgg_name ?? identity,
-            type: game?.bgg?.gameType ?? notbgg_type ?? 'unknown' };
+            type: game?.bgg?.gameType ?? notbgg_type ?? 'unknown', costs: sumCosts(costsByMember.get(member.id) ?? []),
+            // SET-Q410 (R1-11): covers come only from the static catalog, the bgg_games cache or the
+            // NotBGG record already read here; never from a BGG API call.
+            cover: member.bgg_id === null ? safeImage(notbgg_image) : safeImage(game?.bgg?.thumbnail || game?.bgg?.image) };
     });
     const rows = sets.results as SetRow[];
     const counts = (items: typeof decorated) => ({
@@ -73,10 +137,76 @@ export async function readCollectionSets(db: D1Database, { archived }: { archive
         ...(bySet.get(row.id) ?? []),
         ...(byParent.get(row.id) ?? []).filter(child => !!child.archived_at === !!row.archived_at).flatMap(subtree),
     ];
-    return rows.map(row => ({
-        ...row, members: bySet.get(row.id) ?? [],
-        direct: counts(bySet.get(row.id) ?? []), subtree: counts(subtree(row)),
-    }));
+    const spending = (items: typeof decorated) => ({
+        costs: sumCosts(items.flatMap(member => costsByMember.get(member.id) ?? [])),
+        // SET-Q404: only members already bought (owned or preordered) can be missing a cost.
+        missing: new Set(items.filter(member => (member.status === 'owned' || member.status === 'preordered')
+            && !costsByMember.has(member.id)).map(member => member.identity)).size,
+    });
+    return rows.map(row => {
+        const direct = bySet.get(row.id) ?? [], all = subtree(row);
+        return {
+            ...row, members: direct, direct: counts(direct), subtree: counts(all),
+            directSpending: spending(direct), subtreeSpending: spending(all),
+        };
+    });
+}
+
+export type CollectionSetPath = { id: number; name: string }[];
+
+/**
+ * Sets that hold the collection's game identity, each as a path from the top-level set down.
+ * The tables allow one identity in several sets (SET-Q378 blocks it only in the API), so all are returned.
+ */
+export async function readCollectionSetPaths(db: D1Database, collectionId: number): Promise<CollectionSetPath[]> {
+    const result = await db.prepare(`WITH item AS (
+            SELECT g.bgg_id, n.seq FROM v2_collection_items i JOIN v2_games g ON g.id = i.game_id
+            LEFT JOIN notbgg_games n ON n.game_id = g.id
+            WHERE i.id = ? AND i.record_scope = 'production'
+        ),
+        -- Members have no identity-first index, so probe each unarchived set through the partial
+        -- (set_id, identity) unique indexes: rows read follow the number of sets, not of members.
+        held AS (
+            SELECT s.id FROM item CROSS JOIN v2_collection_sets s CROSS JOIN v2_collection_set_members m
+                INDEXED BY v2_collection_set_members_bgg
+            WHERE s.archived_at IS NULL AND item.seq IS NULL AND m.set_id = s.id AND m.bgg_id = item.bgg_id
+                AND m.archived_at IS NULL AND m.bgg_id IS NOT NULL
+            UNION
+            SELECT s.id FROM item CROSS JOIN v2_collection_sets s CROSS JOIN v2_collection_set_members m
+                INDEXED BY v2_collection_set_members_notbgg
+            WHERE s.archived_at IS NULL AND m.set_id = s.id AND m.notbgg_seq = item.seq
+                AND m.archived_at IS NULL AND m.notbgg_seq IS NOT NULL
+        )
+        SELECT s.id, s.name, p.id AS parent_id, p.name AS parent_name, gp.id AS grand_id, gp.name AS grand_name
+        FROM held JOIN v2_collection_sets s ON s.id = held.id
+        LEFT JOIN v2_collection_sets p ON p.id = s.parent_set_id
+        LEFT JOIN v2_collection_sets gp ON gp.id = p.parent_set_id
+        -- Depth is at most 3, so two parent joins reach the top. Any archived ancestor hides the path.
+        WHERE (s.parent_set_id IS NULL OR p.archived_at IS NULL) AND (p.parent_set_id IS NULL OR gp.archived_at IS NULL)`)
+        .bind(collectionId).all<{ id: number; name: string; parent_id: number | null; parent_name: string | null;
+            grand_id: number | null; grand_name: string | null }>();
+    if (!result.success) throw new Error('Collection set path read failed');
+    const paths = result.results.map(row => [
+        ...(row.grand_id !== null ? [{ id: row.grand_id, name: row.grand_name! }] : []),
+        ...(row.parent_id !== null ? [{ id: row.parent_id, name: row.parent_name! }] : []),
+        { id: row.id, name: row.name },
+    ]);
+    const label = (path: CollectionSetPath) => path.map(step => step.name).join('\u0000');
+    return paths.sort((a, b) => label(a).localeCompare(label(b)) || a.at(-1)!.id - b.at(-1)!.id);
+}
+
+/**
+ * Page helper: the set line is navigation only, so a failed read must not take the collection page
+ * down. Returns null (rendered as "unavailable") instead of hiding the line, and logs a redacted error.
+ */
+export async function loadCollectionSetPaths(db: D1Database, collectionId: number, scope: string) {
+    if (scope !== 'production' || !Number.isSafeInteger(collectionId) || collectionId < 1) return [];
+    try {
+        return await readCollectionSetPaths(db, collectionId);
+    } catch (error) {
+        console.error('Collection set paths unavailable', error instanceof Error ? error.name : 'Unknown error');
+        return null;
+    }
 }
 
 type Result = { id: number; revision: number; targetId?: number; targetRevision?: number; replayed?: boolean };

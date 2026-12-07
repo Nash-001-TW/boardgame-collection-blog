@@ -1,5 +1,6 @@
 import { initializeGamePicker } from './game-picker-controller';
 import { gameCatalogKey, type GameRef } from './game-identity';
+import { watchCollectionCover } from './collection-cover';
 
 type ApiError = { code: string; set?: { id: number; name: string } };
 type Command = { body: Record<string, unknown>; url: string; method: string };
@@ -50,6 +51,13 @@ export function connectCollectionSets(root: HTMLElement) {
             }
         });
     }
+    // A broken cover URL falls back to the placeholder icon underneath it.
+    findAll<HTMLImageElement>('.set-cover img').forEach(image => watchCollectionCover(image, () => image.remove()));
+    // SET-Q410: the phone set switcher is a bottom sheet sharing the desktop tree markup and search.
+    const sheet = root.querySelector<HTMLDialogElement>('[data-set-sheet]');
+    root.querySelector('[data-sheet-open]')?.addEventListener('click', () => sheet?.showModal());
+    sheet?.querySelector('[data-sheet-close]')?.addEventListener('click', () => sheet.close());
+    sheet?.addEventListener('click', event => { if (event.target === sheet) sheet.close(); });
     const members = findAll('[data-member-status]');
     const filter = root.querySelector('[data-member-filter]') as HTMLSelectElement | null;
     filter?.addEventListener('change', () => {
@@ -212,7 +220,8 @@ export function connectCollectionSets(root: HTMLElement) {
             confirm.hidden = action !== 'archive' && action !== 'member_remove';
             confirm.textContent = action === 'archive'
                 ? t('要封存這個套組嗎？直屬成員會隨套組封存。', 'Archive this set and its direct members?')
-                : t('要從此套組移除這個成員嗎？', 'Remove this member from the set?');
+                : t('要從此套組移除這個成員嗎？只會移除套組關係，不會刪除收藏、副本或採購紀錄。',
+                    'Remove this member from the set? Only the set link is removed; the collection, its copies and purchases stay.');
             save.textContent = confirm.hidden ? t('儲存', 'Save') : t('確認', 'Confirm');
             save.disabled = action === 'member_add';
             find('[data-set-dialog-title]').textContent = button.textContent?.trim() ?? '';

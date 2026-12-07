@@ -28,6 +28,9 @@ const bundled = await build({
         export { handleCollectionSetsRequest } from './src/lib/collection-sets-api.ts';
         export { handleCollectionAdminRequest } from './src/lib/collection-admin-api.ts';
         export { default as SetPage } from './${source}';
+        export { default as DetailHeader } from './src/components/admin/CollectionDetailHeader.astro';
+        export { readCollectionHeader } from './src/lib/collection-v2-management.ts';
+        export { loadCollectionSetPaths } from './src/lib/collection-sets.ts';
     ` },
     plugins: [{
         name: 'local-astro-container',
@@ -56,7 +59,8 @@ const bundled = await build({
 const bindings = {};
 const loaded = { exports: {} };
 new Function('TEST_BINDINGS', 'require', 'module', 'exports', bundled.outputFiles[0].text)(bindings, require, loaded, loaded.exports);
-const { accessFixture, sleeveWorkflowFixture, handleCollectionSetsRequest, handleCollectionAdminRequest, SetPage } = loaded.exports;
+const { accessFixture, sleeveWorkflowFixture, handleCollectionSetsRequest, handleCollectionAdminRequest, SetPage,
+    DetailHeader, readCollectionHeader, loadCollectionSetPaths } = loaded.exports;
 const auth = await accessFixture();
 const { db, sqlite } = await sleeveWorkflowFixture();
 const token = await auth.token();
@@ -84,10 +88,14 @@ for (const game of games) {
         bggId: game.id, name: game.name, gameType: game.type,
     }));
 }
-sqlite.exec(`INSERT INTO v2_games(id,bgg_id,primary_name) VALUES(10,931001,'Owned'),(11,931003,'Preorder');
+sqlite.exec(`INSERT INTO v2_games(id,bgg_id,primary_name) VALUES(10,931001,'Owned'),(11,931003,'Preorder'),(12,931002,'Expansion');
     INSERT INTO v2_collection_items(id,game_id,display_name,acquisition_status) VALUES
-        (10,10,'Owned','owned'),(11,11,'Preorder','preordered');
-    INSERT INTO v2_collection_management(collection_item_id) VALUES(10),(11)`);
+        (10,10,'Owned','owned'),(11,11,'Preorder','preordered'),(12,12,'Expansion','owned');
+    INSERT INTO v2_collection_management(collection_item_id) VALUES(10),(11),(12);
+    -- S2: costs for the owned and preordered games; the owned expansion has none (shown as missing).
+    INSERT INTO v2_purchase_orders(id,currency_code,item_subtotal_minor,status) VALUES(1,'TWD',1280000,'paid'),(2,'USD',4500,'completed');
+    INSERT INTO v2_purchase_allocations(purchase_order_id,collection_item_id,allocated_minor,allocation_method) VALUES
+        (1,10,960000,'manual'),(1,11,320000,'weighted'),(2,10,4500,'direct')`);
 
 const server = createServer(async (req, res) => {
     try {
@@ -107,6 +115,19 @@ const server = createServer(async (req, res) => {
             rendered = await handleCollectionSetsRequest(request, bindings);
         } else if (url.pathname === '/api/admin/collection/search') {
             rendered = await handleCollectionAdminRequest(request, bindings);
+        } else if (url.pathname.startsWith('/admin/collection/') && url.pathname !== page) {
+            // S2-04: the shared collection header alone, with the set paths every detail tab passes it.
+            const id = url.pathname.split('/')[3];
+            const lang = url.searchParams.get('lang') === 'en' ? 'en' : 'zh-TW';
+            const header = await readCollectionHeader(db, Number(id), 'production');
+            const setPaths = await loadCollectionSetPaths(db, Number(id), 'production');
+            const body = await container.renderToString(DetailHeader, {
+                request, params: { id }, props: { header, scope: 'production', lang, fallback: 'Collection', setPaths },
+            });
+            rendered = new Response(`<!doctype html><html lang="${lang}"><head><meta name="viewport" content="width=device-width">
+                <style>${styles.join('\n')}</style></head><body class="admin-app"><main class="admin-page admin-kit admin-detail">${body}</main>
+                <script>document.documentElement.dataset.ready='1'</script></body></html>`,
+                { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
         } else if (url.pathname === page) {
             const response = await container.renderToResponse(SetPage, { request });
             const html = (await response.text()).replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '')
@@ -235,10 +256,12 @@ try {
     const viewport = width => cdp('Emulation.setDeviceMetricsOverride', { width, height: width === 375 ? 960 : 900, deviceScaleFactor: 1, mobile: false });
     await viewport(1440);
     await navigate(page);
+    // SET-Q410 R1-10: a long name with no child sets and no members, for wrapping and empty states.
+    const longSet = await create('詭鎮奇談卡牌版第一循環敦威治遺產完整劇本與調查員擴充 · A very long set name for wrapping');
     const root = await create('探險系列 · Adventure series');
     const child = await create('第一章 · Chapter one', true);
     const leaf = await create('遠征劇本 · Expedition', true);
-    assert.match(await evaluate(() => document.querySelector('.set-detail header').innerText), /第 3 層/);
+    assert.match(await evaluate(() => document.querySelector('.set-summary').innerText), /第 3 層/);
     await navigate(page + '?set=' + child);
     await action('archive');
     await click('[data-set-save]');
@@ -248,12 +271,12 @@ try {
     await control('[name=parentSetId]', 'root');
     await commit('move subtree to root');
     assert.equal(await currentId(), child);
-    assert.match(await evaluate(() => document.querySelector('.set-detail header').innerText), /第 1 層/);
+    assert.match(await evaluate(() => document.querySelector('.set-summary').innerText), /第 1 層/);
     await action('move');
     await control('[name=parentSetId]', root);
     await commit('move subtree back');
     await navigate(page + '?set=' + leaf);
-    assert.match(await evaluate(() => document.querySelector('.set-detail header').innerText), /第 3 層/);
+    assert.match(await evaluate(() => document.querySelector('.set-summary').innerText), /第 3 層/);
     console.log('PASS three levels, subtree moves, archive guard and set selection');
 
     await navigate(page + '?set=' + root);
@@ -278,7 +301,7 @@ try {
 
     await navigate(page + '?set=99999');
     assert.match(await evaluate(() => document.querySelector('main [role=status]:not([hidden])').textContent), /指定的套組無法顯示/);
-    for (const width of [1440, 375]) {
+    for (const width of [1440, 1280, 1024, 390, 375, 320]) {
         await viewport(width);
         for (const lang of ['zh-TW', 'en']) {
             await navigate(page + '?' + (lang === 'en' ? 'lang=en&' : '') + 'set=' + root);
@@ -286,12 +309,12 @@ try {
                 title: document.querySelector('h1').textContent.trim(),
                 scrollbar: document.documentElement.scrollWidth,
                 desktop: getComputedStyle(document.querySelector('.set-desktop')).display !== 'none',
-                mobile: getComputedStyle(document.querySelector('.set-mobile')).display !== 'none',
+                mobile: getComputedStyle(document.querySelector('.set-switch')).display !== 'none',
                 targetHeights: [...document.querySelectorAll('main button, main summary, main select')]
                     .filter(item => item.getClientRects().length).map(item => [item.getBoundingClientRect().height, item.classList.contains('member-menu')]),
                 sidebar: document.querySelector('.shell-nav [aria-current=page]')?.getAttribute('href'),
             }));
-            assert.equal(layout.title, lang === 'en' ? 'Collection sets' : '收藏套組');
+            assert.equal(layout.title, lang === 'en' ? 'Collection set management' : '收藏套組管理');
             assert.ok(layout.scrollbar <= width, 'horizontal overflow at ' + width + ': ' + layout.scrollbar);
             assert.equal(layout.desktop, width >= 768);
             assert.equal(layout.mobile, width < 768);
@@ -312,6 +335,29 @@ try {
                 });
             });
             assert.ok(contrast.length >= 4 && contrast.every(ratio => ratio >= 4.5));
+            // S2-05: version A spending block; the leaf holds the owned game, the root the preorder.
+            const spending = await evaluate(() => ({
+                direct: document.querySelector('[data-spending="direct"]')?.textContent.replace(/\s+/g, ' '),
+                subtree: document.querySelector('[data-spending="subtree"]')?.textContent.replace(/\s+/g, ' '),
+                amountRight: [...document.querySelectorAll('.set-money-row')].every(row => {
+                    const [currency, amount] = row.children;
+                    return currency.getBoundingClientRect().left < amount.getBoundingClientRect().left
+                        && Math.abs(amount.getBoundingClientRect().right - row.getBoundingClientRect().right) < 2;
+                }),
+                missing: document.querySelector('[data-spending-missing]')?.innerText,
+                members: [...document.querySelectorAll('[data-member-costs]')].map(item => item.textContent.trim()),
+                child: document.querySelector('.set-children a')?.innerText,
+            }));
+            assert.match(spending.direct, lang === 'en' ? /Direct member spending/ : /直屬成員花費/);
+            assert.match(spending.subtree, lang === 'en' ? /Whole set spending/ : /整個套組花費/);
+            assert.match(spending.direct, /TWD\s*3,200\.00/);
+            assert.match(spending.direct, lang === 'en' ? /of which estimated TWD\s?3,200\.00/ : /其中估算 TWD\s?3,200\.00/);
+            assert.match(spending.subtree, /TWD\s*12,800\.00/);
+            assert.match(spending.subtree, /USD\s*45\.00/);
+            assert.ok(spending.amountRight, 'amounts are right-aligned beside their currency');
+            assert.match(spending.missing, lang === 'en' ? /1 owned or preordered member without recorded costs/ : /1 款已收藏或預購中，但尚未記錄成本/);
+            assert.deepEqual(spending.members.map(text => text.replace(/\s/g, ' ')).sort(), ['TWD 3,200.00', '—'].sort());
+            assert.match(spending.child, /TWD\s?9,600\.00 · USD\s?45\.00/);
             const { cssContentSize } = await cdp('Page.getLayoutMetrics');
             const { data } = await cdp('Page.captureScreenshot', {
                 format: 'png', fromSurface: true, captureBeyondViewport: true,
@@ -320,15 +366,37 @@ try {
             const filename = 'collection-sets-' + width + '-' + lang + '.png';
             await writeFile(join(output, filename), Buffer.from(data, 'base64'));
             if (width === 375) {
-                await click('.set-mobile summary');
-                assert.equal(await evaluate(() => document.querySelector('.set-mobile').open), true);
-                await click('.set-mobile a[href*="set=' + child + '"]');
+                // R1-08: the bottom sheet shares the directory tree and search.
+                await click('[data-sheet-open]');
+                assert.equal(await evaluate(() => document.querySelector('[data-set-sheet]').open), true);
+                const sheetShot = await cdp('Page.captureScreenshot', { format: 'png', fromSurface: true });
+                await writeFile(join(output, 'collection-sets-375-' + lang + '-switch.png'), Buffer.from(sheetShot.data, 'base64'));
+                await control('[data-set-sheet] [data-set-search]', 'Chapter');
+                assert.equal(await evaluate(() => [...document.querySelectorAll('[data-set-sheet] [data-set-node]')].filter(node => !node.hidden).length), 2);
+                await click('[data-set-sheet] a[href*="set=' + child + '"]');
                 await until(async () => await ready() && await currentId() === child, 'mobile set switch');
-                assert.match(await evaluate(() => document.querySelector('.set-detail h2').textContent), /Chapter one/);
+                assert.match(await evaluate(() => document.querySelector('#set-current-name').textContent), /Chapter one/);
             }
             console.log('PASS ' + width + ' ' + lang + ' layout, target sizes and screenshot ' + filename);
         }
     }
+    for (const width of [1440, 320]) {
+        await viewport(width);
+        await navigate(page + '?set=' + longSet);
+        const empty = await evaluate(() => ({
+            text: document.querySelector('.set-stack').innerText,
+            scrollbar: document.documentElement.scrollWidth,
+        }));
+        assert.match(empty.text, /沒有子套組/);
+        assert.match(empty.text, /沒有直屬成員/);
+        assert.match(empty.text, /尚未記錄採購成本/);
+        assert.ok(empty.scrollbar <= width, 'long name overflow at ' + width);
+        const { cssContentSize } = await cdp('Page.getLayoutMetrics');
+        const { data } = await cdp('Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: true,
+            clip: { x: 0, y: 0, width, height: Math.ceil(cssContentSize.height), scale: 1 } });
+        await writeFile(join(output, 'collection-sets-' + width + '-zh-TW-long-empty.png'), Buffer.from(data, 'base64'));
+    }
+    console.log('PASS long name, no child sets, no members and no costs');
     await viewport(1440);
     await navigate(page + '?set=' + leaf);
     await action('member_remove');
@@ -344,8 +412,37 @@ try {
     await navigate(page + '?archived=1');
     await action('restore', '[data-id="' + leaf + '"]');
     await until(async () => await ready() && await currentId() === leaf, 'restore from the archive list');
-    assert.match(await evaluate(() => document.querySelector('.set-detail h2').textContent), /Expedition/);
+    assert.match(await evaluate(() => document.querySelector('#set-current-name').textContent), /Expedition/);
     console.log('PASS remove and archive confirmations, archive fallback and restore');
+
+    // S2-04: the preorder (collection 11) is a direct member of the root set.
+    for (const [width, lang] of [[1440, 'zh-TW'], [375, 'en']]) {
+        await viewport(width);
+        await navigate('/admin/collection/11' + (lang === 'en' ? '?lang=en' : ''));
+        const line = await evaluate(() => ({
+            text: document.querySelector('[data-detail-sets]')?.innerText,
+            links: [...document.querySelectorAll('[data-detail-sets] a')].map(link => [link.getAttribute('href'), link.getBoundingClientRect().height]),
+            scrollbar: document.documentElement.scrollWidth,
+        }));
+        assert.match(line.text, lang === 'en' ? /Sets/ : /所屬套組/);
+        assert.match(line.text, /Adventure series/);
+        assert.deepEqual(line.links.map(([href]) => href), ['/admin/collection/sets?set=' + root + (lang === 'en' ? '&lang=en' : '')]);
+        assert.ok(line.links.every(([, height]) => height >= 44));
+        assert.ok(line.scrollbar <= width, 'header overflow at ' + width);
+        const { cssContentSize } = await cdp('Page.getLayoutMetrics');
+        const { data } = await cdp('Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: true,
+            clip: { x: 0, y: 0, width, height: Math.ceil(cssContentSize.height), scale: 1 } });
+        await writeFile(join(output, 'collection-header-sets-' + width + '-' + lang + '.png'), Buffer.from(data, 'base64'));
+    }
+    // Collection 10 left the leaf when its member was removed above, so no set line is shown.
+    await navigate('/admin/collection/10');
+    assert.equal(await evaluate(() => document.querySelector('[data-detail-sets]')), null);
+    await viewport(1440);
+    await navigate('/admin/collection/12');
+    assert.match(await evaluate(() => document.querySelector('[data-detail-sets]').innerText), /Adventure series/);
+    await click('[data-detail-sets] a');
+    await until(async () => await ready() && await currentId() === root, 'header link opens the set');
+    console.log('PASS collection header set paths, links, sizes and screenshots');
 } finally {
     socket?.close();
     browser?.kill();

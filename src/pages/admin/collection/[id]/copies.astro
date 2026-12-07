@@ -7,6 +7,7 @@ import { HttpError } from '../../../../lib/notbgg-admin-api';
 import { conditionCodes } from '../../../../lib/purchase-admin';
 import { adminScopeLabel, adminSealLabel, adminStatusLabel, adminTradeLabel } from '../../../../lib/admin-labels';
 import { createCopySeals, createCopyTrades, readCollectionHeader } from '../../../../lib/collection-v2-management';
+import { loadCollectionSetPaths } from '../../../../lib/collection-sets';
 import CollectionDetailHeader from '../../../../components/admin/CollectionDetailHeader.astro';
 import CollectionDetailTabs from '../../../../components/admin/CollectionDetailTabs.astro';
 import CollectionProgress from '../../../../components/admin/CollectionProgress.astro';
@@ -71,10 +72,11 @@ const actionNames = {
     condition:t('狀況與檢查','Condition & inspection'), history:t('紀錄','History'),
 };
 const componentsHref = '/admin/collection/'+collectionId+'/components?scope='+scope+'&lang='+lang;
+const setPaths=header?await loadCollectionSetPaths(env.DB,collectionId,scope):undefined;
 ---
 <AdminLayout lang={lang} title={title} languageParams={{scope, ...(after ? {after: String(after)} : {})}}>
 <main id="editor-content" class="admin-page admin-kit admin-detail" data-copies-admin data-collection-id={collectionId} data-scope={scope} data-lang={lang} data-open-add={Astro.url.searchParams.get("add") === "1" ? "1" : undefined}>
-    <CollectionDetailHeader header={header} scope={validScope?scope:'production'} lang={lang} fallback={title} error={detailError}/>
+    <CollectionDetailHeader header={header} scope={validScope?scope:'production'} lang={lang} fallback={title} error={detailError} setPaths={setPaths}/>
     {validScope && <CollectionProgress data={progress} id={String(collectionId)} scope={scope} lang={lang}/>}
     {validScope && Number.isSafeInteger(collectionId) && collectionId>0 && Astro.response.status!==404 &&
         <CollectionDetailTabs id={String(collectionId)} scope={scope} lang={lang} active="copies"/>}

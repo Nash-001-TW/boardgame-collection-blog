@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="zh-TW">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>收藏套組 S2 版面比較</title>
+<style>
+  :root { --app:#fdf4e7; --surface:#fffbf5; --sunken:#f7dfc2; --soft:#eadacd; --strong:#d9c3a5; --ink:#2b1914; --body:#4a3b33; --muted:#725e50; --purple:#674080; --purple-soft:#ede4f2; --ok:#276e44; --ok-soft:#e8f3e3; --warn:#945407; --warn-soft:#fef2dd; --info:#2f5f8a; --info-soft:#e4eef7; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--app); color:var(--body); font:400 15px/1.6 "Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif; overflow-wrap:anywhere; }
+  .tools { position:sticky; top:0; z-index:5; display:flex; flex-wrap:wrap; gap:8px 20px; align-items:center; padding:10px 16px; background:#fff; border-bottom:2px solid var(--strong); }
+  .tools fieldset { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; border:0; margin:0; padding:0; min-width:0; }
+  .tools legend { float:left; font-weight:700; margin-right:8px; padding:0; }
+  .tools label { display:inline-flex; gap:4px; align-items:center; min-height:36px; }
+  main { max-width:1120px; margin:0 auto; padding:24px 16px 80px; }
+  body[data-width=mobile] main { max-width:375px; padding:16px 12px 80px; outline:2px dashed var(--strong); }
+  h1 { margin:0 0 4px; color:var(--ink); font-size:28px; line-height:1.3; }
+  h2 { margin:0; color:var(--ink); font-size:18px; line-height:1.4; }
+  h3 { margin:0; color:var(--ink); font-size:16px; }
+  .lead { margin:0 0 16px; color:var(--muted); }
+  .head { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; justify-content:space-between; margin-bottom:16px; }
+  button, .btn { min-height:44px; padding:8px 16px; border:1px solid var(--strong); border-radius:10px; background:#fff; color:var(--ink); font:inherit; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; gap:6px; }
+  .primary { background:var(--purple); border-color:var(--purple); color:#fff; font-weight:700; }
+  .small { min-height:36px; padding:4px 10px; font-size:14px; }
+  .card { border:1px solid var(--soft); border-radius:12px; background:var(--surface); }
+  .muted { color:var(--muted); font-size:13px; }
+  .count { color:var(--muted); font-size:14px; white-space:nowrap; }
+  .tag { display:inline-block; padding:1px 8px; border-radius:999px; font-size:13px; white-space:nowrap; }
+  .owned { background:var(--ok-soft); color:var(--ok); }
+  .pre { background:var(--info-soft); color:var(--info); }
+  .wish { background:var(--warn-soft); color:var(--warn); }
+  .none { background:var(--sunken); color:var(--muted); }
+  .type { color:var(--muted); font-size:13px; }
+  .bar { height:6px; border-radius:3px; background:var(--sunken); overflow:hidden; min-width:60px; }
+  .bar > i { display:block; height:100%; background:var(--ok); }
+  ul { margin:0; padding:0; list-style:none; }
+  [hidden] { display:none !important; }
+  a { color:var(--purple); }
+  .note { margin-top:24px; padding:12px 16px; border-radius:10px; background:var(--purple-soft); color:var(--ink); font-size:14px; }
+
+  /* ===== B+：左樹（搜尋、收合）＋右詳細；手機改為套組選擇器 ===== */
+  .P-cols { display:grid; grid-template-columns:300px minmax(0,1fr); gap:16px; align-items:start; }
+  body[data-width=mobile] .P-cols { grid-template-columns:1fr; }
+  .P-nav { padding:12px; position:sticky; top:72px; }
+  body[data-width=mobile] .P-nav { display:none; }
+  .P-picker { display:none; margin-bottom:12px; }
+  body[data-width=mobile] .P-picker { display:block; }
+  .P-picker > summary { list-style:none; display:flex; justify-content:space-between; align-items:center; gap:8px; min-height:48px; padding:10px 14px; cursor:pointer; }
+  .P-picker > summary::-webkit-details-marker { display:none; }
+  .P-picker[open] > summary { border-bottom:1px solid var(--soft); }
+  .P-picker .P-tree { padding:8px; }
+  .P-search { width:100%; min-height:40px; padding:6px 10px; border:1px solid var(--strong); border-radius:8px; font:inherit; background:#fff; }
+  .P-navtools { display:flex; gap:6px; margin:8px 0; }
+  .P-tree details > summary { list-style:none; cursor:pointer; }
+  .P-tree details > summary::-webkit-details-marker { display:none; }
+  .P-node { display:flex; gap:6px; align-items:center; min-height:40px; padding:4px 8px; border-radius:8px; color:var(--body); text-decoration:none; }
+  .P-node .tw { width:16px; color:var(--purple); font-weight:700; }
+  .P-node .nm { flex:1; min-width:0; }
+  .P-node.cur { background:var(--purple-soft); color:var(--ink); font-weight:700; }
+  .P-tree details[open] > summary .tw::before { content:"▾"; }
+  .P-tree details:not([open]) > summary .tw::before { content:"▸"; }
+  .P-tree .in { padding-left:18px; }
+  .P-detail { padding:16px; }
+  .P-top { display:flex; flex-wrap:wrap; gap:8px 16px; justify-content:space-between; align-items:flex-start; }
+  .P-stat { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; margin:12px 0; padding:12px 14px; border-radius:10px; background:#fff; border:1px solid var(--soft); }
+  .P-stat strong { font-size:24px; color:var(--ink); }
+  .P-stat .bar { flex:1 1 160px; height:8px; }
+  .P-sec { margin-top:16px; }
+  .P-sec > header { display:flex; flex-wrap:wrap; gap:8px; justify-content:space-between; align-items:center; margin-bottom:8px; }
+  .P-sec select { min-height:36px; padding:4px 8px; border:1px solid var(--strong); border-radius:8px; font:inherit; background:#fff; }
+  .P-subs { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:8px; }
+  .P-subs a { display:block; padding:10px 12px; border:1px solid var(--soft); border-radius:10px; background:#fff; color:var(--ink); text-decoration:none; }
+  .P-row { display:grid; grid-template-columns:minmax(0,1fr) auto auto auto; gap:6px 12px; align-items:center; padding:8px 0; border-top:1px solid var(--soft); }
+  body[data-width=mobile] .P-row { grid-template-columns:minmax(0,1fr) auto auto; }
+  body[data-width=mobile] .P-row .type { grid-column:1; grid-row:2; }
+  .P-menu { position:relative; }
+  .P-menu > summary { list-style:none; } .P-menu > summary::-webkit-details-marker { display:none; }
+  .P-menu ul { position:absolute; right:0; top:40px; z-index:3; min-width:150px; padding:4px; background:#fff; border:1px solid var(--strong); border-radius:10px; box-shadow:0 6px 16px rgb(58 40 25 / .14); }
+  .P-menu li { padding:8px 10px; border-radius:6px; white-space:nowrap; } .P-menu li:hover { background:var(--purple-soft); }
+  .P-menu li.danger { color:#9b2c2c; }
+
+  .B-crumb { color:var(--muted); font-size:13px; margin-bottom:4px; }
+  /* ===== S2 花費 ===== */
+  .S-cost { margin:12px 0; padding:12px 14px; border-radius:10px; background:#fff; border:1px solid var(--soft); }
+  .S-cost h3 { font-size:15px; margin-bottom:8px; display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+  .S-cols { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+  body[data-width=mobile] .S-cols { grid-template-columns:1fr; }
+  .S-col { padding:10px 12px; border-radius:8px; background:var(--app); }
+  .S-col .lab { color:var(--muted); font-size:13px; }
+  .S-amt { display:flex; flex-wrap:wrap; gap:2px 8px; align-items:baseline; }
+  .S-amt strong { font-size:20px; color:var(--ink); font-variant-numeric:tabular-nums; }
+  .S-est { color:var(--muted); font-size:13px; }
+  .S-miss { margin-top:8px; color:var(--warn); font-size:13px; }
+  .S-money { color:var(--ink); font-variant-numeric:tabular-nums; white-space:nowrap; text-align:right; }
+  .S-money.none { color:var(--muted); }
+  .P-row.S { grid-template-columns:minmax(0,1fr) auto auto auto auto; }
+  body[data-width=mobile] .P-row.S { grid-template-columns:minmax(0,1fr) auto auto; }
+  body[data-width=mobile] .P-row.S .S-money { grid-column:1 / 3; grid-row:2; text-align:left; }
+  body[data-width=mobile] .P-row.S .type { grid-column:1; grid-row:3; }
+  /* B：統計與花費同一張卡、明細收合 */
+  .T-stat { margin:12px 0; border-radius:10px; background:#fff; border:1px solid var(--soft); }
+  .T-row { display:flex; flex-wrap:wrap; gap:6px 16px; align-items:center; padding:12px 14px; }
+  .T-row + .T-row { border-top:1px solid var(--soft); }
+  .T-row .k { color:var(--muted); min-width:72px; }
+  .T-row strong { font-size:20px; color:var(--ink); font-variant-numeric:tabular-nums; }
+  .T-row .bar { flex:1 1 160px; height:8px; }
+  .T-det > summary { cursor:pointer; padding:10px 14px; border-top:1px solid var(--soft); color:var(--purple); }
+  .T-tbl { width:100%; border-collapse:collapse; font-size:14px; }
+  .T-tbl th, .T-tbl td { padding:6px 14px; border-top:1px solid var(--soft); text-align:left; }
+  .T-tbl td.n { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  /* 收藏詳細頁頁首 */
+  .H { margin-top:28px; padding:16px; }
+  .H-top { display:flex; gap:14px; align-items:flex-start; }
+  .H-img { width:72px; height:72px; flex:none; border-radius:10px; background:var(--sunken); }
+  .H-meta { display:flex; flex-wrap:wrap; gap:4px 12px; margin-top:4px; color:var(--muted); font-size:14px; }
+  .H-set { display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; margin-top:8px; font-size:14px; }
+  .H-set .lab { color:var(--muted); }
+  .H-set a { text-decoration:none; }
+  .H-set .sep { color:var(--muted); }
+  .H-tabs { display:flex; gap:4px; margin-top:14px; border-bottom:1px solid var(--soft); overflow-x:auto; }
+  .H-tabs span { padding:8px 12px; white-space:nowrap; color:var(--muted); }
+  .H-tabs span.cur { color:var(--ink); font-weight:700; border-bottom:3px solid var(--purple); }
+  .H-info { display:grid; grid-template-columns:auto 1fr; gap:6px 16px; margin-top:12px; font-size:14px; }
+  .H-info dt { color:var(--muted); } .H-info dd { margin:0; }
+</style>
+</head>
+<body data-layout="A" data-width="desktop">
+<div class="tools">
+  <fieldset><legend>版面</legend>
+    <label><input type="radio" name="layout" value="A" checked> A 獨立花費區＋成員金額</label>
+    <label><input type="radio" name="layout" value="B"> B 併入統計卡＋明細收合</label>
+  </fieldset>
+  <fieldset><legend>寬度</legend>
+    <label><input type="radio" name="width" value="desktop" checked> 桌面</label>
+    <label><input type="radio" name="width" value="mobile"> 手機 375</label>
+  </fieldset>
+</div>
+<main>
+  <div class="head">
+    <div><h1>收藏套組</h1><p class="lead" style="margin:0">S2：套組頁加上採購花費，收藏詳細頁顯示所屬套組（SET-Q401～Q408）。</p></div>
+  </div>
+  <section data-show="A">
+    <details class="P-picker card">
+      <summary><span><span class="muted">目前套組</span><br><strong>詭鎮奇談卡牌版</strong></span><span class="btn small">切換套組 ▾</span></summary>
+    </details>
+    <div class="P-cols">
+    <nav class="P-nav card" aria-label="套組導覽">
+        <input class="P-search" type="search" placeholder="搜尋套組">
+        <div class="P-navtools"><button class="small">全部展開</button><button class="small">全部收合</button></div>
+        <div class="P-tree" role="tree">
+          <details open><summary><span class="P-node cur"><span class="tw"></span><span class="nm">詭鎮奇談卡牌版</span><span class="count">9／14</span></span></summary>
+            <div class="in">
+              <a href="#" class="P-node"><span class="tw"></span><span class="nm">敦威治遺產</span><span class="count">7／7</span></a>
+              <a href="#" class="P-node"><span class="tw"></span><span class="nm">卡爾克薩之路</span><span class="count">1／5</span></a>
+            </div></details>
+          <details><summary><span class="P-node"><span class="tw"></span><span class="nm">Nemesis</span><span class="count">2／4</span></span></summary></details>
+        </div>
+      </nav>
+      <section class="P-detail card">
+        <div class="B-crumb">收藏套組 ／ 詭鎮奇談卡牌版</div>
+        <div class="P-top"><div><h2>詭鎮奇談卡牌版</h2><span class="muted">系列・第 1 層</span></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="small">編輯</button>
+            <details class="P-menu"><summary class="btn small">更多 ▾</summary></details></div></div>
+        <div class="P-stat"><span class="muted">已收藏</span><strong>9／14</strong><span class="bar"><i style="width:64%"></i></span><span class="muted">預購 1・願望清單 1</span></div>
+        <div class="S-cost">
+          <h3><span>採購花費</span><span class="muted" style="font-weight:400">只計已付款、部分到貨、完成的訂單</span></h3>
+          <div class="S-cols">
+            <div class="S-col"><div class="lab">本套組（直屬 2 項）</div>
+              <div class="S-amt"><strong>TWD 1,850</strong></div></div>
+            <div class="S-col"><div class="lab">含子套組（14 項）</div>
+              <div class="S-amt"><strong>TWD 12,800</strong><span class="S-est">其中估算 3,200</span></div>
+              <div class="S-amt"><strong>USD 45</strong></div></div>
+          </div>
+          <div class="S-miss">⚠ 2 款已收藏但尚未記錄成本</div>
+        </div>
+        <div class="P-sec"><header><h3>子套組（2）</h3><button class="small">＋ 子套組</button></header>
+          <div class="P-subs">
+            <a href="#"><strong>敦威治遺產</strong><br><span class="muted">循環・已收藏 7／7</span> <span class="tag owned">齊全</span><br><span class="muted">TWD 8,400</span></a>
+            <a href="#"><strong>卡爾克薩之路</strong><br><span class="muted">循環・已收藏 1／5</span><br><span class="muted">TWD 2,550・USD 45</span></a>
+          </div></div>
+        <div class="P-sec"><header><h3>直屬成員（2）</h3><span style="display:flex;gap:6px;flex-wrap:wrap"><select aria-label="收藏狀態篩選"><option>全部收藏狀態</option></select><button class="small">＋ 成員</button></span></header>
+          <div class="P-row S"><a href="#">詭鎮奇談卡牌版：修訂版核心</a><span class="type">本體</span><span class="S-money">TWD 1,850</span><span class="tag owned">已收藏</span><details class="P-menu"><summary class="btn small" aria-label="成員操作">⋯</summary></details></div>
+          <div class="P-row S"><span>獨立劇本：狂歡節之惡</span><span class="type">擴充</span><span class="S-money none">—</span><span class="tag none">未收藏</span><details class="P-menu"><summary class="btn small" aria-label="成員操作">⋯</summary></details></div>
+        </div>
+      </section>
+    </div>
+  </section>
+  <section data-show="B" hidden>
+    <details class="P-picker card">
+      <summary><span><span class="muted">目前套組</span><br><strong>詭鎮奇談卡牌版</strong></span><span class="btn small">切換套組 ▾</span></summary>
+    </details>
+    <div class="P-cols">
+    <nav class="P-nav card" aria-label="套組導覽">
+        <input class="P-search" type="search" placeholder="搜尋套組">
+        <div class="P-navtools"><button class="small">全部展開</button><button class="small">全部收合</button></div>
+        <div class="P-tree" role="tree">
+          <details open><summary><span class="P-node cur"><span class="tw"></span><span class="nm">詭鎮奇談卡牌版</span><span class="count">9／14</span></span></summary>
+            <div class="in">
+              <a href="#" class="P-node"><span class="tw"></span><span class="nm">敦威治遺產</span><span class="count">7／7</span></a>
+              <a href="#" class="P-node"><span class="tw"></span><span class="nm">卡爾克薩之路</span><span class="count">1／5</span></a>
+            </div></details>
+          <details><summary><span class="P-node"><span class="tw"></span><span class="nm">Nemesis</span><span class="count">2／4</span></span></summary></details>
+        </div>
+      </nav>
+      <section class="P-detail card">
+        <div class="B-crumb">收藏套組 ／ 詭鎮奇談卡牌版</div>
+        <div class="P-top"><div><h2>詭鎮奇談卡牌版</h2><span class="muted">系列・第 1 層</span></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="small">編輯</button>
+            <details class="P-menu"><summary class="btn small">更多 ▾</summary></details></div></div>
+        <div class="T-stat">
+          <div class="T-row"><span class="k">已收藏</span><strong>9／14</strong><span class="bar"><i style="width:64%"></i></span><span class="muted">預購 1・願望清單 1</span></div>
+          <div class="T-row"><span class="k">採購花費</span><strong>TWD 12,800</strong><span class="muted">・USD 45</span><span class="S-est">含子套組；其中估算 TWD 3,200</span></div>
+          <details class="T-det"><summary>花費明細（本套組／含子套組、2 款未記錄成本）</summary>
+            <table class="T-tbl">
+              <thead><tr><th>範圍</th><th>幣別</th><th style="text-align:right">金額</th><th style="text-align:right">其中估算</th></tr></thead>
+              <tbody>
+                <tr><td>本套組</td><td>TWD</td><td class="n">1,850</td><td class="n">0</td></tr>
+                <tr><td>含子套組</td><td>TWD</td><td class="n">12,800</td><td class="n">3,200</td></tr>
+                <tr><td>含子套組</td><td>USD</td><td class="n">45</td><td class="n">0</td></tr>
+              </tbody>
+            </table>
+            <p class="S-miss" style="padding:0 14px 12px;margin:0">⚠ 尚未記錄成本：敦威治遺產（劇本擴充）、卡爾克薩之路（調查員擴充）</p>
+          </details>
+        </div>
+        <div class="P-sec"><header><h3>子套組（2）</h3><button class="small">＋ 子套組</button></header>
+          <div class="P-subs">
+            <a href="#"><strong>敦威治遺產</strong><br><span class="muted">循環・已收藏 7／7</span> <span class="tag owned">齊全</span></a>
+            <a href="#"><strong>卡爾克薩之路</strong><br><span class="muted">循環・已收藏 1／5</span></a>
+          </div></div>
+        <div class="P-sec"><header><h3>直屬成員（2）</h3><span style="display:flex;gap:6px;flex-wrap:wrap"><select aria-label="收藏狀態篩選"><option>全部收藏狀態</option></select><button class="small">＋ 成員</button></span></header>
+          <div class="P-row"><a href="#">詭鎮奇談卡牌版：修訂版核心</a><span class="type">本體</span><span class="tag owned">已收藏</span><details class="P-menu"><summary class="btn small" aria-label="成員操作">⋯</summary></details></div>
+          <div class="P-row"><span>獨立劇本：狂歡節之惡</span><span class="type">擴充</span><span class="tag none">未收藏</span><details class="P-menu"><summary class="btn small" aria-label="成員操作">⋯</summary></details></div>
+        </div>
+      </section>
+    </div>
+  </section>
+  <div class="note">
+    <strong>比較重點</strong>（範例資料，名稱與數字都是模擬）<br>
+    <span data-show="A">A：「已收藏」下方獨立一區「採購花費」，本套組與含子套組並排、各幣別一行；子套組卡片與直屬成員列直接顯示金額，一眼看出錢花在哪。缺成本只顯示款數。畫面資訊較多。</span>
+    <span data-show="B" hidden>B：花費併進「已收藏」同一張統計卡，只顯示含子套組合計；本套組、各幣別估算與缺成本名單收在「花費明細」，預設收合。成員列與子套組卡片不顯示金額，畫面維持 S1 的樣子。</span>
+  </div>
+  <h2 style="margin-top:32px">收藏詳細頁：所屬套組（Q405，頁首）</h2>
+  <p class="muted" style="margin:4px 0 0">兩個方案共用。只顯示連結，不能在這裡加入或移出（Q407）。不屬於任何套組時整行不顯示。</p>
+  <section class="H card">
+    <div class="H-top"><div class="H-img" aria-hidden="true"></div>
+      <div><h2>敦威治遺產（劇本擴充）</h2>
+        <div class="H-meta"><span>擴充</span><span>BGG:192152</span><span>副本 1</span></div>
+        <div class="H-set"><span class="lab">所屬套組</span><a href="#">詭鎮奇談卡牌版</a><span class="sep">›</span><a href="#"><strong>敦威治遺產</strong></a></div>
+      </div></div>
+    <div class="H-tabs"><span class="cur">基本資料</span><span>副本</span><span>組件</span><span>卡套</span><span>相關採購</span></div>
+  </section>
+</main>
+<script>
+  const apply=()=>{const layout=document.querySelector('[name=layout]:checked').value;document.body.dataset.layout=layout;
+    document.body.dataset.width=document.querySelector('[name=width]:checked').value;
+    document.querySelectorAll('[data-show]').forEach(el=>el.hidden=el.dataset.show!==layout);};
+  document.querySelectorAll('.tools input').forEach(i=>i.addEventListener('change',apply));apply();
+</script>
+</body>
+</html>
