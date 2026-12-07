@@ -95,3 +95,95 @@
   - 目前最大的單句是摘要的卡套需求（2,112 列），其次是收藏清單（工作台 1，766 列）和工作台的卡套需求（796 列）。卡套需求有 796 筆，摘要和工作台各讀一次，是重複讀取。
   - 讀取量會隨副本與清點紀錄增加。如果 #51 補建 256 份副本，第 2、5、6、8 句會變大，那時要重量。
 - 依 WF4-Q385：一次少於約 10,000 列，**本次只做 Q384**（缺副本一列摘要＋收藏清單「缺副本」篩選）。查詢調整（卡套需求重複讀取等）列為技術債，等副本數變多或 #51 處理後再評估。
+
+## 8. 工作命令 `WB50-20261207-01` 缺副本一列摘要＋收藏清單「缺副本」篩選（2026-12-07 起草，候選，待使用者授權本機實作）
+
+範圍：依 WF4-Q384、WF4-Q385，只改工作台「收藏與副本」組的缺副本顯示，並在收藏清單新增「缺副本」篩選。**不需要 Migration，沒有任何寫入**；工作台的 10 句 SQL 不變，讀取量不變。執行者：Codex（本機、不連網）；Claude 審查並重跑測試。
+
+### 8.1 核對到的事實（2026-12-07，靜態閱讀）
+
+- 缺副本的判定在 `evaluateCollectionProgress()`（`src/lib/collection-progress.ts` 第 115、145～151 行）：
+  - 持有副本是 `inventory_status` 為 `in_collection` 或 `loaned` 的副本。
+  - 判為 `copy` `required` 的條件：沒有持有副本、`acquisition_status` 不是 `preordered`，而且不是「`owned` 為 0 且狀態屬於 `owned`、`wishlist`、`not_owned`、`sold`、`gifted_away`」。
+  - 沒有持有副本時，封膜、清點、卡套都不會是 `required`，所以缺副本收藏的待辦只有 `copy` 一種。
+- 工作台的收錄範圍是 `record_scope='production' AND m.archived_at IS NULL`（`src/lib/admin-workbench.ts` 第 12 行）。
+- 收藏清單 `listNumbered()`（`src/lib/collection-v2-management.ts` 第 357 行起）的 `identified` CTE 已經算好 `copies`（`in_collection`、`loaned` 副本數）、`owned`、`acquisition_status`、`archived_at`。新篩選只要在 `filtered` 加條件，不用多讀資料表。
+- 清單的參數由 `src/lib/collection-admin-api.ts` 第 44～49 行解析；前端篩選欄位寫在 `src/components/admin/CollectionList.astro` 的 `advanced`，以及 `src/lib/collection-admin-controller.ts` 第 28 行的 `filters`。
+- 工作台的列由 `src/pages/admin/index.astro` 第 104～108 行組成，交給 `src/components/admin/WorkbenchCard.astro`。
+
+### 8.2 已批准規格
+
+DECISION_LOG WF4-Q384（缺副本一列摘要＋清單篩選）、WF4-Q385（量測 8,270 列，只做 Q384）。
+
+### 8.3 規格
+
+1. **工作台資料**（`admin-workbench.ts`）：
+   - `collections` 拆成兩部分：
+     - `missingCopies`：第一個 `required` 階段是 `copy` 的收藏數。
+     - `items`／`total`：其餘有 `required` 階段的收藏，排序與 50 筆上限照舊。
+   - 判定仍只用 `evaluateCollectionProgress()`，SQL 不改。
+2. **工作台顯示**（`index.astro`、必要時 `WorkbenchCard.astro`）：
+   - `missingCopies > 0` 時，「收藏與副本」組的**第一列**是摘要列：
+     - 標題「N 個收藏沒有副本」／「N collections have no copies」。
+     - 標籤「缺副本」。
+     - 動作「查看清單 ›」／「View list ›」，整列連到收藏清單：`/admin/collection?lang=<lang>&copies=missing&archive=active&scope=production`。
+   - 摘要列不算進「先顯示 5 筆」，也不受 50 筆上限影響。其他收藏照原規則逐筆列出。
+   - 徽章顯示逐筆列出的收藏數加上缺副本收藏數，與改動前相同，表示還有多少收藏要處理。
+   - 只要有摘要列或逐筆列，就不顯示「沒有待辦」。讀取失敗照舊顯示「無法取得」。
+   - 以上是版面候選，**要先給使用者看截圖確認**（AGENTS.md §5 UI）。
+3. **收藏清單篩選**：
+   - 進階篩選新增「副本」欄位：選項「全部」（空值）與「缺副本」（`missing`）。URL 參數是 `copies`，已套用條件的標籤照既有方式顯示，「清除全部」會一起清掉。
+   - API：`collection-admin-api.ts` 把 `copies` 傳給 `listNumbered()`；只接受空值或 `missing`，其他值回 400（沿用 `VALIDATION`）。
+   - SQL：`copies='missing'` 時，`filtered` 加上與 §8.1 相同的條件：
+     - `copies = 0`
+     - `acquisition_status <> 'preordered'`
+     - `NOT (owned = 0 AND acquisition_status IN ('owned','wishlist','not_owned','sold','gifted_away'))`
+   - 這個條件要在程式註解寫明「與 `evaluateCollectionProgress()` 的 `copy` `required` 相同」。
+   - 分組檢視（`view=grouped`）、分頁、排序、分頁標籤的計數照舊。分頁標籤的數字是全部收藏的數，不受篩選影響（與現有其他篩選相同）。
+4. **介面契約**：`listNumbered()` 的選項新增選填的 `copies`，API 新增選填的查詢參數 `copies`。回傳格式不變；沒有帶 `copies` 時結果與改動前相同。呼叫端只有 `collection-admin-api.ts` 和測試。
+5. **不得改變**：
+   - `evaluateCollectionProgress()`、`readCollectionProgress()`、`collectionProgressSql`。
+   - 工作台的 10 句 SQL、其他三組。
+   - 收藏詳細頁的進度引導。
+   - `readAdminDashboardSummary()`、側欄、公開網站、任何寫入。
+
+### 8.4 允許修改
+
+| 檔案 | 範圍 |
+| --- | --- |
+| `src/lib/admin-workbench.ts` | 第 1 點 |
+| `src/pages/admin/index.astro`、`src/components/admin/WorkbenchCard.astro` | 第 2 點 |
+| `src/lib/collection-v2-management.ts` | 只有 `listNumbered()` 的 `copies` 驗證與 `filtered` 條件 |
+| `src/lib/collection-admin-api.ts` | 只有傳遞 `copies` |
+| `src/components/admin/CollectionList.astro`、`src/lib/collection-admin-controller.ts` | 只有新增篩選欄位（`advanced`、`filters`） |
+| 測試：`tests/admin-workbench.test.ts`、`tests/admin-workbench-browser.mjs`、`tests/admin-collection-list.test.ts`、`tests/admin-collection-list-browser.mjs`、`tests/helpers/` | 驗收；既有斷言只在受本工作影響時調整，每一處在回報中列出 |
+| `docs/WF4A-screenshots/`（檔名前綴 `wb50-`）、本文件 §8.7 | 截圖、回報 |
+
+不得修改：`collection-progress.ts`、`admin-dashboard-summary.ts`、`migrations/`、`wrangler.json`、`astro.config.mjs`、授權、限流、依賴、公開端。發現非改不可時停下來回報。
+
+### 8.5 驗收
+
+| 編號 | 情境 |
+| --- | --- |
+| B01 | 一致性：用合成資料涵蓋各種狀態（已收藏有副本／沒副本、`owned` 旗標與狀態不一致、預購、售出、贈出、願望、未知、只有已售出副本、只有借出副本、封存、`record_scope='test'`）。工作台的 `missingCopies` 必須等於「`evaluateCollectionProgress()` 第一個 `required` 是 `copy`」的收藏數。收藏清單用 `copies=missing&archive=active&scope=production` 查到的收藏 ID，必須與工作台判為缺副本的 ID **完全相同** |
+| B02 | 逐筆清單：缺副本收藏不在 `items`；其他收藏的排序、50 筆上限、`total` 照舊 |
+| B03 | 顯示：缺副本 0 筆時沒有摘要列；1 筆以上時摘要列在第一列，連結正確（中英文）；摘要列不佔「先顯示 5 筆」的名額；只有缺副本時不顯示「沒有待辦」；徽章數字等於逐筆數加缺副本數 |
+| B04 | 失敗關閉：工作台讀取失敗時照舊顯示「無法取得」，沒有摘要列，也不顯示 0 |
+| B05 | 收藏清單篩選：選「缺副本」後網址帶 `copies=missing`，顯示已套用的標籤，「清除全部」會清掉；分組檢視、分頁、排序正常；`copies=abc` 回 400 |
+| B06 | 不帶 `copies` 時，`listNumbered()` 的結果與改動前相同（既有 `admin-collection-list.test.ts` 不改斷言而通過） |
+| B07 | 讀取量：W09 的 300 筆合成資料下，首頁 `rows_read` 與改動前相同（工作台 SQL 沒改）；收藏清單帶 `copies=missing` 的讀取量與不帶時相近（列出兩者） |
+| B08 | 版面：中英文、1280／768／375；鍵盤可以 Tab 到摘要列；44px；無水平溢出 |
+
+基準：Node `--test-concurrency=4` 0 失敗（`p3-stage1` 照舊排除；Miniflare 並行 `ECONNRESET` 的檔案單獨重跑確認並列出）；`npm run astro -- check` 0 錯誤。瀏覽器：`admin-workbench-browser.mjs`、`admin-collection-list-browser.mjs`、`admin-dashboard-browser.mjs`、`collection-progress-browser.mjs`。
+
+截圖放 `docs/WF4A-screenshots/`，檔名前綴 `wb50-`，不覆蓋既有截圖：
+- 工作台：中文 1280、375，英文 375；中文 1280「只有缺副本」。
+- 收藏清單：套用「缺副本」篩選後的中文 1280、375。
+
+### 8.6 限制
+
+不連網、不碰正式 D1、不提交、不推送、不部署。不用 worktree、`reset`、`checkout --`、`clean`、`stash`。不讀 `.env`、`.dev.vars`、`backups/`、`*.sql` 備份。不跑 `npm run build`。`counting-mode-browser.mjs` 會覆寫 `docs/WF3B-screenshots`，本工作不需要跑。
+
+### 8.7 Codex 執行回報
+
+（待填）
