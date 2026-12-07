@@ -76,6 +76,15 @@ const script = (await build({
     ` },
     bundle: true, write: false, platform: 'browser', format: 'iife',
 })).outputFiles[0].text;
+// SET-Q411 (R1-12): the header page runs the real relink controller, as the detail tabs do.
+const headerScript = (await build({
+    stdin: { resolveDir: process.cwd(), contents: `
+        import {initializeCollectionRelink} from './src/lib/collection-relink-controller';
+        for (const header of document.querySelectorAll('[data-relink-id]')) initializeCollectionRelink(header);
+        document.documentElement.dataset.ready = '1';
+    ` },
+    bundle: true, write: false, platform: 'browser', format: 'iife',
+})).outputFiles[0].text;
 
 const games = [
     { id: 931001, name: '收藏示例 · Collected game', type: 'boardgame' },
@@ -100,8 +109,8 @@ sqlite.exec(`INSERT INTO v2_games(id,bgg_id,primary_name) VALUES(10,931001,'Owne
 const server = createServer(async (req, res) => {
     try {
         const url = new URL(req.url, 'http://' + req.headers.host);
-        if (url.pathname === '/sets.js') {
-            res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(script);
+        if (url.pathname === '/sets.js' || url.pathname === '/header.js') {
+            res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(url.pathname === '/sets.js' ? script : headerScript);
             return;
         }
         const headers = new Headers(req.headers);
@@ -113,7 +122,7 @@ const server = createServer(async (req, res) => {
         let rendered;
         if (url.pathname.startsWith('/api/admin/collection-sets')) {
             rendered = await handleCollectionSetsRequest(request, bindings);
-        } else if (url.pathname === '/api/admin/collection/search') {
+        } else if (url.pathname.startsWith('/api/admin/collection/')) {
             rendered = await handleCollectionAdminRequest(request, bindings);
         } else if (url.pathname.startsWith('/admin/collection/') && url.pathname !== page) {
             // S2-04: the shared collection header alone, with the set paths every detail tab passes it.
@@ -126,7 +135,7 @@ const server = createServer(async (req, res) => {
             });
             rendered = new Response(`<!doctype html><html lang="${lang}"><head><meta name="viewport" content="width=device-width">
                 <style>${styles.join('\n')}</style></head><body class="admin-app"><main class="admin-page admin-kit admin-detail">${body}</main>
-                <script>document.documentElement.dataset.ready='1'</script></body></html>`,
+                <script src="/header.js"></script></body></html>`,
                 { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
         } else if (url.pathname === page) {
             const response = await container.renderToResponse(SetPage, { request });
@@ -434,9 +443,44 @@ try {
             clip: { x: 0, y: 0, width, height: Math.ceil(cssContentSize.height), scale: 1 } });
         await writeFile(join(output, 'collection-header-sets-' + width + '-' + lang + '.png'), Buffer.from(data, 'base64'));
     }
-    // Collection 10 left the leaf when its member was removed above, so no set line is shown.
+    // Collection 10 left the leaf when its member was removed above, so the block stays hidden.
     await navigate('/admin/collection/10');
-    assert.equal(await evaluate(() => document.querySelector('[data-detail-sets]')), null);
+    assert.deepEqual(await evaluate(() => {
+        const block = document.querySelector('[data-detail-sets]');
+        return [block.hidden, block.offsetHeight, block.querySelectorAll('li').length];
+    }), [true, 0, 0]);
+    // SET-Q411 (R1-12): relink 10 to the preordered game (a root member); the block is redrawn
+    // in place from the response, without reloading the page.
+    await evaluate(() => { window.relinkMarker = 'same-page'; });
+    await click('[data-relink-open]');
+    await evaluate(() => {
+        const form = document.querySelector('[data-relink-search]');
+        form.elements.q.value = 'BGG:931003';
+        form.requestSubmit();
+    });
+    await until(() => evaluate(() => !!document.querySelector('[data-relink-results] button:enabled')), 'relink search');
+    await click('[data-relink-results] button');
+    await until(() => evaluate(() => !document.querySelector('[data-relink-confirm]').hidden), 'relink preview');
+    await evaluate(() => {
+        const form = document.querySelector('[data-relink-confirm]');
+        if (!form.querySelector('[data-relink-type-confirm]').hidden) form.elements.confirmType.checked = true;
+        form.elements.confirmType.dispatchEvent(new Event('change', { bubbles: true }));
+        form.requestSubmit();
+    });
+    await until(() => evaluate(() => !document.querySelector('[data-detail-sets]').hidden), 'set block redrawn after relink');
+    assert.deepEqual(await evaluate(() => ({
+        marker: window.relinkMarker,
+        state: document.querySelector('[data-detail-sets]').dataset.detailSets,
+        rows: [...document.querySelectorAll('[data-detail-sets] li')].map(row => ({
+            text: row.innerText.replace(/\s+/g, ' ').trim(),
+            links: [...row.querySelectorAll('a')].map(link => [link.getAttribute('href'), link.getAttribute('aria-current')]),
+            separators: row.querySelectorAll('.admin-detail-set-sep svg').length,
+        })),
+    })), {
+        marker: 'same-page', state: 'ready',
+        rows: [{ text: '探險系列 · Adventure series', links: [['/admin/collection/sets?set=' + root, 'location']], separators: 0 }],
+    });
+    console.log('PASS relink redraws the header set paths in place');
     await viewport(1440);
     await navigate('/admin/collection/12');
     assert.match(await evaluate(() => document.querySelector('[data-detail-sets]').innerText), /Adventure series/);

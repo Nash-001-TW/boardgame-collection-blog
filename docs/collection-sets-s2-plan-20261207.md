@@ -267,3 +267,26 @@
   - 英文 1440：「Collection set management」與英文空狀態；英文 320：標題兩行、按鈕不斷字、寬度 320／320 沒有溢出。
   - 收藏詳細頁（#265）頁首：不屬於任何套組，「所屬套組」區塊不顯示，也沒有出現「無法取得」（路徑查詢成功）。
 - 正式環境沒有套組資料，花費卡、子套組卡、成員表、底部切換面板與頁首路徑連結**無法在正式環境驗收**；這些已由本機合成資料的瀏覽器腳本驗證（§11.3）。使用者建立第一個套組後可再看一次。
+
+### 11.5 R1-12 就地更新（2026-12-07，SET-Q411，Claude 本機實作）
+
+使用者採用做法 a。
+
+| 變更 | 檔案與摘要 |
+| --- | --- |
+| 修改 | [src/lib/collection-v2-management.ts](../src/lib/collection-v2-management.ts)：`relink` 回傳新增 `setPaths`（提交後以 `loadCollectionSetPaths` 讀取；`null` 讀取失敗、`[]` 不屬於套組、測試範圍一律 `[]`；重送同一請求也回目前路徑）。原有欄位不變。 |
+| 修改 | [src/components/admin/CollectionDetailHeader.astro](../src/components/admin/CollectionDetailHeader.astro)：有讀路徑的頁面一律輸出「所屬套組」區塊，不屬於套組時 `hidden`；加上分隔符號樣板，供前端重畫。 |
+| 修改 | [src/lib/collection-relink-controller.ts](../src/lib/collection-relink-controller.ts)：成功後依 `result.setPaths` 就地重畫（名稱只用 `textContent`），不重新載入。 |
+| 修改 | [tests/collection-sets.test.ts](../tests/collection-sets.test.ts)：新增「換遊戲回傳新遊戲的套組路徑、重送也一樣」；[tests/collection-game-relink.test.ts](../tests/collection-game-relink.test.ts)：測試範圍回 `[]`。 |
+| 修改 | [tests/collection-sets-browser.mjs](../tests/collection-sets-browser.mjs)：頁首頁面載入真正的換遊戲 controller；沒有套組時區塊隱藏；實際換遊戲後同一頁面直接顯示新路徑與連結。 |
+
+**介面契約**：API 只新增欄位；呼叫端只有換遊戲彈出視窗的 controller（收藏基本資料頁與其他分頁共用）。換遊戲多一次路徑查詢（逐套組探查索引，51 個套組約 57 列）。沒有 Migration。
+
+**驗證**
+- `collection-sets.test.ts`、`collection-game-relink.test.ts`：9 項通過。
+- `tests/collection-sets-browser.mjs`：全部 PASS，含新項目「relink redraws the header set paths in place」。
+- `npm run astro -- check`：0 錯誤、0 警告。
+- `tests/admin-collection-detail-browser.mjs`（一般模式）：74 項通過。
+- Node 全量 836 項：第二次 835 通過、1 項失敗（`public-read-budget.test.ts`，本機連線 `ECONNRESET`）；該檔單獨重跑通過。第一次另有 `notbgg-link.test.ts` 一項失敗，單獨重跑也通過。兩者只涉及公開頁與 NotBGG 連結，與本次修改無關，屬並行時的不穩定。
+- **既有問題（非本次造成）**：`admin-collection-detail-browser.mjs --relink` 在第 363 行失敗（送出換遊戲請求等待中按 Esc，彈出視窗沒有保持開啟）。以已提交版本 `06fcca9` 在暫時工作區重跑，同一行同樣失敗，已確認為既有問題，另案處理。
+- 2026-12-07 使用者確認後本機提交。尚未做：推送部署、正式驗收。

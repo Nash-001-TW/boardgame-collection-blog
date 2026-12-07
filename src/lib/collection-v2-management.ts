@@ -7,6 +7,7 @@ import { publicMetadataRegistry, publicStaticMetadataSql, publicBggMetadataSql, 
 import { safeImage } from './notbgg-public';
 import { componentPhotoKey } from './collection-cover';
 import { readSyncedBggGame, searchSyncedBggGames } from './bgg-d1-catalog';
+import { loadCollectionSetPaths } from './collection-sets';
 export class CollectionWriteError extends Error { constructor(public code:string){super(code);} }
 export type CollectionScope='production'|'test';
 export const collectionStatuses=['owned','preordered','wishlist','not_owned','sold','gifted_away','unknown'] as const;
@@ -592,6 +593,10 @@ export class CollectionV2Writer {
   const result = async (committedRevision: number, replayed: boolean) => ({
    collectionId: id, revision: committedRevision, replayed,
    header: await readCollectionHeader(this.db, id, scope) ?? null,
+   // SET-Q411 (R1-12): set membership follows the game identity, so a relink can change the
+   // collection's sets. Read after the commit so the header block can be redrawn in place;
+   // null means the read failed (the relink itself already succeeded) and [] means no set.
+   setPaths: await loadCollectionSetPaths(this.db, id, scope),
   });
   const prior = await replay();
   if (prior !== null) return result(prior, true);

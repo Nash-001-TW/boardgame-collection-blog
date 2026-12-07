@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { loadCollectionSetPaths, readCollectionSetPaths, readCollectionSets, SetMemberElsewhere, writeCollectionSet } from '../src/lib/collection-sets';
 import { handleCollectionSetsRequest } from '../src/lib/collection-sets-api';
+import { CollectionV2Writer } from '../src/lib/collection-v2-management';
+import { formatNotBggId } from '../src/lib/game-identity';
 import { accessFixture } from './helpers/notbgg-access-fixture';
 import { isolatedNotBggD1, migrateIsolatedD1 } from './helpers/notbgg-local-d1';
 import { sleeveWorkflowFixture } from './helpers/sleeve-workflow-fixture';
@@ -198,6 +200,35 @@ test('S2-04 set paths for the collection header', async () => {
             assert.equal(await loadCollectionSetPaths(broken, 1, 'production'), null);
             assert.deepEqual(calls, [['Collection set paths unavailable', 'TypeError']]);
         } finally { console.error = original; }
+    } finally { sqlite.close(); }
+});
+
+test('SET-Q411 R1-12 relink returns the set paths of the new game identity', async () => {
+    const { db, sqlite, bggId } = await sleeveWorkflowFixture();
+    try {
+        sqlite.exec(`INSERT INTO v2_collection_sets(id,parent_set_id,depth,name) VALUES (1,NULL,1,'Old series'),(2,NULL,1,'New series'),(3,2,2,'Chapter');
+            INSERT INTO v2_collection_set_members(set_id,bgg_id) VALUES(1,${bggId});
+            BEGIN;
+            INSERT INTO v2_games(id,bgg_id,primary_name) VALUES(30,NULL,'NotBGG');
+            INSERT INTO notbgg_ids(seq,request_key,request_hash) VALUES(7,'fixture','fixture');
+            INSERT INTO notbgg_games(seq,game_id,name,type) VALUES(7,30,'NotBGG game','boardgame');
+            INSERT INTO notbgg_game_revisions(seq,revision,snapshot_json,actor) VALUES(7,1,'{}','fixture');
+            COMMIT;
+            INSERT INTO v2_collection_set_members(set_id,notbgg_seq) VALUES(3,7)`);
+        const writer = new CollectionV2Writer(db);
+        const current = await writer.get(1, 'production');
+        assert.ok(current);
+        assert.deepEqual(await readCollectionSetPaths(db, 1), [[{ id: 1, name: 'Old series' }]]);
+        const ref = { source: 'notbgg', notBggId: formatNotBggId(7) } as const;
+        const context = { actor: 'fixture-actor', scope: 'production', revision: current.revision,
+            idempotencyKey: 'relink-sets-0001', renameToGame: false, confirmTypeChange: current.item_type !== 'base' } as const;
+        const result = await writer.relink(1, ref, context);
+        const expected = [[{ id: 2, name: 'New series' }, { id: 3, name: 'Chapter' }]];
+        assert.deepEqual(result.setPaths, expected);
+        // A replay of the same request reports the current paths as well.
+        const replay = await writer.relink(1, ref, context);
+        assert.equal(replay.replayed, true);
+        assert.deepEqual(replay.setPaths, expected);
     } finally { sqlite.close(); }
 });
 

@@ -76,17 +76,20 @@ const sourceHref = source ? prefix + (source[1] === 'BGG' ? '/games/bgg-' : '/ga
       <p role="alert">{error ?? t('無法取得收藏頁首。','Collection header unavailable.')}</p>
     </div>
   )}
-  {/* SET-Q410 R1-09: one row per path; every level links to its set. */}
-  {header && (setPaths === null ? <section class="admin-detail-sets" data-detail-sets="unavailable">
-      <h2><AdminIcon name="collection" size={16} />{t('所屬套組','Sets')}</h2><p>{t('無法取得','Unavailable')}</p></section>
-    : setPaths && setPaths.length > 0 && <section class="admin-detail-sets" data-detail-sets>
-      <h2><AdminIcon name="collection" size={16} />{t('所屬套組','Sets')}</h2>
-      <ul>{setPaths.map(path => <li class="admin-detail-set-path">
-        {path.map((step, position) => <>{position > 0 && <span class="admin-detail-set-sep" aria-hidden="true"><AdminIcon name="chevron-right" size={14} /></span>}
-          <a href={'/admin/collection/sets?' + new URLSearchParams({set: String(step.id), ...(lang === 'en' ? {lang} : {})})}
-            aria-current={position === path.length - 1 ? 'location' : undefined}>{step.name}</a></>)}
-      </li>)}</ul>
-    </section>)}
+  {/* SET-Q410 R1-09: one row per path; every level links to its set.
+      SET-Q411 (R1-12): the block is always present when paths were read, hidden while the
+      collection is in no set, so a relink can redraw it in place from the API response. */}
+  {header && setPaths !== undefined && <section class="admin-detail-sets"
+      data-detail-sets={setPaths === null ? 'unavailable' : 'ready'} hidden={setPaths !== null && setPaths.length === 0}>
+    <h2><AdminIcon name="collection" size={16} />{t('所屬套組','Sets')}</h2>
+    <p data-detail-sets-unavailable hidden={setPaths !== null}>{t('無法取得','Unavailable')}</p>
+    <ul data-detail-set-list>{(setPaths ?? []).map(path => <li class="admin-detail-set-path">
+      {path.map((step, position) => <>{position > 0 && <span class="admin-detail-set-sep" aria-hidden="true"><AdminIcon name="chevron-right" size={14} /></span>}
+        <a href={'/admin/collection/sets?' + new URLSearchParams({set: String(step.id), ...(lang === 'en' ? {lang} : {})})}
+          aria-current={position === path.length - 1 ? 'location' : undefined}>{step.name}</a></>)}
+    </li>)}</ul>
+    <template data-detail-set-sep><span class="admin-detail-set-sep" aria-hidden="true"><AdminIcon name="chevron-right" size={14} /></span></template>
+  </section>}
   {canRelink && <>
     <p data-relink-success role="status"></p>
     <dialog class="admin-kit-dialog collection-relink" data-relink id="collection-relink-dialog" aria-labelledby="collection-relink-title">

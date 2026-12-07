@@ -2,6 +2,7 @@ import { deserializeGameRef, gameCatalogKey } from './game-identity';
 import { collectionItemTypeLabel } from './collection-item-types';
 import { collectionCover, renderCollectionCover } from './collection-cover';
 import type { CollectionV2Writer } from './collection-v2-management';
+import type { CollectionSetPath } from './collection-sets';
 
 type Preview = Awaited<ReturnType<CollectionV2Writer['previewRelink']>>;
 type RelinkResult = Awaited<ReturnType<CollectionV2Writer['relink']>>;
@@ -37,6 +38,30 @@ export function initializeCollectionRelink(root: HTMLElement, editor?: BasicEdit
  const path = (suffix: string) => '/api/admin/collection' + suffix + '?scope=' + scope;
  const relinkUrl = (action: string) => path('/' + id) + '&action=' + action;
  const typeLabel = (type: string) => collectionItemTypeLabel(type, en);
+ // SET-Q411 (R1-12): redraw the "Sets" block from the relink response. Names go through
+ // textContent only. undefined = the page never read paths (no block to update).
+ const renderSetPaths = (paths: CollectionSetPath[] | null | undefined) => {
+  const block = root.querySelector<HTMLElement>('[data-detail-sets]');
+  if (!block || paths === undefined) return;
+  const list = block.querySelector<HTMLUListElement>('[data-detail-set-list]')!;
+  const separator = block.querySelector<HTMLTemplateElement>('[data-detail-set-sep]')!;
+  block.dataset.detailSets = paths === null ? 'unavailable' : 'ready';
+  block.querySelector<HTMLElement>('[data-detail-sets-unavailable]')!.hidden = paths !== null;
+  list.replaceChildren(...(paths ?? []).map(steps => {
+   const row = document.createElement('li');
+   row.className = 'admin-detail-set-path';
+   steps.forEach((step, position) => {
+    if (position > 0) row.appendChild(separator.content.cloneNode(true));
+    const link = document.createElement('a');
+    link.href = '/admin/collection/sets?' + new URLSearchParams({set: String(step.id), ...(en ? {lang: 'en'} : {})});
+    link.textContent = step.name;
+    if (position === steps.length - 1) link.setAttribute('aria-current', 'location');
+    row.appendChild(link);
+   });
+   return row;
+  }));
+  block.hidden = paths !== null && paths.length === 0;
+ };
  const gameChange = (data: Preview) =>
   (data.current.name ?? t('缺少對應遊戲','Missing linked game')) + ' → ' + data.target.name;
  const stale = () => t('收藏已變更，請重新載入最新資料後再試。','The collection changed. Reload the latest data and try again.');
@@ -239,6 +264,7 @@ export function initializeCollectionRelink(root: HTMLElement, editor?: BasicEdit
    if (type) type.textContent = typeLabel(header?.item_type ?? data.target.itemType);
    const cover = find<HTMLElement>('.admin-detail-cover');
    if (cover) renderCollectionCover(cover, collectionCover(header, en));
+   renderSetPaths(result.setPaths);
    editor?.onSuccess(result, displayName, body.renameToGame, sourceId);
    relinkSearch.reset();
    clearPreview();

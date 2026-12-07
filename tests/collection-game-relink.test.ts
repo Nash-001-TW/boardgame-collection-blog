@@ -178,6 +178,8 @@ test('local D1 relink shares the revision gate with field edits and rolls back t
   });
   assert.equal(successful.revision,2);
   assert.equal(successful.header?.display_name,'Target');
+  // Test-scope records never read set paths (SET-Q405).
+  assert.deepEqual(successful.setPaths,[]);
   assert.equal((await writer.relinkHistory(1,'test')).length,1);
  } finally {
   await local.dispose();
