@@ -330,7 +330,9 @@ html:has(.shell-drawer[open]) { overflow: hidden; }
 }
 .admin-r02 :is(.admin-r02-tabs, .admin-r02-pagination) [aria-current="page"]:hover { background: var(--brand-purple-strong); }
 .admin-r02-count { background: var(--brand-purple-soft); color: var(--brand-purple-strong); border-radius: var(--radius-pill);
-  padding: 0 var(--space-2); font-variant-numeric: tabular-nums; }
+  padding: 0 var(--space-2); font-variant-numeric: tabular-nums;
+  /* Production counts reach three digits (266): never split a count across lines. */
+  white-space: nowrap; flex: none; }
 .admin-page .admin-r02-filters label { display: grid; gap: var(--space-1); min-width: 0; margin: 0; }
 .admin-r02-filters :is(input, select) { min-height: 44px; max-width: 100%; }
 .admin-app .admin-r02-filters :is(input, select) { margin-block: 0; }
@@ -585,4 +587,8 @@ html:has(.shell-drawer[open]) { overflow: hidden; }
   }
   .admin-r02-settings { margin: 0 0 var(--space-1); color: var(--ink-muted); font: var(--text-small); }
   .admin-r02-filters, .admin-r02-search { margin-block-end: var(--space-2); }
+}
+
+@media (width < 768px) {
+  .admin-app .admin-r02-tabs > a { padding-inline: var(--space-2); gap: var(--space-1); word-break: keep-all; }
 }

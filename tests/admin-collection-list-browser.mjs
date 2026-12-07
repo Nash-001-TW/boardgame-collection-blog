@@ -228,6 +228,19 @@ try {
         label: '篩選（2）', sameRow: true, searchRow: true, settings: '逐筆收藏・最後更新・每頁 20 筆',
     });
     assert.match(await evaluate(() => document.querySelector('[data-r02-chips]').textContent), /副本 · 缺副本/);
+    // Production counts reach three digits (266 on 2026-12-07); a count must never split across lines.
+    const longCountTabs = () => evaluate(() => {
+        const counts = [...document.querySelectorAll('.admin-r02-tabs [data-count]')];
+        const saved = counts.map(count => count.innerHTML);
+        counts.forEach(count => { count.textContent = '9999'; });
+        const result = [...document.querySelectorAll('.admin-r02-tabs > a')].map(tab => {
+            const count = tab.querySelector('[data-count]').getBoundingClientRect();
+            return { single: count.height <= 30, fits: tab.scrollWidth <= tab.clientWidth };
+        });
+        counts.forEach((count, index) => { count.innerHTML = saved[index]; });
+        return result.every(tab => tab.single && tab.fits);
+    });
+    assert.ok(await longCountTabs(), 'zh-TW 375 tab counts stay on one line');
     await capture('wb50r2-collection-zh-375');
     await evaluate(() => document.querySelector('[data-r02-mobile-filters]').focus());
     await key('Enter', 13);
@@ -272,6 +285,7 @@ try {
     await open('?lang=en&copies=missing&archive=active&scope=production');
     assert.equal((await optionState()).label, 'Filters (2)');
     assert.equal((await optionState()).settings, 'Individual records · Last updated · 20 per page');
+    assert.ok(await longCountTabs(), 'en 375 tab counts stay on one line');
     await capture('wb50r2-collection-en-375');
     await resize(1280);
     await open(missingHref.slice(missingHref.indexOf('?')));
