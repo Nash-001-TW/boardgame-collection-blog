@@ -11,13 +11,13 @@ import { sqliteD1 } from './helpers/sqlite-d1.ts';
 const languages = [
     {
         lang: 'zh-TW', suffix: '',
-        headings: ['管理工作台', '快捷操作', '收藏與資料概況', '待辦'],
+        headings: ['管理工作台', '快捷操作', '收藏概況', '待辦'],
         unavailable: '無法取得', sources: ['BGG 資料', 'NotBGG 資料'],
         purchase: '已記錄採購成本', sleeve: '卡套狀況', components: '組件狀況',
     },
     {
         lang: 'en', suffix: '?lang=en',
-        headings: ['Management Dashboard', 'Quick actions', 'Collection and data overview', 'To-do'],
+        headings: ['Management Dashboard', 'Quick actions', 'Collection overview', 'To-do'],
         unavailable: 'Unavailable', sources: ['BGG records', 'NotBGG records'],
         purchase: 'Recorded purchase costs', sleeve: 'Sleeve status', components: 'Component status',
     },
@@ -129,19 +129,24 @@ test('R01 keeps both languages usable with real missing tables after migration 0
         assert.equal(response.status, 200, lang);
         const html = await response.text();
         const overview = section(html, 'dashboard-overview');
+        const details = html.slice(html.indexOf('<details class="dashboard-details'));
         for (const label of sources) {
-            const row = overview.match(new RegExp('<dt\\b[^>]*>' + label + '</dt>\\s*<dd\\b[^>]*>([\\s\\S]*?)</dd>'));
+            const row = details.match(new RegExp('<dt\\b[^>]*>' + label + '</dt>\\s*<dd\\b[^>]*>([\\s\\S]*?)</dd>'));
             assert.ok(row?.[1].includes(unavailable), lang + ': ' + label);
         }
-        assert.ok(card(overview, purchase).includes(unavailable), lang + ': ' + purchase);
+        assert.ok(card(details, purchase).includes(unavailable), lang + ': ' + purchase);
+        for (const title of lang === 'en' ? ['Unallocated amount', 'Purchase order status'] : ['未分攤金額', '採購訂單狀態']) {
+            const block = card(details, title);
+            assert.ok(block.includes(unavailable) && block.includes('—'), lang + ': ' + title);
+        }
         assert.ok(section(html, 'workbench-maintenance').includes(unavailable), lang + ': data maintenance');
 
         // These blocks use tables already present in 0013.
         const collection = card(overview, lang === 'en' ? 'Total collections' : '收藏總數');
         assert.match(collection, /<p\b[^>]*class="[^"]*admin-kit-number[^"]*"[^>]*>\s*\d+\s*<\/p>/, lang);
-        assert.ok(card(overview, sleeve).includes(unavailable), lang + ': ' + sleeve);
+        assert.ok(card(details, sleeve).includes(unavailable), lang + ': ' + sleeve);
         {
-            const block = card(overview, components);
+            const block = card(details, components);
             assert.match(block, /<dd\b[^>]*>\s*\d+\s*<\/dd>/, lang + ': ' + components);
             assert.ok(!block.includes(unavailable), lang + ': ' + components);
         }

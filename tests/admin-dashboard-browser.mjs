@@ -48,6 +48,10 @@ try {
     const token = await auth.token();
     const bindings = { ...auth.bindings, DB: fixtures.normal.db };
     const renderPage = await dashboardPreview(bindings);
+    const baselineThemePath = process.env.WB50R2_BASELINE_THEME;
+    const renderKit = baselineThemePath && await dashboardPreview(bindings, { dev: true });
+    const currentTheme = baselineThemePath && await readFile('src/styles/admin-theme.css', 'utf8');
+    const baselineTheme = baselineThemePath && await readFile(baselineThemePath, 'utf8');
     server = createServer(async (req, res) => {
         try {
             const url = new URL(req.url, 'http://' + req.headers.host);
@@ -60,9 +64,15 @@ try {
             bindings.DB = fixtures[scenario].db;
             const headers = new Headers(req.headers);
             headers.set('Cf-Access-Jwt-Assertion', token);
-            const rendered = await renderPage(new Request(url, { headers }));
+            const isKit = url.pathname === '/dev/ui-kit' && renderKit;
+            const rendered = await (isKit || renderPage)(new Request(url, { headers }));
+            let html = await rendered.text();
+            if (isKit && url.searchParams.get('baseline') === '1') {
+                assert.ok(html.includes(currentTheme), 'The preview must contain the source stylesheet');
+                html = html.replace(currentTheme, () => baselineTheme);
+            }
             res.writeHead(rendered.status, { 'Content-Type': 'text/html; charset=utf-8' });
-            res.end(await rendered.text());
+            res.end(html);
         } catch (error) {
             res.writeHead(500).end(String(error));
         }
@@ -133,11 +143,11 @@ try {
     };
 
     const pass = label => console.log('PASS ' + ++checks + ' ' + label);
-    const capture = async name => {
+    const capture = async (name, viewport = false) => {
         const { cssContentSize } = await cdp('Page.getLayoutMetrics');
         const { data } = await cdp('Page.captureScreenshot', {
-            format: 'png', captureBeyondViewport: true,
-            clip: { x: 0, y: 0, width: cssContentSize.width, height: cssContentSize.height, scale: 1 },
+            format: 'png', captureBeyondViewport: !viewport,
+            ...(!viewport && {clip: { x: 0, y: 0, width: cssContentSize.width, height: cssContentSize.height, scale: 1 }}),
         });
         await writeFile(join(screenshots, name + '.png'), Buffer.from(data, 'base64'));
     };
@@ -146,6 +156,40 @@ try {
         await checkSleeveShortage({ cdp, navigate, evaluate, until, pass, capture });
         console.log(checks + ' shortage browser checks passed.');
     } else {
+    if (renderKit) {
+        const waitForKitImages = () => evaluate(async () => {
+            const images = [...document.querySelectorAll('main img')];
+            for (const image of images) image.loading = 'eager';
+            await Promise.all(images.map(image => image.decode()));
+            await document.fonts.ready;
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            return Boolean(document.querySelector('main .admin-kit-stat'));
+        });
+        for (const [width, height] of [[1280, 900], [375, 812]]) {
+            await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+            const before = 'wb50r2-ui-kit-before-' + width;
+            const after = 'wb50r2-ui-kit-after-' + width;
+            await navigate('/dev/ui-kit?baseline=1');
+            assert.ok(await waitForKitImages());
+            await capture(before, true);
+            // Keep the same DOM, focus and viewport while changing only the source stylesheet.
+            assert.ok(await evaluate((baseline, current) => {
+                const normalize = text => text.replaceAll('\r\n', '\n');
+                const before = normalize(baseline);
+                const style = [...document.querySelectorAll('style')].find(element => element.textContent.includes(before));
+                if (!style) return false;
+                style.textContent = style.textContent.replace(before, () => normalize(current));
+                return true;
+            }, baselineTheme, currentTheme));
+            assert.ok(await waitForKitImages());
+            await capture(after, true);
+            const baselineImage = await readFile(join(screenshots, before + '.png'));
+            const currentImage = await readFile(join(screenshots, after + '.png'));
+            assert.ok(baselineImage.equals(currentImage), 'UI kit screenshots differ at ' + width);
+        }
+        pass('R2-01 UI kit desktop and mobile screenshots match');
+    }
+
     const inspect = () => evaluate(async () => {
         const images = [...document.querySelectorAll('main img, .shell-banner')];
         for (const image of images) image.loading = 'eager';
@@ -175,14 +219,14 @@ try {
         };
     });
 
-    for (const [width, tiles, stats] of [[1440, 5, 4], [768, 3, 2], [375, 2, 2]]) {
+    for (const [width, tiles, stats] of [[1440, 5, 4], [768, 3, 4], [375, 2, 2]]) {
         await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
         await navigate('/admin');
         const result = await inspect();
         assert.equal(result.status, 200);
         assert.deepEqual([result.width, result.tiles, result.stats], [width, tiles, stats]);
-        assert.deepEqual(result.panels, width === 375 ? [1, 1] : [3, 3]);
-        assert.deepEqual(result.headings, ['管理工作台', '快捷操作', '收藏與資料概況', '待辦']);
+        assert.deepEqual(result.panels, width === 375 ? [1] : [3]);
+        assert.deepEqual(result.headings, ['管理工作台', '快捷操作', '收藏概況', '待辦']);
         assert.deepEqual(result.actions, ['/admin/collection/new', '/admin/collection', '/admin/purchases', '/admin/sleeves', '/admin/bgg']);
         assert.deepEqual(result.counts, ['3', '2', '1', '1']);
         assert.equal(result.alert, '');
@@ -206,6 +250,56 @@ try {
     assert.ok(await evaluate(() => document.querySelector('[aria-labelledby=workbench-maintenance] a').getAttribute('href') === '/admin/bgg?state=failed'));
     await evaluate(() => { for (const details of document.querySelectorAll('main details')) details.open = true; });
     await capture('r01-warnings');
+    assert.match(result.text, /超額分攤/);
+    assert.match(result.text, /僅含採購分攤。歷史價格與維修費不計入，也不代表估值。/);
+    assert.ok(await evaluate(() => {
+        const details = document.querySelector('.dashboard-details');
+        const panels = [...details.querySelectorAll('.purchase-panel')];
+        const activeValues = panels[0].querySelector('dd');
+        const rows = panels.flatMap(panel => [...panel.querySelectorAll('dl > div')]);
+        const statusRow = details.querySelector('.dashboard-panel-column:last-child dl > div');
+        return panels.length === 3 && activeValues.children.length >= 2
+            && rows.every(row => row.firstElementChild.getBoundingClientRect().right <= row.lastElementChild.getBoundingClientRect().left
+                && getComputedStyle(row).borderBottomWidth === getComputedStyle(statusRow).borderBottomWidth
+                && getComputedStyle(row).paddingBlock === getComputedStyle(statusRow).paddingBlock);
+    }));
+    await cdp('Emulation.setDeviceMetricsOverride', { width:1280, height:900, deviceScaleFactor:1, mobile:false });
+    await navigate('/admin?fixture=warning');
+    assert.ok(await evaluate(() => {
+        const [left, middle, right] = document.querySelectorAll('.dashboard-panel-column');
+        const height = node => node.getBoundingClientRect().height;
+        const baseline = [...middle.children, ...right.children].map(height);
+        const before = height(left.firstElementChild);
+        left.querySelectorAll('details').forEach(details => { details.open = true; });
+        return height(left.firstElementChild) > before
+            && [...middle.children, ...right.children].every((card, i) => height(card) === baseline[i]);
+    }));
+    await evaluate(() => document.querySelector('.dashboard-details').scrollIntoView());
+    await capture('wb50r2-purchases-zh-1280', true);
+    const detailOrder = ['已記錄採購成本', '未分攤金額', '採購訂單狀態', '卡套狀況', '組件狀況', '遊戲資料來源'];
+    const headingsInReadingOrder = () => evaluate(() => [...document.querySelectorAll('.dashboard-panel-column h3')]
+        .map(heading => heading.textContent.trim()));
+    assert.deepEqual(await headingsInReadingOrder(), detailOrder);
+    const focusableCount = await evaluate(() => {
+        const details = document.querySelector('.dashboard-details');
+        details.querySelector(':scope > summary').focus();
+        return details.querySelectorAll('article :is(a[href], summary)').length;
+    });
+    for (let index = 0; index < focusableCount; index++) {
+        for (const type of ['rawKeyDown', 'keyUp']) {
+            await cdp('Input.dispatchKeyEvent', { type, key:'Tab', code:'Tab', windowsVirtualKeyCode:9 });
+        }
+        assert.ok(await evaluate(i => document.activeElement ===
+            document.querySelectorAll('.dashboard-details article :is(a[href], summary)')[i], index));
+    }
+    await cdp('Emulation.setDeviceMetricsOverride', { width:375, height:812, deviceScaleFactor:1, mobile:false });
+    assert.deepEqual(await headingsInReadingOrder(), detailOrder);
+    assert.ok(await evaluate(() => {
+        const cards = [...document.querySelectorAll('.dashboard-panel-column article')]
+            .map(card => card.getBoundingClientRect());
+        return cards.every((card, i) => card.left === cards[0].left && (!i || card.top > cards[i - 1].bottom));
+    }));
+    await cdp('Emulation.setDeviceMetricsOverride', { width:1440, height:900, deviceScaleFactor:1, mobile:false });
     pass('BGG maintenance link, both R10 warning categories and order links');
 
     await navigate('/admin?fixture=empty');
@@ -229,12 +323,12 @@ try {
     await navigate('/admin?lang=en');
     result = await inspect();
     assert.equal(result.lang, 'en');
-    assert.deepEqual(result.headings, ['Management Dashboard', 'Quick actions', 'Collection and data overview', 'To-do']);
+    assert.deepEqual(result.headings, ['Management Dashboard', 'Quick actions', 'Collection overview', 'To-do']);
     assert.ok(result.actions.every(href => href.endsWith('?lang=en')));
     await capture('r01-en');
     pass('English content and language-preserving links');
 
-    console.log(checks + ' browser checks passed; 7 synthetic screenshots saved.');
+    console.log(checks + ' browser checks passed.');
     }
 } finally {
     ws?.close();

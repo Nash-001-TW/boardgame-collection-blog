@@ -192,6 +192,92 @@ try {
         await cdp('Input.dispatchKeyEvent', {type:'keyUp', ...params});
     };
 
+    await cdp('Emulation.setDeviceMetricsOverride', {width:375, height:812, deviceScaleFactor:1, mobile:false});
+    await navigate('/admin?lang=zh-TW');
+    const missingHref = await evaluate(() => document.querySelector('#workbench-collections').closest('section').querySelector('a[href*="copies=missing"]').getAttribute('href'));
+    await evaluate(() => document.querySelector('#workbench-collections').closest('section').querySelector('a[href*="copies=missing"]').click());
+    await until(() => evaluate(url => location.pathname + location.search === url, missingHref), 'workbench missing copies link');
+    await ready();
+    console.log('R2 collection', await evaluate(() => document.querySelector('tr[data-collection-id]').getBoundingClientRect().top + scrollY));
+    if (process.env.WB50R1_MEASURE_ONLY === '1') process.exitCode = 0;
+    else {
+    const resize = width => cdp('Emulation.setDeviceMetricsOverride', {
+        width, height: width < 768 ? 812 : 900, deviceScaleFactor:1, mobile:false,
+    });
+    const optionState = () => evaluate(() => {
+        const form = document.querySelector('.admin-r02-filters');
+        const players = form.elements.players;
+        const filter = form.querySelector('[data-r02-mobile-filters]');
+        const sort = form.querySelector('[data-r02-sort-toggle]');
+        const names = [...form.querySelectorAll('[name]')].map(field => field.name);
+        const search = form.elements.q.getBoundingClientRect();
+        const submit = form.querySelector('[type=submit]').getBoundingClientRect();
+        return {
+            uniqueNames: new Set(names).size === names.length,
+            filtersOpen: filter.getAttribute('aria-expanded') === 'true',
+            sortOpen: sort.getAttribute('aria-expanded') === 'true',
+            playersInside: document.querySelector('#collection-advanced-fields').contains(players),
+            label: filter.textContent.trim(),
+            sameRow: filter.getBoundingClientRect().top === sort.getBoundingClientRect().top,
+            searchRow: search.bottom === submit.bottom && search.right < submit.left,
+            settings: document.querySelector('[data-r02-settings]').textContent,
+        };
+    });
+    assert.deepEqual(await optionState(), {
+        uniqueNames: true, filtersOpen: false, sortOpen: false, playersInside: true,
+        label: '篩選（2）', sameRow: true, searchRow: true, settings: '逐筆收藏・最後更新・每頁 20 筆',
+    });
+    assert.match(await evaluate(() => document.querySelector('[data-r02-chips]').textContent), /副本 · 缺副本/);
+    await capture('wb50r2-collection-zh-375');
+    await evaluate(() => document.querySelector('[data-r02-mobile-filters]').focus());
+    await key('Enter', 13);
+    assert.equal((await optionState()).filtersOpen, true);
+    await evaluate(() => document.querySelector('[data-r02-sort-toggle]').click());
+    await resize(1280);
+    await until(() => evaluate(() => document.querySelector('.admin-r02-search details').open), 'open desktop filters');
+    assert.ok(await evaluate(() => document.querySelector('[name=view]').closest('label').parentElement.matches('.admin-r02-toolbar')));
+    await resize(375);
+    await until(async () => (await optionState()).playersInside, 'restore mobile fields');
+    assert.equal((await optionState()).filtersOpen, true);
+    assert.equal((await optionState()).sortOpen, true);
+    await resize(1280);
+    await until(() => evaluate(() => !document.querySelector('.admin-r02-search details').hidden), 'desktop filters visible');
+    await evaluate(() => document.querySelector('.admin-r02-search summary').click());
+    await resize(375);
+    await until(async () => (await optionState()).playersInside, 'mobile filters restored');
+    assert.equal((await optionState()).filtersOpen, false);
+    await evaluate(() => document.querySelector('[data-r02-sort-toggle]').click());
+    await resize(1280);
+    await until(() => evaluate(() => !document.querySelector('.admin-r02-search details').hidden), 'desktop filters visible again');
+    assert.equal(await evaluate(() => document.querySelector('.admin-r02-search details').open), false);
+    await resize(375);
+    await until(async () => (await optionState()).playersInside, 'mobile sort restored');
+    assert.equal((await optionState()).sortOpen, false);
+
+    await evaluate(() => document.querySelector('[data-r02-sort-toggle]').click());
+    await capture('wb50r2-collection-zh-375-sort');
+    for (const [name, value] of [['sort', 'name'], ['view', 'grouped'], ['limit', '50'], ['players', '4']]) {
+        await evaluate(([name, value]) => {
+            const toggle = document.querySelector(name === 'players' ? '[data-r02-mobile-filters]' : '[data-r02-sort-toggle]');
+            if (toggle.getAttribute('aria-expanded') === 'false') toggle.click();
+            const field = document.querySelector('[name=' + name + ']');
+            field.value = value;
+            field.dispatchEvent(new Event('change', { bubbles: true }));
+        }, [name, value]);
+        await until(() => evaluate(([name, value]) => new URL(location.href).searchParams.get(name) === value, [name, value]), name + ' URL');
+        await ready();
+    }
+    assert.equal((await optionState()).label, '篩選（3）');
+    assert.equal((await optionState()).settings, '依遊戲分組・遊戲名稱・每頁 50 筆');
+    await open('?lang=en&copies=missing&archive=active&scope=production');
+    assert.equal((await optionState()).label, 'Filters (2)');
+    assert.equal((await optionState()).settings, 'Individual records · Last updated · 20 per page');
+    await capture('wb50r2-collection-en-375');
+    await resize(1280);
+    await open(missingHref.slice(missingHref.indexOf('?')));
+    assert.ok(await evaluate(() => document.querySelector('.admin-r02-search details').open));
+    await capture('wb50r2-collection-zh-1280');
+    pass('R2-05/06 mobile controls, unique fields, settings, navigation and resize persistence');
     for (const width of [1440, 768, 375]) {
         await cdp('Emulation.setDeviceMetricsOverride', {width, height:900, deviceScaleFactor:1, mobile:false});
         await open('');
@@ -401,7 +487,28 @@ try {
     for (const [selector, ratio] of contrast) assert.ok(ratio >= 4.5, selector + ' contrast ' + ratio);
     pass('WCAG AA contrast ' + contrast.length + '/' + contrast.length + ', minimum ' + Math.min(...contrast.map(([,ratio]) => ratio)).toFixed(2) + ':1');
 
-    console.log(checks + ' browser checks passed; 11 synthetic screenshots saved.');
+    await open('?archive=active&scope=production');
+    await evaluate(() => {
+        const control = document.querySelector('select[name=copies]');
+        control.closest('details').open = true;
+        control.value = 'missing';
+        control.dispatchEvent(new Event('change', {bubbles:true}));
+    });
+    await until(() => evaluate(() => new URL(location.href).searchParams.get('copies') === 'missing'), 'missing copies URL');
+    await ready();
+    assert.ok(await evaluate(() => document.querySelector('[data-r02-chips]').textContent.includes('缺副本')));
+    assert.ok((await rows()).length > 0);
+    for (const width of [1280, 375]) {
+        await cdp('Emulation.setDeviceMetricsOverride', {width, height:900, deviceScaleFactor:1, mobile:false});
+        await assertWidth(width);
+        await capture('wb50-collection-zh-'+width);
+    }
+    await evaluate(() => document.querySelector('[data-clear]').click());
+    await until(() => evaluate(() => !new URL(location.href).searchParams.has('copies')), 'cleared copies URL');
+    await ready();
+    pass('B05 copies filter URL, chip and clear all');
+    console.log(checks + ' browser checks passed.');
+    }
 } finally {
     ws?.close();
     browser?.kill();

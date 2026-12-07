@@ -41,10 +41,11 @@ export async function handleCollectionAdminRequest(request:Request,bindings:NotB
    }
    const after=Number(url.searchParams.get('after')??0),limit=Number(url.searchParams.get('limit')??20);
    const view=url.searchParams.get('view');
-   if(url.searchParams.has('page'))return ok(await repo.listNumbered(s,{
+   const copies=url.searchParams.get('copies');
+   if(url.searchParams.has('page') || copies)return ok(await repo.listNumbered(s,{
     view:view??'records',limit,query:url.searchParams.get('q')??'',source:url.searchParams.get('source'),
     status:url.searchParams.get('status'),archive:url.searchParams.get('archive'),wishlist:url.searchParams.get('wishlist'),
-    page:Number(url.searchParams.get('page')),sort:url.searchParams.get('sort')??'updated',
+    copies,page:Number(url.searchParams.get('page')??1),sort:url.searchParams.get('sort')??'updated',
     tab:url.searchParams.get('tab')??'all',
     players:url.searchParams.has('players')?Number(url.searchParams.get('players')):null,
    }));

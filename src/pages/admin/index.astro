@@ -39,7 +39,7 @@ const sleeveHref = (status: string) => href('/admin/sleeves', { view: 'sizes', s
 const shortageLabel = t('庫存不足', 'Stock shortages');
 const incompleteLabel = t('資料不完整', 'Incomplete data');
 const purchaseHref = href('/admin/purchases');
-const money = ({ currency, amount }: { currency: string; amount: number }) => {
+const money = ({ currency, amount }: { currency: string; amount: number }, showCurrency = true) => {
     if (!/^[A-Z]{3}$/.test(currency) || !Intl.supportedValuesOf('currency').includes(currency)) return null;
     const formatter = new Intl.NumberFormat(lang, { style: 'currency', currency, currencyDisplay: 'code' });
     const places = formatter.resolvedOptions().maximumFractionDigits ?? 0;
@@ -47,8 +47,9 @@ const money = ({ currency, amount }: { currency: string; amount: number }) => {
     const units = BigInt(amount);
     const scale = 10n ** BigInt(places);
     const fraction = new Intl.NumberFormat(lang, { minimumIntegerDigits: Math.max(places, 1), useGrouping: false });
-    return formatter.formatToParts(units / scale).map(part =>
-        part.type === 'fraction' ? fraction.format(units % scale) : part.value).join('');
+    return formatter.formatToParts(units / scale)
+        .filter(part => showCurrency || part.type !== 'currency')
+        .map(part => part.type === 'fraction' ? fraction.format(units % scale) : part.value).join('').trim();
 };
 const actions = [
     { href: href('/admin/collection/new'), label: t('新增收藏', 'Add collection'), icon: 'plus', tone: 'brand' },
@@ -101,6 +102,14 @@ const actionLabels = {
 };
 const progressLink = (id: number, action: Parameters<typeof collectionProgressHref>[3]) =>
     collectionProgressHref(String(id), 'production', lang, action);
+const missingCopies = workbench?.collections.missingCopies ?? 0;
+const missingCopyCount = new Intl.NumberFormat(lang).format(missingCopies);
+const missingCopiesRow = missingCopies > 0 ? {
+    title: t(`${missingCopyCount} 個收藏沒有副本`, `${missingCopyCount} collections have no copies`),
+    href: `/admin/collection?lang=${lang}&copies=missing&archive=active&scope=production`,
+    tags: [stageLabels.copy],
+    action: t('查看清單', 'View list'),
+} : undefined;
 const collectionRows = workbench?.collections.items.map(item => ({
     title: item.game_name, href: progressLink(item.collection_item_id, item.primary),
     detail: item.primary.copyId === undefined ? undefined : copyLabel(item.primary.copyId, item.copy_label),
@@ -147,8 +156,8 @@ const maintenanceRows = [
 <AdminLayout lang={lang} title={title}>
   <main class="admin-kit dashboard" id="editor-content" tabindex="-1">
     <PageHeader title={title} icon="home" description={t('日常管理、資料維護與待處理事項總覽', 'Daily administration, data maintenance, and pending work')}>
-      <span>{t('更新時間', 'Updated')} <time datetime={updated.toISOString()}>{localTime.format(updated)}</time></span>
-      <a class="admin-kit-button" data-variant="secondary" href={href('/admin')}><AdminIcon name="refresh" size={18} />{t('重新整理', 'Refresh')}</a>
+      <span class="dashboard-updated">{t('更新時間', 'Updated')} <time datetime={updated.toISOString()}>{localTime.format(updated)}</time></span>
+      <a class="admin-kit-button dashboard-refresh" data-variant="secondary" href={href('/admin')} aria-label={t('重新整理', 'Refresh')}><AdminIcon name="refresh" size={18} /><span>{t('重新整理', 'Refresh')}</span></a>
     </PageHeader>
 
     <section aria-labelledby="quick-actions">
@@ -159,53 +168,12 @@ const maintenanceRows = [
     </section>
 
     <section class="dashboard-overview" aria-labelledby="dashboard-overview">
-      <h2 id="dashboard-overview">{t('收藏與資料概況', 'Collection and data overview')}</h2>
+      <h2 id="dashboard-overview">{t('收藏概況', 'Collection overview')}</h2>
       <div class="admin-kit-grid" data-grid="stats">
         {stats.map(({ image, ...stat }, index) => <StatCard {...stat} value={stat.value ?? null}
           locale={lang} unavailableLabel={unavailable} illustration={picture(image)}
           detail={index > 0 && collection && collection.total > 0 && stat.value !== undefined
             ? percent.format(stat.value / collection.total) : undefined} />)}
-      </div>
-
-      <div class="admin-kit-grid dashboard-panels" aria-label={t('採購概況', 'Purchase overview')}>
-        <StatCard label={t('已記錄採購成本', 'Recorded purchase costs')} icon="cart" illustration={picture('fn-purchases')} locale={lang} unavailableLabel={unavailable}>
-          <dl class="purchase-values">
-            {moneyGroups.map(({ label, rows }) => <div><dt>{label}</dt><dd>
-              {!rows ? <><span aria-hidden="true">—</span><span class="admin-kit-sr">{unavailable}</span></> :
-                rows.length === 0 ? t('尚未記錄', 'Not yet recorded') : rows.map(row => <div>{money(row) ??
-                  <>{row.currency} <span aria-hidden="true">—</span><span class="admin-kit-sr">{unavailable}</span></>}</div>)}
-            </dd></div>)}
-          </dl>
-          <p>{t('僅含採購分攤。歷史價格與維修費不計入，也不代表估值。', 'Purchase allocations only. Excludes historical prices and repair costs. This is not a valuation.')}</p>
-          {warnings.map(({ label, ids, tone }) => ids?.length ? <details class="admin-kit-notice" data-tone={tone}>
-            <summary>{t(`${label} ${number.format(ids.length)} 筆`, `${label}: ${number.format(ids.length)}`)}</summary>
-            <ul>{ids.map(id => <li><a href={href('/admin/purchases', { id: String(id) })}>{t('訂單', 'Order')} #{number.format(id)}</a></li>)}</ul>
-          </details> : null)}
-          <a href={purchaseHref}>{t('查看採購清單', 'View purchases')}</a>
-        </StatCard>
-
-        <StatCard label={t('未分攤金額', 'Unallocated amount')} icon="cart" illustration={picture('fn-purchases')} locale={lang} unavailableLabel={unavailable}>
-          {!purchases ? <p><span aria-hidden="true">—</span><span class="admin-kit-sr">{unavailable}</span></p> :
-            purchases.unallocated.length === 0 ? <p>{t('無正數餘額', 'No positive balances')}</p> :
-            <ul>{purchases.unallocated.map(row => <li>{money(row) ?? <>{row.currency} <span aria-hidden="true">—</span><span class="admin-kit-sr">{unavailable}</span></>}</li>)}</ul>}
-          {purchases?.excess.length ? <div>
-            <p>{t('超額分攤', 'Overallocated')}</p>
-            <ul>{purchases.excess.map(row => <li>{money(row) ?? <>{row.currency} <span aria-hidden="true">—</span><span class="admin-kit-sr">{unavailable}</span></>} · {t(`${number.format(row.count)} 筆`, `${number.format(row.count)} orders`)}</li>)}</ul>
-          </div> : null}
-          <a href={purchaseHref}>{t('查看採購清單', 'View purchases')}</a>
-        </StatCard>
-
-        <StatCard label={t('採購訂單狀態', 'Purchase order status')} icon="clipboard-check" illustration={picture('fn-purchases')} locale={lang} unavailableLabel={unavailable}>
-          <dl class="purchase-values">
-            {[{ label: t('待處理', 'Open'), count: purchases?.open }, { label: t('已取消', 'Cancelled'), count: purchases?.cancelled }].map(({ label, count }) =>
-              <div><dt>{label}</dt><dd>{count === undefined ? <><span aria-hidden="true">—</span><span class="admin-kit-sr">{unavailable}</span></> : number.format(count)}</dd></div>)}
-          </dl>
-          <a href={purchaseHref}>{t('查看採購清單', 'View purchases')}</a>
-        </StatCard>
-      </div>
-
-      <div class="admin-kit-grid dashboard-panels">
-        {statuses.map(({ image, rows, ...status }) => <StatusListCard {...status} rows={[...rows]} illustration={picture(image)} locale={lang} unavailableLabel={unavailable} />)}
       </div>
     </section>
 
@@ -213,45 +181,187 @@ const maintenanceRows = [
       <h2 id="workbench-title">{t('待辦', 'To-do')}</h2>
       <div class="workbench-grid">
         <WorkbenchCard id="workbench-collections" title={t('收藏與副本', 'Collections and copies')}
-          icon="dice" image="fn-collection" {lang} rows={collectionRows} total={workbench?.collections.total} />
+          icon="dice" image="fn-collection" {lang} rows={collectionRows} total={workbench?.collections.total}
+          summaryRow={missingCopiesRow} summaryCount={missingCopies}
+          subtitle={missingCopiesRow && t(`缺副本 ${missingCopyCount}・其他 ${number.format(workbench?.collections.total ?? 0)}`,
+            `Missing copies ${missingCopyCount} · Other ${number.format(workbench?.collections.total ?? 0)}`)}
+          expandLabel={missingCopiesRow && t(`顯示全部其他待辦（${number.format(workbench?.collections.total ?? 0)}）`,
+            `Show all other tasks (${number.format(workbench?.collections.total ?? 0)})`)} />
         <div class="workbench-right">
           <WorkbenchCard id="workbench-deliveries" title={t('到貨與借出', 'Deliveries and loans')}
             icon="clipboard-check" image="fn-dashboard" {lang} rows={deliveryRows} total={workbench?.deliveries.total} />
-          <div class="workbench-secondary">
-            <WorkbenchCard id="workbench-purchases" title={t('採購', 'Purchases')}
-              icon="cart" image="fn-purchases" {lang} rows={purchaseRows} total={purchases ? purchaseRows.length : undefined} />
-            <WorkbenchCard id="workbench-maintenance" title={t('資料維護', 'Data maintenance')}
-              icon="database" image="fn-alerts" {lang} rows={maintenanceRows}
-              total={sync && sleeves ? maintenanceRows.length : undefined} />
-          </div>
+          <WorkbenchCard id="workbench-purchases" title={t('採購', 'Purchases')}
+            icon="cart" image="fn-purchases" {lang} rows={purchaseRows} total={purchases ? purchaseRows.length : undefined} />
+          <WorkbenchCard id="workbench-maintenance" title={t('資料維護', 'Data maintenance')}
+            icon="database" image="fn-alerts" {lang} rows={maintenanceRows}
+            total={sync && sleeves ? maintenanceRows.length : undefined} />
         </div>
       </div>
     </section>
+    <details class="dashboard-details" open>
+      <summary>{t('採購與資料管理', 'Purchases and data management')}</summary>
+      <div class="dashboard-panels">
+        <div class="dashboard-panel-column">
+          <article class="admin-kit-panel purchase-panel">
+            <h3 class="admin-kit-row"><AdminIcon name="cart" />{t('已記錄採購成本', 'Recorded purchase costs')}</h3>
+            <dl class="admin-kit-list">
+              {moneyGroups.map(({ label, rows }) => <div><dt>{label}</dt><dd>
+                {!rows ? <><span aria-hidden="true">—</span><span class="admin-kit-sr">{unavailable}</span></> :
+                  rows.length === 0 ? t('尚未記錄', 'Not yet recorded') : rows.map(row => <div>{money(row) ??
+                    <>{row.currency} <span aria-hidden="true">—</span><span class="admin-kit-sr">{unavailable}</span></>}</div>)}
+              </dd></div>)}
+            </dl>
+            <p class="purchase-note">{t('僅含採購分攤。歷史價格與維修費不計入，也不代表估值。', 'Purchase allocations only. Excludes historical prices and repair costs. This is not a valuation.')}</p>
+            {warnings.map(({ label, ids, tone }) => ids?.length ? <details class="admin-kit-notice" data-tone={tone}>
+              <summary>{t(`${label} ${number.format(ids.length)} 筆`, `${label}: ${number.format(ids.length)}`)}</summary>
+              <ul>{ids.map(id => <li><a href={href('/admin/purchases', { id: String(id) })}>{t('訂單', 'Order')} #{number.format(id)}</a></li>)}</ul>
+            </details> : null)}
+            <a href={purchaseHref}>{t('查看採購清單', 'View purchases')}</a>
+            <img class="admin-kit-watermark" src={picture('fn-purchases')} width="96" height="96" alt="" aria-hidden="true" loading="lazy" />
+          </article>
+        </div>
+        <div class="dashboard-panel-column">
+          <article class="admin-kit-panel purchase-panel">
+            <h3 class="admin-kit-row"><AdminIcon name="cart" />{t('未分攤金額', 'Unallocated amount')}</h3>
+            <dl class="admin-kit-list">
+              {!purchases ? <div><dt class="admin-kit-sr">{unavailable}</dt><dd aria-hidden="true">—</dd></div> :
+                purchases.unallocated.length === 0 ? <div><dt>{t('無正數餘額', 'No positive balances')}</dt><dd></dd></div> :
+                purchases.unallocated.map(row => <div><dt>{row.currency}</dt><dd>{money(row, false) ??
+                  <><span aria-hidden="true">—</span><span class="admin-kit-sr">{unavailable}</span></>}</dd></div>)}
+            </dl>
+            {purchases?.excess.length ? <>
+              <p class="purchase-note">{t('超額分攤', 'Overallocated')}</p>
+              <dl class="admin-kit-list">
+                {purchases.excess.map(row => <div><dt>{row.currency}</dt><dd>{money(row, false) ??
+                  <><span aria-hidden="true">—</span><span class="admin-kit-sr">{unavailable}</span></>} · {t(`${number.format(row.count)} 筆`, `${number.format(row.count)} orders`)}</dd></div>)}
+              </dl>
+            </> : null}
+            <a href={purchaseHref}>{t('查看採購清單', 'View purchases')}</a>
+            <img class="admin-kit-watermark" src={picture('fn-purchases')} width="96" height="96" alt="" aria-hidden="true" loading="lazy" />
+          </article>
+
+          <article class="admin-kit-panel purchase-panel">
+            <h3 class="admin-kit-row"><AdminIcon name="clipboard-check" />{t('採購訂單狀態', 'Purchase order status')}</h3>
+            <dl class="admin-kit-list">
+              {[{ label: t('待處理', 'Open'), count: purchases?.open }, { label: t('已取消', 'Cancelled'), count: purchases?.cancelled }].map(({ label, count }) =>
+                <div><dt>{label}</dt><dd>{count === undefined ? <><span aria-hidden="true">—</span><span class="admin-kit-sr">{unavailable}</span></> : number.format(count)}</dd></div>)}
+            </dl>
+            <a href={purchaseHref}>{t('查看採購清單', 'View purchases')}</a>
+            <img class="admin-kit-watermark" src={picture('fn-purchases')} width="96" height="96" alt="" aria-hidden="true" loading="lazy" />
+          </article>
+        </div>
+        <div class="dashboard-panel-column">
+          {statuses.map(({ image, rows, ...status }) => <StatusListCard {...status} rows={[...rows]} illustration={picture(image)} locale={lang} unavailableLabel={unavailable} />)}
+        </div>
+      </div>
+    </details>
   </main>
 </AdminLayout>
 
 <style>
-  .dashboard, .dashboard-overview { display: grid; gap: var(--space-4); min-width: 0; }
-  .dashboard h2 { margin: 0 0 var(--space-2); }
-  .dashboard-overview > h2 { margin: 0; }
-  .dashboard > section { margin-block: 0; }
-  .dashboard .dashboard-panels { grid-template-columns: minmax(0, 1fr); }
-  .dashboard :global(.admin-kit-stat-content) { min-width: 0; overflow-wrap: anywhere; }
-  .purchase-values { margin: var(--space-2) 0; }
-  .purchase-values dd { margin: 0; }
-  .purchase-values dt { font-weight: 700; }
-  .purchase-values > div + div { margin-block-start: var(--space-2); }
+  .dashboard {
+    --dashboard-card-gap: var(--space-4);
+    display: grid;
+    gap: var(--space-6);
+    min-width: 0;
+  }
+  .dashboard.admin-kit > section { margin-block: 0; }
+  .dashboard h2 { margin: 0 0 var(--space-3); }
+  .dashboard .admin-kit-grid, .dashboard-panels, .dashboard-panel-column { gap: var(--dashboard-card-gap); }
+  .dashboard-panels, .dashboard-panel-column { display: grid; align-items: start; min-width: 0; }
+  .dashboard-panel-column { align-content: start; }
+  .dashboard-details > summary { min-height: 44px; align-content: center; font: var(--text-subtitle); }
+  .dashboard-details[open] > summary { margin-bottom: var(--space-3); }
+  .dashboard [data-grid="stats"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .dashboard :global(.admin-kit-stat) {
+    --stat-image-space: min(28%, 72px);
+    display: block;
+    position: relative;
+    min-width: 0;
+  }
+  .dashboard :global(.admin-kit-stat-icon) { position: absolute; width: 30px; height: 30px; margin-block-start: -3px; }
+  .dashboard :global(.admin-kit-stat-content) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--space-2);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .dashboard :global(.admin-kit-stat h3) {
+    flex: 0 0 calc(100% + var(--stat-image-space));
+    display: flex;
+    /* The icon is 30px and the title line is 24px: the icon (above) is lifted 3px so the first line
+       stays centred on the icon even when min-height keeps the numbers level across cards. */
+    align-items: flex-start;
+    padding-inline-start: calc(30px + var(--space-2));
+    margin-inline-end: calc(-1 * var(--stat-image-space));
+    min-height: 48px;
+  }
+  .dashboard :global(.admin-kit-stat .admin-kit-watermark) { width: var(--stat-image-space); }
+  .dashboard :global(.admin-kit-stat-content) { padding-inline-end: var(--stat-image-space); }
+  .dashboard :global(.admin-kit-stat-content p:last-child:not(.admin-kit-number)) {
+    font: var(--text-small);
+  }
+  .dashboard :global(.admin-kit-stat-content p.admin-kit-number) { max-width: 100%; }
+  .purchase-panel { isolation: isolate; overflow-wrap: anywhere; }
+  .purchase-panel > :not(img) { position: relative; z-index: 1; }
+  .purchase-panel > h3 { margin: 0; font: var(--text-subtitle); flex-wrap: nowrap; }
+  .purchase-panel > h3 :global(svg) { color: var(--wood); flex: none; }
+  .purchase-panel dl { padding-inline-end: min(25%, 72px); }
+  .purchase-panel dd { margin-inline-start: auto; text-align: end; }
+  .purchase-panel .admin-kit-watermark { width: min(30%, 80px); pointer-events: none; }
+  .purchase-note { margin: var(--space-2) 0; color: var(--ink-muted); font: var(--text-small); }
+  .purchase-panel :is(summary, a) { min-height: 44px; align-content: center; }
+  .purchase-panel a { display: inline-block; }
   .dashboard time, .dashboard :global(.admin-kit-stat-content) { font-variant-numeric: tabular-nums; }
-  .dashboard details { margin-block: var(--space-2); }
+  .dashboard details:not(.dashboard-details) { margin-block: var(--space-2); }
   .dashboard details summary { cursor: pointer; }
-  .workbench { border-top: 1px solid var(--admin-kit-border, #dfd5c8); padding-top: var(--space-4); }
-  .workbench-grid, .workbench-right, .workbench-secondary { display: grid; gap: var(--space-3); min-width: 0; }
+  .workbench { border-top: 1px solid var(--admin-kit-border, #dfd5c8); }
+  .workbench-grid, .workbench-right { display: grid; gap: var(--dashboard-card-gap); min-width: 0; }
   .workbench-grid { align-items: start; }
   .workbench-right { align-content: start; align-self: start; }
   @media (min-width: 769px) {
-    .workbench-grid, .workbench-secondary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .workbench-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   @media (min-width: 768px) {
-    .dashboard .dashboard-panels { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .dashboard-panels { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (768px <= width < 1100px) {
+    .dashboard :global(.admin-kit-stat) { padding: var(--space-2); }
+    .dashboard :global(.admin-kit-stat h3) { min-height: 68px; }
+  }
+  @media (width < 400px) {
+    :global(html[lang="en"]) .dashboard :global(.admin-kit-stat h3) { min-height: 72px; }
+  }
+  @media (width < 768px) {
+    .dashboard {
+      --dashboard-card-gap: var(--space-3);
+      gap: var(--space-5);
+    }
+    .dashboard :global(.admin-kit-header) {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      gap: var(--space-1) var(--space-2);
+      align-items: center;
+      margin-block: 0;
+    }
+    .dashboard :global(.admin-kit-header > div),
+    .dashboard :global(.admin-kit-header > div:first-child > div) { display: contents; }
+    .dashboard :global(.admin-kit-header > div:first-child > svg) { grid-area: 1 / 1; }
+    .dashboard :global(.admin-kit-header h1) { grid-area: 1 / 2; }
+    .dashboard :global(.admin-kit-header p) { grid-column: 1 / -1; }
+    .dashboard-refresh { grid-area: 1 / 3; min-width: 44px; min-height: 44px; padding: 0; }
+    .dashboard-refresh span { display: none; }
+    .dashboard-updated { grid-column: 1 / -1; font: var(--text-small); }
+    .dashboard [data-grid="tiles"], .dashboard [data-grid="stats"] {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .dashboard [data-grid="tiles"] :global(.admin-kit-tile) {
+      padding: var(--space-2);
+      overflow-wrap: anywhere;
+    }
+    .dashboard [data-grid="tiles"] :global(.admin-kit-tile:last-child) { grid-column: 1 / -1; }
+    .dashboard :global(.admin-kit-stat) { --stat-image-space: min(24%, 52px); padding: var(--space-2); }
   }
 </style>

@@ -109,3 +109,42 @@ test('GET without page returns unchanged picker and bare cursor contracts', asyn
   assert.deepEqual(ids(result.data.list), [2, 3]);
  } finally { auth.restore(); sqlite.close(); }
 });
+
+test('B05 validates copies and keeps numbered tab counts when filtering', async t => {
+ const {db, sqlite} = r02Fixture();
+ const auth = await accessFixture();
+ t.after(() => { auth.restore(); sqlite.close(); });
+ const headers = {'Cf-Access-Jwt-Assertion': await auth.token()};
+ const request = (query: string) => handleCollectionAdminRequest(
+  new Request('https://boardgames.test/api/admin/collection?' + query, {headers}), {...auth.bindings, DB: db});
+ for (const query of ['copies=abc', 'page=1&copies=abc']) {
+  const response = await request(query);
+  assert.equal(response.status, 400);
+  const body = await response.json() as {error: {code: string}};
+  assert.equal(body.error.code, 'VALIDATION');
+ }
+ const read = async (query: string): Promise<NumberedCollectionList> => {
+  const response = await request(query);
+  assert.equal(response.status, 200);
+  const body = await response.json() as {data: NumberedCollectionList};
+  return body.data;
+ };
+ const all = await read('page=1');
+ assert.deepEqual(await read('page=1&copies='), all);
+ const filter = 'copies=missing&archive=active&scope=production';
+ const baseline = await read('page=1&limit=100&sort=id');
+ const baselineIds = ids(baseline.list);
+ assert.ok(baselineIds);
+ const expected = baselineIds.filter(id => ![1,2,3].includes(id));
+ const first = await read(filter + '&sort=id');
+ const second = await read(filter + '&sort=id&page=2');
+ const grouped = await read(filter + '&view=grouped&sort=name');
+ assert.deepEqual(first.counts, all.counts);
+ assert.deepEqual(grouped.counts, all.counts);
+ assert.equal(first.list?.total, expected.length);
+ assert.equal(second.list?.page, 2);
+ assert.deepEqual(ids(first.list), expected.slice(0,20));
+ assert.deepEqual(ids(second.list), expected.slice(20,40));
+ assert.deepEqual(ids(grouped.list)?.sort((a,b) => a-b), expected);
+ assert.ok(grouped.list && grouped.list.total < expected.length);
+});

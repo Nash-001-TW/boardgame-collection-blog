@@ -406,9 +406,6 @@ html:has(.shell-drawer[open]) { overflow: hidden; }
     color: var(--brand-purple-strong); font-weight: 700; letter-spacing: .1em; }
   .admin-app .admin-r02 tr[data-collection-id] .admin-r02-actions summary:hover { background: var(--brand-purple-soft); }
   .admin-r02 table td:last-child { border-bottom: 0; }
-  .admin-r02-toolbar label { flex: 1 1 8rem; }
-  .admin-r02-toolbar [data-r02-chips]:empty { display: none; }
-  .admin-r02-toolbar [data-r02-chips]:not(:empty) { flex-basis: 100%; }
 }
 
 /* Collection detail routes share the header, navigation and editor surfaces. */
@@ -569,4 +566,23 @@ html:has(.shell-drawer[open]) { overflow: hidden; }
         margin-block: var(--space-2);
         padding: var(--space-3);
     }
+}
+
+@media (width < 768px) {
+  .admin-r02-search { column-gap: var(--space-2); row-gap: var(--space-2); }
+  .admin-r02-search > label:first-child { flex: 1 1 0; }
+  .admin-r02-search > label:first-child input { width: 100%; min-width: 0; }
+  .admin-r02-mobile-options { margin-block-end: var(--space-2); }
+  .admin-r02-option-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+  .admin-r02-option-buttons .admin-kit-button { min-height: 44px; padding-inline: var(--space-2); }
+  .admin-r02-mobile-options .admin-r02-advanced > label { flex: 1 1 7rem; }
+  .admin-r02-toolbar, .admin-r02-toolbar [data-r02-chips] { gap: var(--space-1); }
+  .admin-r02-toolbar [data-r02-chips] { display: contents; }
+  .admin-r02-toolbar :is(.admin-kit-chip, [data-clear]) {
+    min-height: 44px;
+    padding: var(--space-1) var(--space-2);
+    font: var(--text-small);
+  }
+  .admin-r02-settings { margin: 0 0 var(--space-1); color: var(--ink-muted); font: var(--text-small); }
+  .admin-r02-filters, .admin-r02-search { margin-block-end: var(--space-2); }
 }

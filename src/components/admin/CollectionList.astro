@@ -19,6 +19,7 @@ const statuses = [
   ['unknown', adminStatusLabel('unknown',lang==='en')],
 ];
 const advanced = [
+  ['copies', t('副本', 'Copies'), [['', t('全部', 'All')], ['missing', t('缺副本', 'Missing copies')]]],
   ['source', t('資料來源', 'Source'), [['', t('全部', 'All')], ['bgg', 'BGG'], ['notbgg', 'NotBGG'], ['missing', t('缺少來源', 'Missing source')]]],
   ['archive', t('收藏封存狀態', 'Archive status'), [['', t('全部（含封存）', 'All, including archived')], ['active', t('未封存', 'Active')], ['archived', t('已封存', 'Archived')]]],
   ['wishlist', t('願望清單旗標', 'Wishlist flag'), [['', t('全部', 'All')], ['1', t('已勾選', 'On wishlist')], ['0', t('未勾選', 'Not on wishlist')]]],
@@ -45,11 +46,18 @@ const base = '/admin/collection?lang=' + lang;
   <form data-list-filters class="admin-r02-filters">
     <div class="admin-kit-row admin-r02-search">
       <label><span>{t('搜尋收藏', 'Search collection')}</span><input class="admin-kit-field" name="q" type="search" maxlength="200" autocomplete="off" placeholder={t('名稱、來源 ID 或收藏 ID', 'Name, source ID or collection ID')} /></label>
-      <label><span>{columns[3]}</span><select class="admin-kit-field" name="players"><option value="">{t('全部', 'All')}</option>{Array.from({length: 20}, (_, i) => <option value={i + 1}>{i + 1}</option>)}</select></label>
+      <label data-r02-players><span>{columns[3]}</span><select class="admin-kit-field" name="players"><option value="">{t('全部', 'All')}</option>{Array.from({length: 20}, (_, i) => <option value={i + 1}>{i + 1}</option>)}</select></label>
       <button class="admin-kit-button" type="submit">{t('搜尋', 'Search')}</button>
-      <details><summary class="admin-kit-button">{t('更多篩選', 'More filters')} <AdminIcon name="chevron-down" size={16} /></summary>
-        <div class="admin-kit-row admin-r02-advanced">{advanced.map(([key, label, options]) => <label><span>{label}</span><select name={key}>{options.map(([value, text]) => <option value={value}>{text}</option>)}</select></label>)}</div>
+      <details><summary class="admin-kit-button"><span data-r02-filter-label>{t('更多篩選', 'More filters')}</span> <AdminIcon name="chevron-down" size={16} /></summary>
+        <div class="admin-kit-row admin-r02-advanced" id="collection-advanced-fields">{advanced.map(([key, label, options]) => <label><span>{label}</span><select name={key}>{options.map(([value, text]) => <option value={value}>{text}</option>)}</select></label>)}</div>
       </details>
+    </div>
+    <div class="admin-r02-mobile-options" hidden>
+      <div class="admin-r02-option-buttons">
+        <button class="admin-kit-button" data-variant="secondary" data-r02-mobile-filters type="button" aria-expanded="false" aria-controls="collection-advanced-fields"><span></span><AdminIcon name="chevron-down" size={16} /></button>
+        <button class="admin-kit-button" data-variant="secondary" data-r02-sort-toggle type="button" aria-expanded="false" aria-controls="collection-sort-fields">{t('排序與顯示', 'Sort & view')}<AdminIcon name="chevron-down" size={16} /></button>
+      </div>
+      <div class="admin-kit-row admin-r02-advanced" id="collection-sort-fields" hidden></div>
     </div>
     <div class="admin-kit-row admin-r02-toolbar">
       <div class="admin-kit-row" data-r02-chips aria-label={t('已套用條件', 'Applied filters')}></div>
@@ -65,6 +73,7 @@ const base = '/admin/collection?lang=' + lang;
     <div data-r02-error hidden><AlertBanner title={unavailable} description={t('收藏列表讀取失敗。', 'The collection list could not load.')} tone="danger" href={Astro.url.pathname + Astro.url.search} linkLabel={t('重試', 'Retry')} unavailableLabel={unavailable} /></div>
   </div>
   <div data-r02-empty hidden><EmptyState illustration="/images/admin/empty-no-result.webp" reason={t('查無符合條件的收藏。', 'No matching collection records.')} href={base} action={clear} /></div>
+  <p class="admin-r02-settings" data-r02-settings hidden></p>
   <div data-r02-results>
     <table class="admin-kit-table">
       <thead><tr>{columns.map((label, i) => <th scope="col" class:list={[i === 5 && 'admin-r02-date']}>{label}</th>)}</tr></thead>

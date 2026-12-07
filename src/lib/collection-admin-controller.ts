@@ -25,7 +25,7 @@ function initializeCollectionList(root: HTMLElement) {
  const rawTab = url.searchParams.get('tab');
  const tab = rawTab && Array.from(tabs).some(link => link.dataset.tab === rawTab) ? rawTab : 'all';
  const defaults: Record<string, string> = {view: 'records', sort: 'updated', limit: '20', scope: 'production'};
- const filters = ['q', 'players', 'source', 'archive', 'wishlist', 'status', 'scope'];
+ const filters = ['q', 'players', 'source', 'archive', 'wishlist', 'status', 'scope', 'copies'];
  const controls = form.querySelectorAll('input,select') as unknown as Iterable<HTMLInputElement | HTMLSelectElement>;
  const number = new Intl.NumberFormat(en ? 'en' : 'zh-TW');
  const date = new Intl.DateTimeFormat(en ? 'en-CA' : 'zh-TW', {
@@ -46,6 +46,59 @@ function initializeCollectionList(root: HTMLElement) {
   return path.pathname + path.search;
  }
 
+ const mobile = matchMedia('(width < 768px)');
+ const playersLabel = find('[data-r02-players]');
+ const searchButton = form.querySelector('button[type=submit]')!;
+ const advancedFields = find('.admin-r02-advanced');
+ const advancedPanel = find<HTMLDetailsElement>('.admin-r02-search details');
+ const mobileOptions = find('.admin-r02-mobile-options');
+ const mobileFilters = find<HTMLButtonElement>('[data-r02-mobile-filters]');
+ const sortToggle = find<HTMLButtonElement>('[data-r02-sort-toggle]');
+ const sortPanel = find('#collection-sort-fields');
+ const toolbar = find('.admin-r02-toolbar');
+ const settings = find('[data-r02-settings]');
+ const sortFields = Array.from(toolbar.querySelectorAll('select'));
+ let advancedChoice: boolean | undefined;
+ let sortOpen = false;
+ let appliedAdvanced = 0;
+ let appliedMobileAdvanced = 0;
+
+ function showAdvanced(open: boolean) {
+  advancedPanel.open = open;
+  advancedFields.hidden = mobile.matches && !open;
+  mobileFilters.setAttribute('aria-expanded', String(open));
+ }
+
+ function arrangeFilters() {
+  // Moving the original controls keeps their values and the keyboard order at each width.
+  if (mobile.matches) {
+   advancedFields.insertBefore(playersLabel, advancedFields.firstChild);
+   sortPanel.insertAdjacentElement('beforebegin', advancedFields);
+   for (const field of sortFields) sortPanel.appendChild(field.closest('label')!);
+  } else {
+   searchButton.insertAdjacentElement('beforebegin', playersLabel);
+   advancedPanel.appendChild(advancedFields);
+   for (const field of sortFields) toolbar.appendChild(field.closest('label')!);
+  }
+  advancedPanel.hidden = mobile.matches;
+  mobileOptions.hidden = !mobile.matches;
+  settings.hidden = !mobile.matches;
+  showAdvanced(advancedChoice ?? (!mobile.matches && appliedAdvanced > 0));
+ }
+
+ advancedPanel.querySelector('summary')!.addEventListener('click', () => {
+  advancedChoice = !advancedPanel.open;
+ });
+ mobileFilters.addEventListener('click', () => {
+  advancedChoice = advancedFields.hidden === true;
+  showAdvanced(advancedChoice);
+ });
+ sortToggle.addEventListener('click', () => {
+  sortOpen = !sortOpen;
+  sortPanel.hidden = !sortOpen;
+  sortToggle.setAttribute('aria-expanded', String(sortOpen));
+ });
+
  const reset = target(Object.fromEntries([...filters, 'tab', 'page'].map(key => [key, null])));
  for (const field of controls) {
   field.value = url.searchParams.get(field.name) ?? defaults[field.name] ?? '';
@@ -59,9 +112,17 @@ function initializeCollectionList(root: HTMLElement) {
   chip.textContent = [label, value, '×'].join(' · ');
   chip.setAttribute('aria-label', t('移除條件', 'Remove filter') + ' ' + label + ' ' + value);
   chips.appendChild(chip);
-  const advanced = field.closest('details');
-  if (advanced) advanced.open = true;
+  if (field.closest('details')) appliedAdvanced++;
+  if (field.name !== 'q') appliedMobileAdvanced++;
  }
+ mobileFilters.querySelector('span')!.textContent = t(
+  `篩選（${number.format(appliedMobileAdvanced)}）`, `Filters (${number.format(appliedMobileAdvanced)})`,
+ );
+ settings.textContent = sortFields.map(field => field.name === 'limit'
+  ? t(`每頁 ${field.value} 筆`, `${field.value} per page`)
+  : field.selectedOptions[0]?.textContent).join(t('・', ' · '));
+ arrangeFilters();
+ mobile.addEventListener('change', arrangeFilters);
  clear.hidden = !chips.childElementCount && tab === 'all';
  clear.addEventListener('click', () => location.assign(reset));
  find<HTMLAnchorElement>('[data-r02-empty] a').href = reset;

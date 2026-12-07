@@ -356,9 +356,10 @@ export class CollectionV2Writer {
 
  async listNumbered(scope: CollectionScope, options: Omit<CollectionListOptions, 'after'> & {
   page: number; sort: string; tab: string; players: number | null;
+  copies?: string | null;
  }): Promise<NumberedCollectionList> {
   scopeCheck(scope);
-  const {view, query, source, status, archive, wishlist = null, page, limit, sort, tab, players} = options;
+  const {view, query, source, status, archive, wishlist = null, page, limit, sort, tab, players, copies} = options;
   const sorts = ['updated', 'name', 'id', 'copies'];
   const sortIndex = sorts.indexOf(sort);
   const tabIndex = ['all', 'owned', 'wishlist', 'preordered'].indexOf(tab);
@@ -368,12 +369,18 @@ export class CollectionV2Writer {
       || (status !== null && !collectionStatuses.some(value => value === status))
       || (archive !== null && !['active', 'archived'].includes(archive))
       || (wishlist !== null && wishlist !== '0' && wishlist !== '1')
+      || (copies != null && copies !== '' && copies !== 'missing')
       || (players !== null && (!Number.isInteger(players) || players < 1 || players > 20))) {
    throw new CollectionWriteError('VALIDATION');
   }
   const tabs = ['1', 'owned = 1', 'wishlist = 1', "acquisition_status = 'preordered'"];
   const ordering = ['updated_at DESC, id', 'name COLLATE NOCASE, id', 'id', 'copies DESC, id'][sortIndex];
   const keyword = query.trim().toLowerCase();
+  // Match evaluateCollectionProgress() when the copy stage is required. The workbench passes
+  // owned === 1, so any other value (0, NULL or a stray JSON number) counts as not owned here.
+  const copyFilter = copies === 'missing' ? `AND copies = 0
+      AND acquisition_status <> 'preordered'
+      AND NOT (owned IS NOT 1 AND acquisition_status IN ('owned','wishlist','not_owned','sold','gifted_away'))` : '';
   const presentation = (field: keyof typeof publicBggPresentationSql) =>
    `CASE WHEN n.seq IS NOT NULL THEN ${publicNotBggPresentationSql[field]} ELSE ${publicBggPresentationSql[field]} END`;
   const sql = `WITH ${publicStaticMetadataSql},
@@ -415,6 +422,7 @@ export class CollectionV2Writer {
       AND source = COALESCE(?, source)
       AND acquisition_status = COALESCE(?, acquisition_status)
       AND wishlist = COALESCE(?, wishlist)
+      ${copyFilter}
       AND COALESCE(?, CASE WHEN archived_at IS NULL THEN 'active' ELSE 'archived' END)
           = CASE WHEN archived_at IS NULL THEN 'active' ELSE 'archived' END
       AND (instr(lower(display_name), ?) > 0 OR instr(lower(game_name), ?) > 0

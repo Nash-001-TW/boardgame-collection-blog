@@ -92,7 +92,7 @@ const stageOrder: Stage[] = ['copy', 'seal', 'count', 'sleeve'];
 const taipeiDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei', dateStyle: 'short' });
 
 interface AdminWorkbench {
- collections: { total: number; items: CollectionTask[] };
+ collections: { missingCopies: number; total: number; items: CollectionTask[] };
  deliveries: {
   total: number;
   preorderTotal: number;
@@ -125,6 +125,7 @@ export async function readAdminWorkbench(db: D1Database | undefined): Promise<Ad
   const requirements = groupByCollection(rows<Scoped & CollectionProgressData['requirements'][number]>(6));
   const applications = groupByCollection(rows<Scoped & CollectionProgressData['applications'][number]>(7));
   const tasks: CollectionTask[] = [];
+  let missingCopies = 0;
   for (const collection of collections) {
    const id = collection.collection_item_id;
    const exceptions = excluded.get(id) ?? [];
@@ -144,6 +145,10 @@ export async function readAdminWorkbench(db: D1Database | undefined): Promise<Ad
     applications: applications.get(id) ?? [],
    }, 'production');
    const stages = progress.steps.filter(step => step.state === 'required').map(step => step.stage);
+   if (stages[0] === 'copy') {
+    missingCopies++;
+    continue;
+   }
    if (stages.length && progress.primary) tasks.push({
     collection_item_id: id, game_name: collection.game_name, updated_at: collection.updated_at,
     stages, primary: progress.primary,
@@ -156,7 +161,7 @@ export async function readAdminWorkbench(db: D1Database | undefined): Promise<Ad
   const loans = rows<Loan>(9);
   const today = Date.parse(taipeiDate.format(new Date()));
   return {
-   collections: { total: tasks.length, items: tasks.slice(0, limit) },
+   collections: { missingCopies, total: tasks.length, items: tasks.slice(0, limit) },
    deliveries: {
     total: preorders.length + loans.length,
     preorderTotal: preorders.length,

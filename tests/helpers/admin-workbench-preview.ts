@@ -17,6 +17,20 @@ export function workbenchPreviewFixture(count: number, state: string) {
   INSERT INTO v2_purchase_orders(id,currency_code,item_subtotal_minor,status) VALUES (1,'TWD',12000,'paid');
   INSERT INTO bgg_games(bgg_id,name,sync_status) VALUES(1,'Synthetic failure','failed');
  `);
+ if (state === 'long-deliveries') {
+  const preorder = sqlite.prepare("INSERT INTO v2_collection_items(display_name, acquisition_status) VALUES (?, 'preordered')");
+  for (let i = 1; i <= 6; i++) {
+   preorder.run('跨越好幾個地區的桌遊收藏測試名稱 / An extended board game title for the delivery queue ' + i);
+  }
+ }
+ if (state === 'counts' || state === 'summary-failure') sqlite.exec(`
+  INSERT INTO v2_owned_copies(collection_item_id,seal_status)
+   SELECT id,'unknown' FROM v2_collection_items;
+ `);
+ if (state === 'normal' && count >= 6) sqlite.exec(`
+  INSERT INTO v2_owned_copies(collection_item_id,seal_status)
+   SELECT id,'unknown' FROM v2_collection_items WHERE id BETWEEN 3 AND 6;
+ `);
  const db = sqliteD1(sqlite);
  const batch = db.batch.bind(db);
  db.batch = statements => {
