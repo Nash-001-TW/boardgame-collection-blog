@@ -42,6 +42,9 @@ const money = (currency: string, amount: number) => formatStoredMoney(lang, curr
 // Currency on the left, amount on the right (SET-Q410): the amount without its currency code.
 const amountOnly = (currency: string, amount: number) => money(currency, amount).replace(currency, '').trim();
 const percent = (owned: number, total: number) => new Intl.NumberFormat(lang, { style: 'percent', maximumFractionDigits: 1 }).format(total ? owned / total : 0);
+// Member names follow the selected language: Chinese uses the linked collection's own name (where
+// Chinese titles live), English uses the catalog (BGG / NotBGG) name. Falls back to the catalog name.
+const memberName = (member: { name: string; collection_name: string | null }) => (!en && member.collection_name) || member.name;
 const costLine = (costs: SetCost[]) => costs.map(cost => money(cost.currency, cost.amount)).join(' · ');
 const missingText = (count: number) => t(`${count} 款已收藏或預購中，但尚未記錄成本`,
     count === 1 ? '1 owned or preordered member without recorded costs' : `${count} owned or preordered members without recorded costs`);
@@ -183,13 +186,13 @@ const navigation = { ...(selected ? { set: String(selected.id) } : {}), ...(arch
               {selected.members.map((member, position) => <div class="set-member" role="row" data-member-status={member.status}>
                 <div class="set-member-name" role="cell">
                   <span class="set-cover" aria-hidden="true"><AdminIcon name="box" size={20}/>{member.cover && <img src={member.cover} alt="" width="40" height="52" loading="lazy" referrerpolicy="no-referrer"/>}</span>
-                  <span>{member.collection_id ? <a href={'/admin/collection/' + member.collection_id + '?lang=' + lang}>{member.name}</a> : <strong>{member.name}</strong>}
+                  <span>{member.collection_id ? <a href={'/admin/collection/' + member.collection_id + '?lang=' + lang}>{memberName(member)}</a> : <strong>{memberName(member)}</strong>}
                     <small>{member.identity}<span class="set-member-type-inline"> · {adminGameTypeLabel(member.type, en)}</span></small></span>
                 </div>
                 <span class="set-member-type" role="cell">{adminGameTypeLabel(member.type, en)}</span>
                 <span class="set-money" role="cell" data-member-costs>{member.costs.length ? costLine(member.costs) : '—'}</span>
                 <span role="cell" class="set-member-status"><span class="set-status" data-status={member.status}>{labels[member.status]}{member.collection_count > 1 && ' (' + member.collection_count + ')'}</span></span>
-                <span role="cell" class="set-member-menu"><details class="set-menu"><summary class="admin-kit-button member-menu" aria-label={t('成員操作：', 'Member actions: ') + member.name}><AdminIcon name="more-horizontal" size={18}/></summary>
+                <span role="cell" class="set-member-menu"><details class="set-menu"><summary class="admin-kit-button member-menu" aria-label={t('成員操作：', 'Member actions: ') + memberName(member)}><AdminIcon name="more-horizontal" size={18}/></summary>
                   <div>
                     <button class="admin-kit-button" data-set-action="member_reorder" data-member={member.id} data-direction="up" disabled={position === 0}>{t('上移', 'Move up')}</button>
                     <button class="admin-kit-button" data-set-action="member_reorder" data-member={member.id} data-direction="down" disabled={position === (selected?.members.length ?? 0) - 1}>{t('下移', 'Move down')}</button>

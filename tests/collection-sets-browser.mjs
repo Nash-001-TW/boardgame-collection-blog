@@ -99,7 +99,7 @@ for (const game of games) {
 }
 sqlite.exec(`INSERT INTO v2_games(id,bgg_id,primary_name) VALUES(10,931001,'Owned'),(11,931003,'Preorder'),(12,931002,'Expansion');
     INSERT INTO v2_collection_items(id,game_id,display_name,acquisition_status) VALUES
-        (10,10,'Owned','owned'),(11,11,'Preorder','preordered'),(12,12,'Expansion','owned');
+        (10,10,'Owned','owned'),(11,11,'預購中文名稱','preordered'),(12,12,'Expansion','owned');
     INSERT INTO v2_collection_management(collection_item_id) VALUES(10),(11),(12);
     -- Amounts are stored as whole currency amounts (TWD in dollars), never scaled by 100.
     -- S2: costs for the owned and preordered games; the owned expansion has none (shown as missing).
@@ -375,8 +375,12 @@ try {
                 }),
                 missing: document.querySelector('[data-spending-missing]')?.innerText,
                 members: [...document.querySelectorAll('[data-member-costs]')].map(item => item.textContent.trim()),
+                names: [...document.querySelectorAll('.set-member-name :is(a, strong)')].map(item => item.textContent.trim()),
                 child: document.querySelector('.set-children a')?.innerText,
             }));
+            // Member names follow the UI language: the collection's own name in Chinese, the catalog name in English.
+            assert.ok(spending.names.includes(lang === 'en' ? '預購示例 · Preordered game' : '預購中文名稱'), JSON.stringify(spending.names));
+            assert.ok(!spending.names.includes(lang === 'en' ? '預購中文名稱' : '預購示例 · Preordered game'), JSON.stringify(spending.names));
             assert.match(spending.direct, lang === 'en' ? /Direct member spending/ : /直屬成員花費/);
             assert.match(spending.subtree, lang === 'en' ? /Whole set spending/ : /整個套組花費/);
             assert.match(spending.direct, /TWD\s*3,200(?![.\d])/);

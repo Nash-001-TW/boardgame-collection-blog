@@ -14,7 +14,7 @@ type MemberRow = Identity & {
 type Status = 'owned' | 'preordered' | 'wishlist' | 'not_owned';
 type MemberData = MemberRow & {
     cache_json: string | null; notbgg_name: string | null; notbgg_type: string | null; notbgg_image: string | null;
-    status: Status; collection_count: number; collection_id: number | null;
+    status: Status; collection_count: number; collection_id: number | null; collection_name: string | null;
 };
 const identityKey = (member: Identity) => member.bgg_id !== null
     ? 'BGG:' + member.bgg_id : 'NotBGG:' + String(member.notbgg_seq).padStart(6, '0');
@@ -80,6 +80,7 @@ export async function readCollectionSets(db: D1Database, { archived }: { archive
         )
         SELECT m.id, m.set_id, m.bgg_id, m.notbgg_seq, m.sort_order, m.archived_at,
             m.notbgg_name, m.notbgg_type, m.notbgg_image, m.cache_json, m.collection_id, m.collection_count,
+            i.display_name AS collection_name,
             CASE WHEN i.acquisition_status IN ('owned','preordered','wishlist')
                 THEN i.acquisition_status ELSE 'not_owned' END AS status
         FROM matched m LEFT JOIN v2_collection_items i ON i.id = m.collection_id

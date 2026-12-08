@@ -117,6 +117,8 @@ test('S05 derives status, linked ID and count and deduplicates a subtree', async
             ['owned', 2, 1], ['preordered', 1, 10], ['wishlist', 1, 11], ['not_owned', 0, null],
         ]);
         assert.equal(child.members[3].name, 'BGG:910012');
+        // The linked collection's own name is returned for language-aware display (Chinese UI).
+        assert.deepEqual(child.members.slice(1).map(row => row.collection_name), ['Purchase', 'Wishlist', null]);
     } finally { sqlite.close(); }
 });
 
