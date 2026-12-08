@@ -101,10 +101,11 @@ sqlite.exec(`INSERT INTO v2_games(id,bgg_id,primary_name) VALUES(10,931001,'Owne
     INSERT INTO v2_collection_items(id,game_id,display_name,acquisition_status) VALUES
         (10,10,'Owned','owned'),(11,11,'Preorder','preordered'),(12,12,'Expansion','owned');
     INSERT INTO v2_collection_management(collection_item_id) VALUES(10),(11),(12);
+    -- Amounts are stored as whole currency amounts (TWD in dollars), never scaled by 100.
     -- S2: costs for the owned and preordered games; the owned expansion has none (shown as missing).
-    INSERT INTO v2_purchase_orders(id,currency_code,item_subtotal_minor,status) VALUES(1,'TWD',1280000,'paid'),(2,'USD',4500,'completed');
+    INSERT INTO v2_purchase_orders(id,currency_code,item_subtotal_minor,status) VALUES(1,'TWD',12800,'paid'),(2,'USD',45,'completed');
     INSERT INTO v2_purchase_allocations(purchase_order_id,collection_item_id,allocated_minor,allocation_method) VALUES
-        (1,10,960000,'manual'),(1,11,320000,'weighted'),(2,10,4500,'direct')`);
+        (1,10,9600,'manual'),(1,11,3200,'weighted'),(2,10,45,'direct')`);
 
 const server = createServer(async (req, res) => {
     try {
@@ -359,14 +360,14 @@ try {
             }));
             assert.match(spending.direct, lang === 'en' ? /Direct member spending/ : /直屬成員花費/);
             assert.match(spending.subtree, lang === 'en' ? /Whole set spending/ : /整個套組花費/);
-            assert.match(spending.direct, /TWD\s*3,200\.00/);
-            assert.match(spending.direct, lang === 'en' ? /of which estimated TWD\s?3,200\.00/ : /其中估算 TWD\s?3,200\.00/);
-            assert.match(spending.subtree, /TWD\s*12,800\.00/);
-            assert.match(spending.subtree, /USD\s*45\.00/);
+            assert.match(spending.direct, /TWD\s*3,200(?![.\d])/);
+            assert.match(spending.direct, lang === 'en' ? /of which estimated TWD\s?3,200(?![.\d])/ : /其中估算 TWD\s?3,200(?![.\d])/);
+            assert.match(spending.subtree, /TWD\s*12,800(?![.\d])/);
+            assert.match(spending.subtree, /USD\s*45(?![.\d])/);
             assert.ok(spending.amountRight, 'amounts are right-aligned beside their currency');
             assert.match(spending.missing, lang === 'en' ? /1 owned or preordered member without recorded costs/ : /1 款已收藏或預購中，但尚未記錄成本/);
-            assert.deepEqual(spending.members.map(text => text.replace(/\s/g, ' ')).sort(), ['TWD 3,200.00', '—'].sort());
-            assert.match(spending.child, /TWD\s?9,600\.00 · USD\s?45\.00/);
+            assert.deepEqual(spending.members.map(text => text.replace(/\s/g, ' ')).sort(), ['TWD 3,200', '—'].sort());
+            assert.match(spending.child, /TWD\s?9,600 · USD\s?45(?![.\d])/);
             const { cssContentSize } = await cdp('Page.getLayoutMetrics');
             const { data } = await cdp('Page.captureScreenshot', {
                 format: 'png', fromSurface: true, captureBeyondViewport: true,

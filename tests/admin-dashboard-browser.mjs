@@ -230,7 +230,7 @@ try {
         assert.deepEqual(result.actions, ['/admin/collection/new', '/admin/collection', '/admin/purchases', '/admin/sleeves', '/admin/bgg']);
         assert.deepEqual(result.counts, ['3', '2', '1', '1']);
         assert.equal(result.alert, '');
-        assert.match(result.text, /TWD\s*70\.00/);
+        assert.match(result.text, /TWD\s*7,000(?![.\d])/); // stored whole TWD, never divided by 100
         assert.match(result.text, /JPY\s*500/);
         assert.doesNotMatch(result.text, /種尺寸庫存不足|待確認分類|尚未對應|近期活動/);
         assert.ok(result.watermark);

@@ -6,6 +6,7 @@ import GamePicker from '../../../components/admin/GamePicker.astro';
 import AdminIcon from '../../../components/admin/AdminIcon.astro';
 import { readCollectionSets, type SetCost } from '../../../lib/collection-sets';
 import { adminGameTypeLabel } from '../../../lib/admin-labels';
+import { formatStoredMoney } from '../../../lib/money-display';
 
 export const prerender = false;
 const lang = Astro.url.searchParams.get('lang') === 'en' ? 'en' : 'zh-TW';
@@ -36,16 +37,8 @@ const href = (id?: number, showArchived = archived) => {
 };
 const labels = { owned: t('已收藏', 'Owned'), preordered: t('預購中', 'Preordered'),
     wishlist: t('願望清單', 'Wishlist'), not_owned: t('未收藏', 'Uncollected') };
-// Same exact minor-unit rendering as the workbench purchase cards (admin/index.astro `money`).
-const money = (currency: string, amount: number) => {
-    if (!/^[A-Z]{3}$/.test(currency) || !Intl.supportedValuesOf('currency').includes(currency)) return currency + ' ' + amount;
-    const formatter = new Intl.NumberFormat(lang, { style: 'currency', currency, currencyDisplay: 'code' });
-    const places = formatter.resolvedOptions().maximumFractionDigits ?? 0;
-    const units = BigInt(amount), scale = 10n ** BigInt(places);
-    const fraction = new Intl.NumberFormat(lang, { minimumIntegerDigits: Math.max(places, 1), useGrouping: false });
-    return formatter.formatToParts(units / scale)
-        .map(part => part.type === 'fraction' ? fraction.format(units % scale) : part.value).join('').trim();
-};
+// Shared with the dashboard purchase cards: stored amounts are whole currency amounts.
+const money = (currency: string, amount: number) => formatStoredMoney(lang, currency, amount) ?? currency + ' ' + amount;
 // Currency on the left, amount on the right (SET-Q410): the amount without its currency code.
 const amountOnly = (currency: string, amount: number) => money(currency, amount).replace(currency, '').trim();
 const percent = (owned: number, total: number) => new Intl.NumberFormat(lang, { style: 'percent', maximumFractionDigits: 1 }).format(total ? owned / total : 0);

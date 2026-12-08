@@ -10,6 +10,7 @@ import WorkbenchCard from '../../components/admin/WorkbenchCard.astro';
 import { readAdminWorkbench } from '../../lib/admin-workbench';
 import { collectionProgressHref } from '../../lib/collection-progress-links';
 import { readAdminDashboardSummary } from '../../lib/admin-dashboard-summary';
+import { formatStoredMoney } from '../../lib/money-display';
 
 export const prerender = false;
 const lang = Astro.url.searchParams.get('lang') === 'en' ? 'en' : 'zh-TW';
@@ -39,18 +40,8 @@ const sleeveHref = (status: string) => href('/admin/sleeves', { view: 'sizes', s
 const shortageLabel = t('庫存不足', 'Stock shortages');
 const incompleteLabel = t('資料不完整', 'Incomplete data');
 const purchaseHref = href('/admin/purchases');
-const money = ({ currency, amount }: { currency: string; amount: number }, showCurrency = true) => {
-    if (!/^[A-Z]{3}$/.test(currency) || !Intl.supportedValuesOf('currency').includes(currency)) return null;
-    const formatter = new Intl.NumberFormat(lang, { style: 'currency', currency, currencyDisplay: 'code' });
-    const places = formatter.resolvedOptions().maximumFractionDigits ?? 0;
-    // Render the stored integer exactly, including the last minor unit of large totals.
-    const units = BigInt(amount);
-    const scale = 10n ** BigInt(places);
-    const fraction = new Intl.NumberFormat(lang, { minimumIntegerDigits: Math.max(places, 1), useGrouping: false });
-    return formatter.formatToParts(units / scale)
-        .filter(part => showCurrency || part.type !== 'currency')
-        .map(part => part.type === 'fraction' ? fraction.format(units % scale) : part.value).join('').trim();
-};
+const money = ({ currency, amount }: { currency: string; amount: number }, showCurrency = true) =>
+    formatStoredMoney(lang, currency, amount, showCurrency);
 const actions = [
     { href: href('/admin/collection/new'), label: t('新增收藏', 'Add collection'), icon: 'plus', tone: 'brand' },
     { href: href('/admin/collection'), label: t('查詢收藏', 'Find collections'), icon: 'search', tone: 'wood' },
