@@ -236,7 +236,7 @@ const navigation = { ...(selected ? { set: String(selected.id) } : {}), ...(arch
             {targets.map(row => <option value={row.id} data-revision={row.revision}>{'— '.repeat(row.depth - 1)}{row.name}</option>)}
           </select></label></fieldset>
         <p data-confirmation hidden></p>
-        <div class="set-actions"><button type="button" data-set-cancel>{t('取消', 'Cancel')}</button>
+        <div class="set-actions"><button type="button" class="admin-kit-button" data-variant="secondary" data-set-cancel>{t('取消', 'Cancel')}</button>
           <button class="admin-kit-button" data-variant="primary" data-set-save>{t('儲存', 'Save')}</button></div>
       </form>
     </dialog>}
@@ -354,6 +354,18 @@ const navigation = { ...(selected ? { set: String(selected.id) } : {}), ...(arch
 
   .sets-page dialog[data-set-dialog] { inline-size: min(32rem, calc(100% - 2rem)); max-block-size: 85vh; overflow: auto;
     background: var(--bg-surface); color: var(--ink); border: 1px solid var(--border-strong); border-radius: .65rem; padding: 1rem; }
+  /* The shared GamePicker ships unstyled outside its create-card layout; lay it out for this dialog only
+     (scoped here so the collection and purchase pages keep their own picker styles). */
+  .sets-page dialog[data-set-dialog] :global([data-game-picker]) { display: grid; gap: .5rem; margin-block-end: .75rem; }
+  .sets-page dialog[data-set-dialog] :global([data-picker-form]) { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; margin: 0; }
+  .sets-page dialog[data-set-dialog] :global([data-picker-form] label) { display: grid; gap: .35rem; flex: 1 1 14rem; min-inline-size: 0; margin: 0; }
+  .sets-page dialog[data-set-dialog] :global([data-picker-form] input) { box-sizing: border-box; inline-size: 100%; min-block-size: 44px; }
+  .sets-page dialog[data-set-dialog] :global(:is([data-picker-form], [data-game-results]) button) {
+    box-sizing: border-box; min-block-size: 44px; min-inline-size: 44px; max-inline-size: 100%; padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-app); color: var(--ink);
+    font: var(--text-subtitle); cursor: pointer; }
+  .sets-page dialog[data-set-dialog] :global(:is([data-picker-form], [data-game-results]) button:hover) { background: var(--wood-soft); }
+  .sets-page dialog[data-set-dialog] .set-actions { justify-content: flex-end; margin-block-start: .75rem; }
   fieldset { border: 0; padding: 0; margin: .5rem 0; min-inline-size: 0; }
   fieldset label, fieldset :is(input, textarea, select) { display: block; inline-size: 100%; }
   [data-set-message] { border: 1px solid var(--border-strong); border-radius: .4rem; padding: .65rem; overflow-wrap: anywhere; }

@@ -498,7 +498,39 @@ export class CollectionV2Writer {
   const syncedIds = new Set(synced.map(game => game.ref.bggId));
   const rows=await this.db.prepare(`SELECT seq,name,type FROM notbgg_games WHERE archived_at IS NULL AND (instr(lower(name),?)>0 OR lower(printf('NotBGG:%06d',seq))=?) ORDER BY seq LIMIT 20`).bind(keyword,keyword).all<{seq:number;name:string;type:string}>();
   const bggResults = [...synced,...bgg.filter(game => !syncedIds.has(game.ref.bggId))].slice(0,20);
-  return [...bggResults,...rows.results.map(n=>({ref:parseGameRef({source:'notbgg',notBggId:`NotBGG:${String(n.seq).padStart(6,'0')}`}),name:n.name,type:n.type}))];
+  const notbggResults = rows.results.map(n=>({ref:parseGameRef({source:'notbgg',notBggId:`NotBGG:${String(n.seq).padStart(6,'0')}`}),name:n.name,type:n.type}));
+  // Chinese titles usually live only in the collection name (BGG names are English), so also match
+  // production, unarchived collection names and offer the game each one is linked to (REL-ZH-NAME style:
+  // collection name first, catalog name second). Results already found by catalog name are not repeated.
+  const seen = new Set([...bggResults, ...notbggResults].map(row => gameCatalogKey(row.ref)));
+  const byCollection = keyword ? await this.searchByCollectionName(keyword, seen) : [];
+  return [...byCollection, ...bggResults, ...notbggResults];
+ }
+ private async searchByCollectionName(keyword: string, seen: Set<string>) {
+  const {results} = await this.db.prepare(`SELECT c.display_name, g.bgg_id, g.primary_name, g.game_type, n.seq, n.name notbgg_name, n.type notbgg_type
+   FROM v2_collection_items c JOIN v2_games g ON g.id = c.game_id
+   LEFT JOIN v2_collection_management m ON m.collection_item_id = c.id
+   LEFT JOIN notbgg_games n ON n.game_id = g.id AND n.archived_at IS NULL
+   WHERE c.record_scope = 'production' AND m.archived_at IS NULL AND instr(lower(c.display_name), ?) > 0
+    AND (g.bgg_id IS NOT NULL OR n.seq IS NOT NULL)
+   ORDER BY c.id LIMIT 20`).bind(keyword).all<{display_name: string; bgg_id: number | null; primary_name: string | null;
+    game_type: string; seq: number | null; notbgg_name: string | null; notbgg_type: string | null}>();
+  const v2Type: Record<string, string> = {base: 'boardgame', standalone: 'boardgame', expansion: 'boardgameexpansion', accessory: 'boardgameaccessory'};
+  const out: {ref: GameRef; name: string; type: string}[] = [];
+  for (const row of results) {
+   const ref = row.seq !== null
+    ? parseGameRef({source: 'notbgg', notBggId: `NotBGG:${String(row.seq).padStart(6, '0')}`})
+    : {source: 'bgg' as const, bggId: row.bgg_id!};
+   const key = gameCatalogKey(ref);
+   if (seen.has(key)) continue;
+   seen.add(key);
+   const game = ref.source === 'bgg' ? getGames().find(g => g.bggId === ref.bggId && g.bgg) : undefined;
+   const catalogName = row.seq !== null ? row.notbgg_name : game?.name ?? row.primary_name;
+   const type = row.seq !== null ? row.notbgg_type ?? 'boardgame' : game?.bgg?.gameType ?? v2Type[row.game_type] ?? 'boardgame';
+   const name = catalogName && catalogName !== row.display_name ? `${row.display_name}（${catalogName}）` : row.display_name;
+   out.push({ref, name, type});
+  }
+  return out;
  }
  private async relinkTarget(ref: GameRef) {
   if (ref.source === 'bgg') {

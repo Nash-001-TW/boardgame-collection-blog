@@ -58,6 +58,28 @@ test('synced BGG catalog in disposable D1 with all migrations', async t => {
         assert.deepEqual(metadata, { primary_name: name, game_type: 'base' });
     });
 
+    await t.test('collection names (e.g. Chinese titles) find the linked game once, unarchived only', async () => {
+        const item = await db.prepare('SELECT c.id FROM v2_collection_items c JOIN v2_games g ON g.id=c.game_id WHERE g.bgg_id=?')
+            .bind(id + 1).first<{ id: number }>();
+        const rename = (name: string) => db.prepare('UPDATE v2_collection_items SET display_name=? WHERE id=?').bind(name, item!.id).run();
+        await rename('小小史詩克蘇魯豪華版');
+        const expected = [{ ref: ref(id + 1), name: '小小史詩克蘇魯豪華版（' + lastSuccessfulName + '）', type: 'boardgame' }];
+        assert.deepEqual(await catalog.search('小小史詩克蘇魯'), expected);
+        assert.deepEqual(await catalog.search('  小小史詩  '), expected);
+        // A game already found by its catalog name is not listed twice.
+        assert.deepEqual(await catalog.search(lastSuccessfulName), [{ ref: ref(id + 1), name: lastSuccessfulName, type: 'boardgame', synced: true }]);
+        await rename(input.displayName);
+        // NotBGG games match too, and archived collections are ignored (archives are immutable, so archive last).
+        const notbggRef = { source: 'notbgg' as const, notBggId: original.notBggId };
+        await catalog.create(notbggRef, { displayName: '封存中文收藏', acquisitionStatus: 'owned' },
+            { ...ctx, idempotencyKey: 'catalog-archived-name' });
+        assert.deepEqual(await catalog.search('封存中文'), [{ ref: notbggRef, name: '封存中文收藏（Fixture profile）', type: 'boardgameexpansion' }]);
+        const collectionId = (await db.prepare("SELECT id FROM v2_collection_items WHERE display_name='封存中文收藏'")
+            .first<{ id: number }>())!.id;
+        await db.prepare("UPDATE v2_collection_management SET archived_at='2026-12-08' WHERE collection_item_id=?").bind(collectionId).run();
+        assert.deepEqual(await catalog.search('封存中文'), []);
+    });
+
     await t.test('never-successful and invalid caches are ineligible', async () => {
         assert.deepEqual(await catalog.search('Invalid catalog'), []);
         for (let invalidId = id + 2; invalidId <= id + 6; invalidId++) {

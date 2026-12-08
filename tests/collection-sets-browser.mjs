@@ -290,6 +290,25 @@ try {
     console.log('PASS three levels, subtree moves, archive guard and set selection');
 
     await navigate(page + '?set=' + root);
+    // Add-member dialog: the shared picker's search button sits beside the field, never on top of it.
+    await action('member_add');
+    const pickerLayout = await evaluate(() => {
+        const box = selector => document.querySelector('[data-set-dialog] ' + selector).getBoundingClientRect();
+        const input = box('[data-picker-form] input'), search = box('[data-picker-form] button');
+        const cancel = box('[data-set-cancel]'), save = box('[data-set-save]');
+        const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+        return { overlap: overlap(input, search) || overlap(cancel, save), heights: [input.height, search.height, cancel.height, save.height],
+            aligned: Math.abs(input.bottom - search.bottom) < 2 || search.top >= input.bottom + 4 };
+    });
+    assert.equal(pickerLayout.overlap, false);
+    assert.ok(pickerLayout.heights.every(height => height >= 44), JSON.stringify(pickerLayout.heights));
+    assert.ok(pickerLayout.aligned);
+    {
+        const { data } = await cdp('Page.captureScreenshot', { format: 'png', fromSurface: true });
+        await writeFile(join(output, 'collection-sets-member-add-1440.png'), Buffer.from(data, 'base64'));
+    }
+    await click('[data-set-cancel]');
+    console.log('PASS add-member dialog picker layout');
     await add(games[0].id);
     await add(games[1].id);
     await add(games[2].id);
