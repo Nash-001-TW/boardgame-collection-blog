@@ -130,6 +130,7 @@ test('S05 derives status, linked ID and count and deduplicates a subtree', async
         const [, withPhoto] = await readCollectionSets(db, { archived: false });
         assert.equal(withPhoto.members[2].cover, '/api/admin/collection/component-photos/' + photo);
         assert.equal(withPhoto.members[3].cover, null);
+        assert.deepEqual(withPhoto.members.map(row => row.cover_is_component_photo), [false, false, true, false]);
         assert.equal('component_photo' in withPhoto.members[2], false);
     } finally { sqlite.close(); }
 });

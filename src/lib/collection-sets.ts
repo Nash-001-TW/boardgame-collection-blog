@@ -129,13 +129,15 @@ export async function readCollectionSets(db: D1Database, { archived }: { archive
         const game = member.bgg_id === null ? null : catalog.get(member.bgg_id) ??
             (cache_json ? gameFromCache({ bgg_id: member.bgg_id, cache_json }) : null);
         const identity = identityKey(member);
+        const catalogCover = member.bgg_id === null ? safeImage(notbgg_image) : safeImage(game?.bgg?.thumbnail || game?.bgg?.image);
+        const photoCover = catalogCover ? null : componentPhotoUrl(component_photo);
         return { ...fields, identity, name: game?.name ?? notbgg_name ?? identity,
             type: game?.bgg?.gameType ?? notbgg_type ?? 'unknown', costs: sumCosts(costsByMember.get(member.id) ?? []),
             // SET-Q410 (R1-11): covers come only from the static catalog, the bgg_games cache or the
             // NotBGG record already read here; never from a BGG API call. Without one, the linked
             // collection's component photo is served by the protected admin photo route.
-            cover: (member.bgg_id === null ? safeImage(notbgg_image) : safeImage(game?.bgg?.thumbnail || game?.bgg?.image))
-                ?? componentPhotoUrl(component_photo) };
+            // The page labels a component photo like the collection list does (SET-PHOTO-LABEL-20261208-01).
+            cover: catalogCover ?? photoCover, cover_is_component_photo: photoCover !== null };
     });
     const rows = sets.results as SetRow[];
     const counts = (items: typeof decorated) => ({

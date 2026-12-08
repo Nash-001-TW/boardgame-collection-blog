@@ -185,7 +185,7 @@ const navigation = { ...(selected ? { set: String(selected.id) } : {}), ...(arch
               </div>
               {selected.members.map((member, position) => <div class="set-member" role="row" data-member-status={member.status}>
                 <div class="set-member-name" role="cell">
-                  <span class="set-cover" aria-hidden="true"><AdminIcon name="box" size={20}/>{member.cover && <img src={member.cover} alt="" width="40" height="52" loading="lazy" referrerpolicy="no-referrer"/>}</span>
+                  <span class="set-cover" aria-hidden="true"><AdminIcon name="box" size={20}/>{member.cover && <span class="admin-collection-cover-media"><img src={member.cover} alt="" width="40" height="52" loading="lazy" referrerpolicy="no-referrer"/>{member.cover_is_component_photo && <span class="admin-collection-cover-label">{t('組件照片', 'Photo')}</span>}</span>}</span>
                   <span>{member.collection_id ? <a href={'/admin/collection/' + member.collection_id + '?lang=' + lang}>{memberName(member)}</a> : <strong>{memberName(member)}</strong>}
                     <small>{member.identity}<span class="set-member-type-inline"> · {adminGameTypeLabel(member.type, en)}</span></small></span>
                 </div>
@@ -336,6 +336,8 @@ const navigation = { ...(selected ? { set: String(selected.id) } : {}), ...(arch
   .set-cover { position: relative; flex: none; display: grid; place-items: center; inline-size: 40px; block-size: 52px;
     border-radius: .35rem; background: var(--wood-soft); color: var(--wood); overflow: hidden; }
   .set-cover img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; }
+  /* The shared label (admin-theme.css) sized for the 40px cell: four CJK characters or "Photo" on one line. */
+  .set-cover .admin-collection-cover-label { font-size: .5625rem; white-space: nowrap; }
   .set-money { font-variant-numeric: tabular-nums; text-align: end; }
   .set-status { display: inline-block; padding: .15rem .45rem; border-radius: .4rem; color: var(--ink); background: var(--neutral-soft); white-space: nowrap; }
   .set-status[data-status="owned"] { background: var(--success-soft); }

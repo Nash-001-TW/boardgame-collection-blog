@@ -105,7 +105,11 @@ sqlite.exec(`INSERT INTO v2_games(id,bgg_id,primary_name) VALUES(10,931001,'Owne
     -- S2: costs for the owned and preordered games; the owned expansion has none (shown as missing).
     INSERT INTO v2_purchase_orders(id,currency_code,item_subtotal_minor,status) VALUES(1,'TWD',12800,'paid'),(2,'USD',45,'completed');
     INSERT INTO v2_purchase_allocations(purchase_order_id,collection_item_id,allocated_minor,allocation_method) VALUES
-        (1,10,9600,'manual'),(1,11,3200,'weighted'),(2,10,45,'direct')`);
+        (1,10,9600,'manual'),(1,11,3200,'weighted'),(2,10,45,'direct');
+    -- SET-PHOTO-LABEL-20261208-01: the preordered game has no catalog cover, only a component photo.
+    INSERT INTO v2_component_definitions(id,collection_item_id,component_name) VALUES(931,11,'Board');
+    INSERT INTO v2_component_photos(definition_id,object_key,thumb_key,content_type,width,height,byte_size)
+        VALUES(931,'photo','3f2c1b0a-9d8e-4f7a-8b6c-5d4e3f2a1b0c','image/webp',1,1,1)`);
 
 const server = createServer(async (req, res) => {
     try {
@@ -121,7 +125,11 @@ const server = createServer(async (req, res) => {
         const request = new Request(url, { headers, method: req.method,
             body: chunks.length ? Buffer.concat(chunks) : undefined });
         let rendered;
-        if (url.pathname.startsWith('/api/admin/collection-sets')) {
+        if (url.pathname.startsWith('/api/admin/collection/component-photos/')) {
+            // The fixture has no R2 bucket; a fixed image stands in for the protected photo route.
+            rendered = new Response('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="52"><rect width="40" height="52" fill="#4a7"/></svg>',
+                { headers: { 'Content-Type': 'image/svg+xml' } });
+        } else if (url.pathname.startsWith('/api/admin/collection-sets')) {
             rendered = await handleCollectionSetsRequest(request, bindings);
         } else if (url.pathname.startsWith('/api/admin/collection/')) {
             rendered = await handleCollectionAdminRequest(request, bindings);
@@ -376,11 +384,21 @@ try {
                 missing: document.querySelector('[data-spending-missing]')?.innerText,
                 members: [...document.querySelectorAll('[data-member-costs]')].map(item => item.textContent.trim()),
                 names: [...document.querySelectorAll('.set-member-name :is(a, strong)')].map(item => item.textContent.trim()),
+                labels: [...document.querySelectorAll('.set-cover')].map(cover => {
+                    const label = cover.querySelector('.admin-collection-cover-label');
+                    const image = cover.querySelector('img');
+                    return label && { text: label.textContent, fits: label.scrollWidth <= cover.clientWidth,
+                        loaded: image.complete && image.naturalWidth > 0,
+                        imageAbove: image.getBoundingClientRect().bottom <= label.getBoundingClientRect().top + 1 };
+                }).filter(Boolean),
                 child: document.querySelector('.set-children a')?.innerText,
             }));
             // Member names follow the UI language: the collection's own name in Chinese, the catalog name in English.
             assert.ok(spending.names.includes(lang === 'en' ? '預購示例 · Preordered game' : '預購中文名稱'), JSON.stringify(spending.names));
             assert.ok(!spending.names.includes(lang === 'en' ? '預購中文名稱' : '預購示例 · Preordered game'), JSON.stringify(spending.names));
+            // A component photo carries the same label as the collection list, on one line inside the 40px cover.
+            assert.deepEqual(spending.labels, [{ text: lang === 'en' ? 'Photo' : '組件照片', fits: true, loaded: true, imageAbove: true }],
+                JSON.stringify(spending.labels));
             assert.match(spending.direct, lang === 'en' ? /Direct member spending/ : /直屬成員花費/);
             assert.match(spending.subtree, lang === 'en' ? /Whole set spending/ : /整個套組花費/);
             assert.match(spending.direct, /TWD\s*3,200(?![.\d])/);
