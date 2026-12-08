@@ -338,6 +338,9 @@ const navigation = { ...(selected ? { set: String(selected.id) } : {}), ...(arch
   .set-cover img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; }
   /* The shared label (admin-theme.css) sized for the 40px cell: four CJK characters or "Photo" on one line. */
   .set-cover .admin-collection-cover-label { font-size: .5625rem; white-space: nowrap; }
+  /* The scoped `.set-cover img` above outranks the shared grid rule, which would leave the photo
+     covering its label; with a label the photo takes the first grid row instead. */
+  .set-cover .admin-collection-cover-media:has(.admin-collection-cover-label) img { position: static; min-block-size: 0; }
   .set-money { font-variant-numeric: tabular-nums; text-align: end; }
   .set-status { display: inline-block; padding: .15rem .45rem; border-radius: .4rem; color: var(--ink); background: var(--neutral-soft); white-space: nowrap; }
   .set-status[data-status="owned"] { background: var(--success-soft); }

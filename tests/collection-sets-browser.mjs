@@ -45,6 +45,9 @@ const bundled = await build({
                 const result = transform(await readFile(args.path, 'utf8'), {
                     filename: args.path.replaceAll('\\', '/'), internalURL: 'astro/compiler-runtime',
                     resultScopedSlot: true, resolvePath: specifier => specifier,
+                    // Astro builds scoped CSS with attribute selectors; the compiler default `:where()` has
+                    // lower specificity and once hid a production-only overlap (SET-PHOTO-LABEL-FIX-20261208-01).
+                    scopedStyleStrategy: 'attribute',
                 });
                 assert.deepEqual(result.diagnostics.filter(item => item.severity === 'error'), []);
                 styles.push(...result.css.map(String));
