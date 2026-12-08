@@ -1,6 +1,7 @@
 import { eligibleCache, gameFromCache, readSyncedBggGame } from './bgg-d1-catalog';
 import { getGames } from './games';
 import { HttpError } from './notbgg-admin-api';
+import { componentPhotoKey } from './collection-cover';
 import { safeImage } from './notbgg-public';
 
 type SetRow = {
@@ -14,7 +15,11 @@ type MemberRow = Identity & {
 type Status = 'owned' | 'preordered' | 'wishlist' | 'not_owned';
 type MemberData = MemberRow & {
     cache_json: string | null; notbgg_name: string | null; notbgg_type: string | null; notbgg_image: string | null;
-    status: Status; collection_count: number; collection_id: number | null; collection_name: string | null;
+    status: Status; collection_count: number; collection_id: number | null; collection_name: string | null; component_photo: string | null;
+};
+const componentPhotoUrl = (value: string | null) => {
+    const key = componentPhotoKey(value);
+    return key ? '/api/admin/collection/component-photos/' + key : null;
 };
 const identityKey = (member: Identity) => member.bgg_id !== null
     ? 'BGG:' + member.bgg_id : 'NotBGG:' + String(member.notbgg_seq).padStart(6, '0');
@@ -81,6 +86,11 @@ export async function readCollectionSets(db: D1Database, { archived }: { archive
         SELECT m.id, m.set_id, m.bgg_id, m.notbgg_seq, m.sort_order, m.archived_at,
             m.notbgg_name, m.notbgg_type, m.notbgg_image, m.cache_json, m.collection_id, m.collection_count,
             i.display_name AS collection_name,
+            -- SET-PHOTO-20261208-01: same pick as the collection list's componentPhotoSql (first
+            -- definition's language-neutral photo of the linked collection), read in this query.
+            (SELECT photo.thumb_key FROM v2_component_definitions d
+                JOIN v2_component_photos photo ON photo.definition_id = d.id AND COALESCE(photo.language_code, '') = ''
+                WHERE d.collection_item_id = m.collection_id ORDER BY d.id LIMIT 1) AS component_photo,
             CASE WHEN i.acquisition_status IN ('owned','preordered','wishlist')
                 THEN i.acquisition_status ELSE 'not_owned' END AS status
         FROM matched m LEFT JOIN v2_collection_items i ON i.id = m.collection_id
@@ -115,15 +125,17 @@ export async function readCollectionSets(db: D1Database, { archived }: { archive
     const costsByMember = Map.groupBy(costs.results as CostRow[], row => row.member_id);
     const catalog = new Map(getGames().filter(game => game.bgg).map(game => [game.bggId, game]));
     const decorated = (members.results as MemberData[]).map(member => {
-        const { cache_json, notbgg_name, notbgg_type, notbgg_image, ...fields } = member;
+        const { cache_json, notbgg_name, notbgg_type, notbgg_image, component_photo, ...fields } = member;
         const game = member.bgg_id === null ? null : catalog.get(member.bgg_id) ??
             (cache_json ? gameFromCache({ bgg_id: member.bgg_id, cache_json }) : null);
         const identity = identityKey(member);
         return { ...fields, identity, name: game?.name ?? notbgg_name ?? identity,
             type: game?.bgg?.gameType ?? notbgg_type ?? 'unknown', costs: sumCosts(costsByMember.get(member.id) ?? []),
             // SET-Q410 (R1-11): covers come only from the static catalog, the bgg_games cache or the
-            // NotBGG record already read here; never from a BGG API call.
-            cover: member.bgg_id === null ? safeImage(notbgg_image) : safeImage(game?.bgg?.thumbnail || game?.bgg?.image) };
+            // NotBGG record already read here; never from a BGG API call. Without one, the linked
+            // collection's component photo is served by the protected admin photo route.
+            cover: (member.bgg_id === null ? safeImage(notbgg_image) : safeImage(game?.bgg?.thumbnail || game?.bgg?.image))
+                ?? componentPhotoUrl(component_photo) };
     });
     const rows = sets.results as SetRow[];
     const counts = (items: typeof decorated) => ({

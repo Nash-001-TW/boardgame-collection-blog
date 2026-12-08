@@ -119,6 +119,18 @@ test('S05 derives status, linked ID and count and deduplicates a subtree', async
         assert.equal(child.members[3].name, 'BGG:910012');
         // The linked collection's own name is returned for language-aware display (Chinese UI).
         assert.deepEqual(child.members.slice(1).map(row => row.collection_name), ['Purchase', 'Wishlist', null]);
+        assert.equal(child.members[2].cover, null);
+        // SET-PHOTO-20261208-01: a member without a catalog cover falls back to the component
+        // photo of its linked collection, picked like the collection list (first photographed definition).
+        const photo = '0f8fad5b-d9cb-469f-a165-70867728950e';
+        sqlite.exec(`INSERT INTO v2_component_definitions(id,collection_item_id,component_name)
+                VALUES(901,11,'No photo'),(902,11,'Cards'),(903,11,'Later');
+            INSERT INTO v2_component_photos(definition_id,object_key,thumb_key,content_type,width,height,byte_size)
+            VALUES(902,'b','${photo}','image/webp',1,1,1),(903,'c','1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed','image/webp',1,1,1)`);
+        const [, withPhoto] = await readCollectionSets(db, { archived: false });
+        assert.equal(withPhoto.members[2].cover, '/api/admin/collection/component-photos/' + photo);
+        assert.equal(withPhoto.members[3].cover, null);
+        assert.equal('component_photo' in withPhoto.members[2], false);
     } finally { sqlite.close(); }
 });
 
