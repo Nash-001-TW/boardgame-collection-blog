@@ -296,6 +296,44 @@ try{
  await click(option(1,1));await capture('selected-en-1280','[data-purchase-picker]');
  await goto('/admin/purchases?id='+fourLineId+'&lang=en');await capture('edit-en-1280','[data-purchase-lines]');
  console.log('PASS collection picker, prefill, keyboard, archived rows, custom description, fallback and four-line purchase');
+ // PLR-20261209-01: saved lines are marked, can be undone, are confirmed on save and keep at least one line.
+ const dialogs=[];ws.addEventListener('message',({data})=>{const reply=JSON.parse(data);if(reply.method==='Page.javascriptDialogOpening')dialogs.push(reply.params.message);});
+ const savedLines=()=>f.sqlite.prepare('SELECT collection_item_id FROM v2_purchase_order_lines WHERE purchase_order_id=? ORDER BY line_number').all(fourLineId).map(row=>row.collection_item_id);
+ await width(1280);await goto('/admin/purchases?id='+fourLineId+'&lang=zh-TW');
+ const lineState=n=>evaluate(selector=>{const row=document.querySelector(selector);const visible=element=>!!element&&!element.hidden&&!!element.getClientRects().length;
+  return {removed:row.hasAttribute('data-removed'),notice:visible(row.querySelector('[data-removed-notice]')),restore:visible(row.querySelector('[data-restore-line]')),
+   remove:visible(row.querySelector('[data-delete-saved-line]')),removeDisabled:row.querySelector('[data-delete-saved-line]').disabled,
+   inputsDisabled:[...row.querySelectorAll('.fields input:not([data-picker-query])')].every(input=>input.disabled),
+   focus:document.activeElement?.hasAttribute('data-restore-line')?'restore':document.activeElement?.hasAttribute('data-delete-saved-line')?'delete':'',
+   heights:[...row.querySelectorAll('.saved-line-actions button')].filter(visible).map(button=>button.getBoundingClientRect().height>=44)};},line(n));
+ const moneyPreview=()=>evaluate(()=>document.querySelector('[data-money-preview]').textContent);
+ await fill(line(2),{price:30});const fullPreview=await moneyPreview();
+ await click(line(2)+' [data-delete-saved-line]');
+ assert.deepEqual(await lineState(2),{removed:true,notice:true,restore:true,remove:false,removeDisabled:false,inputsDisabled:true,focus:'restore',heights:[true]});
+ assert.notEqual(await moneyPreview(),fullPreview);
+ await click(line(2)+' [data-restore-line]');
+ assert.deepEqual(await lineState(2),{removed:false,notice:false,restore:false,remove:true,removeDisabled:false,inputsDisabled:false,focus:'delete',heights:[true]});
+ assert.equal(await moneyPreview(),fullPreview);
+ await click(line(2)+' [data-delete-saved-line]');await click(line(4)+' [data-delete-saved-line]');
+ for(const n of [1280,375]){await width(n);await capture('delete-zh-'+n,'[data-purchase-lines]');}
+ await width(1280);
+ await submit(form);await text('[data-purchase-status]','採購已儲存');
+ assert.deepEqual(dialogs,['將刪除 2 筆已儲存的明細，刪除後無法復原。確定要儲存嗎？']);
+ assert.deepEqual(savedLines(),[2,2]);
+ // Two lines left: marking one leaves the other as the last line, which cannot be marked.
+ await click(line(1)+' [data-delete-saved-line]');
+ assert.equal((await lineState(2)).removeDisabled,true);
+ assert.equal(await evaluate(()=>!document.querySelector('[data-last-line-hint]').hidden),true);
+ await capture('delete-last-zh-1280','[data-purchase-lines]');
+ await click(line(1)+' [data-restore-line]');
+ assert.equal((await lineState(2)).removeDisabled,false);
+ assert.equal(await evaluate(()=>document.querySelector('[data-last-line-hint]').hidden),true);
+ await goto('/admin/purchases?id='+fourLineId+'&lang=en');
+ await click(line(2)+' [data-delete-saved-line]');
+ assert.equal(await evaluate(selector=>document.querySelector(selector+' [data-removed-notice]').textContent+' / '+document.querySelector(selector+' [data-restore-line]').textContent,line(2)),'This line will be deleted when you save. / Undo');
+ await capture('delete-en-1280','[data-purchase-lines]');
+ assert.equal(await evaluate(()=>!document.querySelector('[data-last-line-hint]').hidden),true);
+ console.log('PASS saved line delete: mark, undo, focus, confirmation, renumbering, last line kept and English labels');
  for(let i=0;i<22;i++)f.sqlite.prepare("INSERT INTO v2_purchase_orders(status,merchant_name,ordered_at) VALUES('cancelled','Cancelled fixture','2026-11-30')").run();
  await goto('/admin/purchases?year=2026&merchant=Cancelled&lang=zh-TW');
  await text('main','沒有符合條件的採購');

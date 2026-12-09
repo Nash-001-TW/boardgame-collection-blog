@@ -86,6 +86,7 @@ if(listMode&&data){
    <p>{t('商品金額為各明細「數量 × 單價 − 本項折扣」合計；淨支付額再加運費、稅費與費用，扣訂單折扣及退款。比例分攤以最大餘數法分配最後的整數單位。','Item subtotal is quantity × price − line discount. Net payment adds shipping, tax and fees, then subtracts order discount and refunds. Proportional allocation uses largest remainders for the final whole units.')}</p>
    <div data-purchase-lines>{creating?<PurchaseLine lang={lang} collectionId={prefillId} collectionName={prefillName}/>:detail!.lines.map(line=><PurchaseLine lang={lang} row={line} existing allocated={detail!.allocations.filter(a=>a.purchase_order_line_id===line.id).reduce((sum,a)=>sum+Number(a.allocated_minor),0)}/>)}</div>
    <template data-line-template><PurchaseLine lang={lang}/></template>
+   <p data-last-line-hint hidden>{t('訂單至少要有一筆明細；整張訂單都錯時，請把採購狀態改為「取消」。','An order needs at least one line. If the whole order is wrong, set its status to Cancelled.')}</p>
    <button type="button" class="admin-button" data-add-line>{t('增加明細','Add line')}</button>
    <p data-money-preview aria-live="polite"></p>
    <fieldset data-duplicate-warning hidden>

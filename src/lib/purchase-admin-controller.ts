@@ -146,15 +146,45 @@ if(root){
    const line=form.querySelector<HTMLTemplateElement>('[data-line-template]')!.content.cloneNode(true) as DocumentFragment;
    setupPicker(line.querySelector<HTMLElement>('[data-purchase-picker]')!);
    lines.appendChild(line);
+   refreshRemoval();
    preview();
   });
-  form.addEventListener('click',event=>{const target=event.target;if(target instanceof HTMLElement&&target.closest('[data-remove-line]')){target.closest('[data-purchase-line]')?.remove();preview();}});
+  const lastLineHint=form.querySelector<HTMLElement>('[data-last-line-hint]');
+  const keptRows=()=>[...lines.querySelectorAll<HTMLElement>('[data-purchase-line]')].filter(row=>!row.hasAttribute('data-removed'));
+  // PLR-Q422: an order keeps at least one line, so the last kept saved line cannot be marked.
+  function refreshRemoval(){
+   const last=keptRows().length<=1;
+   lines.querySelectorAll<HTMLButtonElement>('[data-delete-saved-line]').forEach(button=>{if(!button.hidden)button.disabled=busy||last;});
+   lines.querySelectorAll<HTMLElement>('[data-purchase-line][data-removed]').forEach(row=>row.querySelectorAll<HTMLButtonElement>('.fields button').forEach(button=>button.disabled=true));
+   if(lastLineHint)lastLineHint.hidden=!last||!lines.querySelector('[data-delete-saved-line]');
+  }
+  function markRemoved(row:HTMLElement,removed:boolean){
+   row.toggleAttribute('data-removed',removed);
+   row.querySelectorAll<HTMLInputElement|HTMLButtonElement>('.fields input, .fields button').forEach(field=>{
+    // Picker query stays disabled while a collection is selected; restore only what marking disabled.
+    if(removed){if(!field.disabled){field.disabled=true;field.dataset.disabledByRemoval='';}}
+    else if(field.hasAttribute('data-disabled-by-removal')){field.disabled=false;delete field.dataset.disabledByRemoval;}
+   });
+   row.querySelector<HTMLButtonElement>('[data-delete-saved-line]')!.hidden=removed;
+   row.querySelector<HTMLElement>('[data-removed-notice]')!.hidden=!removed;
+   const restore=row.querySelector<HTMLButtonElement>('[data-restore-line]')!;restore.hidden=!removed;
+   refreshRemoval();preview();
+   (removed?restore:row.querySelector<HTMLButtonElement>('[data-delete-saved-line]')!).focus();
+  }
+  form.addEventListener('click',event=>{const target=event.target;if(!(target instanceof HTMLElement))return;
+   const row=target.closest<HTMLElement>('[data-purchase-line]');
+   if(target.closest('[data-remove-line]')){row?.remove();refreshRemoval();preview();}
+   else if(row&&target.closest('[data-delete-saved-line]')&&keptRows().length>1)markRemoved(row,true);
+   else if(row&&target.closest('[data-restore-line]'))markRemoved(row,false);
+  });
   function input(){
    const body:Record<string,unknown>={};const data=new FormData(form!);
    for(const name of ['date','merchant','reference','currency','status','notes','method'])body[name]=String(data.get(name)??'');
    for(const name of ['id','revision','shipping','tax','fee','discount','refunded'])body[name]=Number(data.get(name));
    if(!warning.hidden&&confirmation.checked)body.confirmDuplicate=true;
-   body.lines=[...lines.querySelectorAll('[data-purchase-line]')].map(row=>{const value=(name:string)=>(row.querySelector('[name='+name+']') as HTMLInputElement).value;return {collectionId:Number(value('collectionId')),description:value('description'),quantity:Number(value('quantity')),price:Number(value('price')),discount:Number(value('discount')),allocated:Number(value('allocated'))};});return body;
+   const removedLineNumbers=[...lines.querySelectorAll<HTMLElement>('[data-purchase-line][data-removed]')].map(row=>Number(row.dataset.lineNumber));
+   if(removedLineNumbers.length)body.removedLineNumbers=removedLineNumbers;
+   body.lines=keptRows().map(row=>{const value=(name:string)=>(row.querySelector('[name='+name+']') as HTMLInputElement).value;return {collectionId:Number(value('collectionId')),description:value('description'),quantity:Number(value('quantity')),price:Number(value('price')),discount:Number(value('discount')),allocated:Number(value('allocated'))};});return body;
   }
   function targets(body:Record<string,unknown>){
    const rows=body.lines as {collectionId:number}[];
@@ -190,8 +220,11 @@ if(root){
   }
   form.addEventListener('input',changed);form.addEventListener('change',changed);
   confirmation.addEventListener('change',()=>{saveButton.disabled=busy||!confirmation.checked;});
+  refreshRemoval();
   preview();
   form.addEventListener('submit',async event=>{event.preventDefault();if(busy||(!warning.hidden&&!confirmation.checked))return;
+   const removing=lines.querySelectorAll('[data-purchase-line][data-removed]').length;
+   if(removing&&!confirm(t(`將刪除 ${removing} 筆已儲存的明細，刪除後無法復原。確定要儲存嗎？`,`${removing} saved ${removing===1?'line':'lines'} will be deleted. This cannot be undone. Save now?`)))return;
    const serialized=JSON.stringify(input());if(command?.body!==serialized)command={body:serialized,key:crypto.randomUUID()};
    busy=true;form.querySelectorAll('button').forEach(b=>b.disabled=true);status.textContent=t('儲存中…','Saving…');
    try{const response=await fetch('/api/admin/purchases',{method:'POST',headers:{'Content-Type':'application/json','X-NotBGG-Request':'1','Idempotency-Key':command.key},body:serialized});const result=await response.json() as {success?:boolean;data?:{id:number};error?:{code:string;duplicates?:DuplicatePurchase[]}};
@@ -222,9 +255,10 @@ if(root){
     try{sessionStorage.setItem(saved,'1');}catch{}
     location.href='/admin/purchases?id='+result.data.id+'&lang='+(en?'en':'zh-TW');
    }catch(error){const code=error instanceof Error?error.message:'';status.textContent=code==='ALLOCATION_EXCEEDS_TOTAL'?t('分攤合計超過訂單淨額。','Allocations exceed the order net amount.')
+    :code==='PURCHASE_LINE_REMOVAL_MISMATCH'||code==='PURCHASE_LINES_RETAINED'?t('明細與已儲存的內容對不上，請重新載入後再刪除。','The lines no longer match the saved order. Reload before deleting lines.')
     :code==='PURCHASE_READ_ONLY'||code==='PURCHASE_STATE_CHANGED'?t('採購已變更或已有引用，請重新載入；歷史資料維持唯讀。','Purchase changed or has dependencies. Reload; historical data is read only.')
     :t('無法儲存。請檢查整數金額、日期、收藏歸屬、權限及分攤比例。','Could not save. Check integer amounts, dates, collection targets, access and allocation weights.');status.dataset.tone='error';status.focus();
-   }finally{busy=false;form.querySelectorAll('button').forEach(b=>b.disabled=false);saveButton.disabled=!warning.hidden&&!confirmation.checked;}
+   }finally{busy=false;form.querySelectorAll('button').forEach(b=>b.disabled=false);saveButton.disabled=!warning.hidden&&!confirmation.checked;refreshRemoval();}
   });
  }
 }

@@ -137,3 +137,81 @@ test('purchase allocations and private copy conditions in isolated SQLite',async
  });
  }finally{f.sqlite.close();auth.restore();}
 });
+
+test('PLR-20261209-01 saved lines are deleted only when named, renumbered and never below one line',async t=>{
+ const f=await sleeveWorkflowFixture(),auth=await accessFixture();
+ try{
+  f.sqlite.exec(`INSERT INTO v2_collection_items(id,display_name,acquisition_status,record_scope) VALUES(3,'Third collection','owned','production')`);
+  const jwt=await auth.token(),bindings={...auth.bindings,DB:f.db,NOTBGG_WRITE_LIMITER:{limit:async()=>({success:true})}};
+  let sequence=0;
+  const send=(body:unknown,key='plr-request-key-'+(++sequence))=>handlePurchaseAdminRequest(new Request('http://localhost/api/admin/purchases',{method:'POST',
+   headers:{'Content-Type':'application/json',Origin:'http://localhost','X-NotBGG-Request':'1','Idempotency-Key':key,'Cf-Access-Jwt-Assertion':jwt},body:JSON.stringify(body)}),bindings);
+  const code=async(response:Response)=>((await response.json()) as {error?:{code:string}}).error?.code;
+  const line=(collectionId:number,price:number,allocated=price)=>({collectionId,description:'Line '+collectionId,quantity:1,price,discount:0,allocated});
+  const base={date:'2026-12-09',merchant:'Shop',reference:'',currency:'TWD',shipping:0,tax:0,fee:0,discount:0,refunded:0,status:'paid',notes:'',confirmDuplicate:true};
+  const create=async(method:string,lines:unknown[])=>{const response=await send({...base,id:0,revision:0,method,lines});assert.equal(response.status,201,JSON.stringify(await response.clone().json()));return ((await response.json()) as any).data.id as number;};
+  const rows=(id:number)=>f.sqlite.prepare('SELECT id,line_number,collection_item_id FROM v2_purchase_order_lines WHERE purchase_order_id=? ORDER BY line_number').all(id);
+  const allocations=(id:number)=>f.sqlite.prepare('SELECT purchase_order_line_id,collection_item_id,allocated_minor FROM v2_purchase_allocations WHERE purchase_order_id=? ORDER BY id').all(id);
+
+  await t.test('manual: deleting the middle line renumbers the rest and drops its amount from the order',async()=>{
+   const id=await create('manual',[line(1,100),line(2,200),line(3,300)]);
+   const response=await send({...base,id,revision:1,method:'manual',removedLineNumbers:[2],lines:[line(1,100),line(3,300)]});
+   assert.equal(response.status,201);
+   assert.deepEqual(rows(id).map(row=>[row.line_number,row.collection_item_id]),[[1,1],[2,3]]);
+   const lineIds=rows(id).map(row=>row.id);
+   assert.deepEqual(allocations(id).map(a=>[a.purchase_order_line_id,a.collection_item_id,a.allocated_minor]),[[lineIds[0],1,100],[lineIds[1],3,300]]);
+   const detail=await readPurchase(f.db,id);
+   assert.equal(detail.locked,false);assert.equal(detail.order.paid_minor,400);assert.equal(detail.order.unallocated_minor,0);
+  });
+
+  await t.test('weighted: deleting a line reallocates the order total over the kept lines; replay is stable',async()=>{
+   const id=await create('weighted',[line(1,100),line(2,300)]);
+   const edit={...base,id,revision:1,method:'weighted',shipping:40,removedLineNumbers:[1],lines:[line(2,300)]};
+   assert.equal((await send(edit,'plr-request-weighted')).status,201);
+   assert.equal((await send(edit,'plr-request-weighted')).status,200);
+   assert.deepEqual(rows(id).map(row=>[row.line_number,row.collection_item_id]),[[1,2]]);
+   assert.deepEqual(allocations(id).map(a=>[a.collection_item_id,a.allocated_minor]),[[2,340]]);
+  });
+
+  await t.test('kept and new lines together, mismatches and the last line',async()=>{
+   const id=await create('manual',[line(1,100),line(2,200)]);
+   // A dropped line without a removal list is still rejected, as before.
+   assert.equal(await code(await send({...base,id,revision:1,method:'manual',lines:[line(1,100)]})),'PURCHASE_LINES_RETAINED');
+   // Naming a line that does not exist, or dropping more lines than named, is rejected.
+   assert.equal(await code(await send({...base,id,revision:1,method:'manual',removedLineNumbers:[3],lines:[line(1,100),line(2,200)]})),'PURCHASE_LINE_REMOVAL_MISMATCH');
+   assert.equal(await code(await send({...base,id,revision:1,method:'manual',removedLineNumbers:[2],lines:[]})),'INVALID_PURCHASE_INPUT');
+   assert.equal(await code(await send({...base,id,revision:1,method:'manual',removedLineNumbers:[1,2],lines:[]})),'INVALID_PURCHASE_INPUT');
+   assert.equal(await code(await send({...base,id,revision:1,method:'manual',removedLineNumbers:[2,2],lines:[line(1,100)]})),'INVALID_PURCHASE_INPUT');
+   assert.equal(await code(await send({...base,id:0,revision:0,method:'manual',removedLineNumbers:[1],lines:[line(1,100)]})),'INVALID_PURCHASE_INPUT');
+   assert.deepEqual(rows(id).map(row=>row.collection_item_id),[1,2]);
+   // Delete line 1 and add a new line in the same save.
+   assert.equal((await send({...base,id,revision:1,method:'manual',removedLineNumbers:[1],lines:[line(2,200),line(3,50)]})).status,201);
+   assert.deepEqual(rows(id).map(row=>[row.line_number,row.collection_item_id]),[[1,2],[2,3]]);
+  });
+
+  await t.test('cancelled orders follow the same rule; locked orders stay read only',async()=>{
+   const id=await create('manual',[line(1,100),line(2,200)]);
+   assert.equal((await send({...base,id,revision:1,status:'cancelled',method:'manual',lines:[line(1,100),line(2,200)]})).status,201);
+   assert.equal((await send({...base,id,revision:2,status:'cancelled',method:'manual',removedLineNumbers:[2],lines:[line(1,100)]})).status,201);
+   assert.deepEqual(rows(id).map(row=>row.collection_item_id),[1]);
+
+   const locked=await create('manual',[line(1,100),line(2,200)]);
+   f.sqlite.prepare('INSERT INTO v2_acquisitions(owned_copy_id,purchase_order_line_id) VALUES(1,?)').run(rows(locked)[1].id as number);
+   assert.equal(await code(await send({...base,id:locked,revision:1,method:'manual',removedLineNumbers:[1],lines:[line(2,200)]})),'PURCHASE_READ_ONLY');
+   assert.deepEqual(rows(locked).map(row=>row.collection_item_id),[1,2]);
+  });
+
+  await t.test('an arrival recorded after the read rolls the whole delete back',async()=>{
+   const id=await create('manual',[line(1,100),line(2,200)]);
+   const before={lines:rows(id),allocations:allocations(id)};
+   const batch=f.db.batch.bind(f.db);
+   f.db.batch=(<T>(statements:D1PreparedStatement[])=>{
+    f.sqlite.prepare('INSERT INTO v2_acquisitions(owned_copy_id,purchase_order_line_id) VALUES(2,?)').run(before.lines[0].id as number);
+    return batch<T>(statements);
+   }) as typeof f.db.batch;
+   try{assert.equal((await send({...base,id,revision:1,method:'manual',removedLineNumbers:[2],lines:[line(1,100)]})).status,409);}
+   finally{f.db.batch=batch;}
+   assert.deepEqual({lines:rows(id),allocations:allocations(id)},before);
+  });
+ }finally{f.sqlite.close();auth.restore();}
+});

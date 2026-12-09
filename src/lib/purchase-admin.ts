@@ -107,7 +107,7 @@ export const purchaseUnlockedSql = `NOT EXISTS(SELECT 1 FROM v2_acquisitions WHE
    AND (SELECT COUNT(*) FROM v2_purchase_allocations WHERE purchase_order_id=v2_purchase_orders.id)=(SELECT COUNT(*) FROM v2_purchase_order_lines WHERE purchase_order_id=v2_purchase_orders.id)`;
 
 export async function writePurchase(db:D1Database,actor:string,key:string|null,body:Record<string,unknown>){
- fields(body,['id','revision','date','merchant','reference','currency','shipping','tax','fee','discount','refunded','status','notes','method','lines','confirmDuplicate']);
+ fields(body,['id','revision','date','merchant','reference','currency','shipping','tax','fee','discount','refunded','status','notes','method','lines','confirmDuplicate','removedLineNumbers']);
  if(body.confirmDuplicate!==undefined&&typeof body.confirmDuplicate!=='boolean')throw new HttpError(400,'INVALID_PURCHASE_INPUT');
  const id=purchaseInteger(body.id),revision=purchaseInteger(body.revision),date=purchaseDate(body.date),merchant=text(body.merchant,200),reference=text(body.reference,200),notes=text(body.notes,3000);
  const currency=text(body.currency,3);if(!/^[A-Z]{3}$/.test(currency))throw new HttpError(400,'INVALID_PURCHASE_INPUT');
@@ -121,12 +121,18 @@ export async function writePurchase(db:D1Database,actor:string,key:string|null,b
   const net=BigInt(quantity)*BigInt(price)-BigInt(discount);if(!description||net<0n||net>1_000_000_000_000n)throw new HttpError(400,'INVALID_PURCHASE_INPUT');
   return {collectionId,description,quantity,price,discount,allocated,net:Number(net)};
  });
+ // PLR-Q426: saved lines are removed only when named by their original line numbers, so a client
+ // that drops a line by mistake is still rejected (PURCHASE_LINES_RETAINED below).
+ const removed=body.removedLineNumbers===undefined?[]:body.removedLineNumbers;
+ if(!Array.isArray(removed)||removed.length>29||new Set(removed).size!==removed.length)throw new HttpError(400,'INVALID_PURCHASE_INPUT');
+ const removedLineNumbers=removed.map(value=>purchaseInteger(value,1,30)).sort((a,b)=>a-b);
+ if(removedLineNumbers.length&&!id)throw new HttpError(400,'INVALID_PURCHASE_INPUT');
  const shipping=purchaseInteger(body.shipping),tax=purchaseInteger(body.tax),fee=purchaseInteger(body.fee),discount=purchaseInteger(body.discount),refunded=purchaseInteger(body.refunded);
  const subtotal=lines.reduce((sum,line)=>sum+BigInt(line.net),0n),total=subtotal+BigInt(shipping)+BigInt(tax)+BigInt(fee)-BigInt(discount)-BigInt(refunded);
  if(subtotal>1_000_000_000_000n||total<0n||total>1_000_000_000_000n)throw new HttpError(400,'INVALID_PURCHASE_INPUT');
  const amounts=method==='weighted'?proportionalAllocation(Number(total),lines.map(line=>line.net)):lines.map(line=>line.allocated);
  if(amounts.reduce((n,a)=>n+BigInt(a),0n)>total)throw new HttpError(400,'ALLOCATION_EXCEEDS_TOTAL');
- const normalized={id,revision,date,merchant,reference,notes,currency,status,method,lines,shipping,tax,fee,discount,refunded,amounts,...(body.confirmDuplicate===true?{confirmDuplicate:true}:{})};
+ const normalized={id,revision,date,merchant,reference,notes,currency,status,method,lines,shipping,tax,fee,discount,refunded,amounts,...(removedLineNumbers.length?{removedLineNumbers}:{}),...(body.confirmDuplicate===true?{confirmDuplicate:true}:{})};
  const command=await receipt(db,actor,key,normalized,'purchase');const replay=await command.replay();if(replay)return replay;
  // Reserve identity in a single batch using the command key as a private temporary reference.
  // A failed guard is forced to rollback through the NOT NULL receipt below.
@@ -142,7 +148,9 @@ export async function writePurchase(db:D1Database,actor:string,key:string|null,b
    const retained=new Set(old.lines.map(line=>line.collection_item_id));
    duplicateTargets=collectionIds.filter(collectionId=>!retained.has(collectionId));
   }
-  if(lines.length<old.lines.length)throw new HttpError(400,'PURCHASE_LINES_RETAINED');
+  // Kept lines come first in their saved order, then any new lines; only named lines may go (PLR-Q421/Q426).
+  if(removedLineNumbers.some(lineNumber=>lineNumber>old.lines.length))throw new HttpError(400,'PURCHASE_LINE_REMOVAL_MISMATCH');
+  if(lines.length<old.lines.length-removedLineNumbers.length)throw new HttpError(400,removedLineNumbers.length?'PURCHASE_LINE_REMOVAL_MISMATCH':'PURCHASE_LINES_RETAINED');
   // New editor-owned allocations can be replaced atomically. Historical graphs are never claimed.
   statements.push(db.prepare(`UPDATE v2_purchase_orders SET admin_revision=admin_revision+1 WHERE id=? AND admin_managed=1 AND admin_revision=?
    AND ${purchaseUnlockedSql}
@@ -164,6 +172,10 @@ export async function writePurchase(db:D1Database,actor:string,key:string|null,b
   statements.push(...purchaseLineStatements(db,command.requestKey,index+1,line,line.collectionId,amounts[index],String(method)));
   // NULL line FK is permitted by the old schema, so enforce our line count and reference at commit.
  }
+ // Lines were rewritten by position as 1..n; rows past n are the removed ones. Allocations were cleared
+ // above and the unlocked guard rules out copies and sleeve ledger rows, so nothing still points at them.
+ if(id&&removedLineNumbers.length)statements.push(db.prepare(`DELETE FROM v2_purchase_order_lines WHERE purchase_order_id=${target} AND line_number>?`)
+  .bind(command.requestKey,lines.length));
  statements.push(purchaseCountStatement(db,command.requestKey,actor,lines.length));
  try{await db.batch(statements);const saved=await command.replay();return {id:saved!.id,replayed:false};}
  catch(error){

@@ -5,7 +5,7 @@ const selectedId=Number(row?.collection_item_id??collectionId)||undefined;
 const selectedName=collectionName??row?.collection_name;
 const selectedLabel=selectedName?`${selectedName} (#${selectedId})`:`#${selectedId}`;
 ---
-<fieldset data-purchase-line>
+<fieldset data-purchase-line data-line-number={existing?Number(row?.line_number):undefined}>
  <legend>{t('採購明細','Purchase line')}</legend>
  <div class="fields">
  <div data-purchase-picker>
@@ -31,6 +31,12 @@ const selectedLabel=selectedName?`${selectedName} (#${selectedId})`:`#${selected
  <label>{t('直接／手動分攤成本（含共同費用）','Direct / manual allocated cost (including shared costs)')}<input name="allocated" type="number" min="0" step="1" required value={allocated}/></label>
  </div>
  {!existing&&<button type="button" class="admin-button" data-remove-line>{t('移除此新增明細','Remove new line')}</button>}
+ {existing&&<div class="saved-line-actions">
+  {/* PLR-Q424: only marked here; the line is deleted with the rest of the order on save, after a confirmation. */}
+  <button type="button" class="admin-button" data-delete-saved-line>{t('刪除此明細','Delete line')}</button>
+  <p data-removed-notice role="status" hidden>{t('儲存時將刪除這筆明細。','This line will be deleted when you save.')}</p>
+  <button type="button" class="admin-button" data-restore-line hidden>{t('復原','Undo')}</button>
+ </div>}
 </fieldset>
 <style>
  [data-purchase-picker]{min-width:0;overflow-wrap:anywhere}
@@ -42,4 +48,9 @@ const selectedLabel=selectedName?`${selectedName} (#${selectedId})`:`#${selected
  [data-picker-results] :global([aria-selected=true]){outline:2px solid currentColor;outline-offset:-2px}
  [data-picker-results] :global([aria-disabled=true]){cursor:default;opacity:.7}
  [data-picker-selection]:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+ .saved-line-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px}
+ .saved-line-actions [hidden]{display:none}
+ .saved-line-actions button{min-height:44px}
+ .saved-line-actions p{margin:0;font-weight:600}
+ [data-purchase-line][data-removed] .fields{opacity:.45}
 </style>
