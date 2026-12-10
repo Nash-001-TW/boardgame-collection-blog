@@ -25,7 +25,7 @@ export async function handleCollectionSetsRequest(request: Request, bindings: No
         await requireAdminWriteLimit(bindings, auth.admin.subject);
         const body = await readJson(request);
         const actions = id === null ? ['create'] : !match[2] ? ['update', 'move', 'reorder', 'archive', 'restore']
-            : request.method === 'POST' ? ['member_add'] : ['member_remove', 'member_reorder', 'member_move'];
+            : request.method === 'POST' ? ['member_add'] : ['member_remove', 'member_reorder', 'member_move', 'member_role'];
         if (!actions.includes(body.action as string)) throw new HttpError(400, 'INVALID_ACTION');
         const data = await writeCollectionSet(bindings.DB, id, auth.admin.subject, request.headers.get('Idempotency-Key'), body);
         return response(request.method === 'POST' && !data.replayed ? 201 : 200, { success: true, data });

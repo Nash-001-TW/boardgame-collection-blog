@@ -9,8 +9,10 @@ type SetRow = {
     sort_order: number; revision: number; archived_at: string | null;
 };
 type Identity = { bgg_id: number | null; notbgg_seq: number | null };
+/** SET-Q412: a member is required for the set's completion or an optional extra (0034, default required). */
+export type MemberRole = 'required' | 'optional';
 type MemberRow = Identity & {
-    id: number; set_id: number; sort_order: number; archived_at: string | null;
+    id: number; set_id: number; sort_order: number; archived_at: string | null; role: MemberRole;
 };
 type Status = 'owned' | 'preordered' | 'wishlist' | 'not_owned';
 type MemberData = MemberRow & {
@@ -83,7 +85,7 @@ export async function readCollectionSets(db: D1Database, { archived }: { archive
                     WHERE i.game_id = v.game_id AND i.record_scope = 'production') AS collection_count
             FROM visible v
         )
-        SELECT m.id, m.set_id, m.bgg_id, m.notbgg_seq, m.sort_order, m.archived_at,
+        SELECT m.id, m.set_id, m.bgg_id, m.notbgg_seq, m.sort_order, m.archived_at, m.role,
             m.notbgg_name, m.notbgg_type, m.notbgg_image, m.cache_json, m.collection_id, m.collection_count,
             i.display_name AS collection_name,
             -- SET-PHOTO-20261208-01: same pick as the collection list's componentPhotoSql (first
@@ -140,12 +142,28 @@ export async function readCollectionSets(db: D1Database, { archived }: { archive
             cover: catalogCover ?? photoCover, cover_is_component_photo: photoCover !== null };
     });
     const rows = sets.results as SetRow[];
-    const counts = (items: typeof decorated) => ({
-        total: new Set(items.map(member => member.identity)).size,
-        owned: new Set(items.filter(member => member.status === 'owned').map(member => member.identity)).size,
-        preordered: new Set(items.filter(member => member.status === 'preordered').map(member => member.identity)).size,
-        wishlist: new Set(items.filter(member => member.status === 'wishlist').map(member => member.identity)).size,
-    });
+    const counts = (items: typeof decorated) => {
+        const identities = (filter: (member: (typeof decorated)[number]) => boolean) =>
+            new Set(items.filter(filter).map(member => member.identity));
+        const owned = identities(member => member.status === 'owned');
+        // The API keeps an identity in one active set (SET-Q378), but the tables allow more: an identity
+        // counts as required when any of its rows in scope is required, so it is never counted twice.
+        const required = identities(member => member.role === 'required');
+        const optional = [...identities(() => true)].filter(identity => !required.has(identity));
+        // SET-Q413/Q420: completion counts only members owned now; preordered, wishlist, sold and given
+        // away are still missing. SET-Q414: optional members are counted apart and never affect completion.
+        const requiredOwned = [...required].filter(identity => owned.has(identity)).length;
+        return {
+            total: identities(() => true).size,
+            owned: owned.size,
+            preordered: identities(member => member.status === 'preordered').size,
+            wishlist: identities(member => member.status === 'wishlist').size,
+            required: required.size, requiredOwned,
+            optional: optional.length, optionalOwned: optional.filter(identity => owned.has(identity)).length,
+            // SET-Q415: a set without required members is never complete.
+            complete: required.size > 0 && requiredOwned === required.size,
+        };
+    };
     const bySet = Map.groupBy(decorated, member => member.set_id);
     const byParent = Map.groupBy(rows, row => row.parent_set_id);
     const subtree = (row: SetRow): typeof decorated => [
@@ -224,15 +242,16 @@ export async function loadCollectionSetPaths(db: D1Database, collectionId: numbe
     }
 }
 
-type Result = { id: number; revision: number; targetId?: number; targetRevision?: number; replayed?: boolean };
+type Result = { id: number; revision: number; targetId?: number; targetRevision?: number;
+    memberId?: number; role?: MemberRole; replayed?: boolean };
 type Direction = 'up' | 'down';
 type WriteAction = 'create' | 'update' | 'move' | 'reorder' | 'archive' | 'restore' |
-    'member_add' | 'member_remove' | 'member_reorder' | 'member_move';
+    'member_add' | 'member_remove' | 'member_reorder' | 'member_move' | 'member_role';
 const actionFields: Record<WriteAction, string[]> = {
     create: ['name', 'notes', 'parentSetId'], update: ['name', 'notes'], move: ['parentSetId'],
     reorder: ['direction'], archive: [], restore: [], member_add: ['bggId', 'notbggSeq'],
     member_remove: ['memberId'], member_reorder: ['memberId', 'direction'],
-    member_move: ['memberId', 'targetId', 'targetRevision'],
+    member_move: ['memberId', 'targetId', 'targetRevision'], member_role: ['memberId', 'role'],
 };
 export class SetMemberElsewhere extends HttpError {
     constructor(public set: { id: number; name: string }) { super(409, 'SET_MEMBER_ELSEWHERE'); }
@@ -289,11 +308,13 @@ export async function writeCollectionSet(db: D1Database, id: number | null, acto
     const statements: D1PreparedStatement[] = [];
     const append = (sql: string, ...values: (string | number | null)[]) => statements.push(prepared(sql, ...values));
     const result: Result = { id: id ?? 0, revision: revision + 1 };
-    const event = (setId: number, next: number, eventKey = requestKey) => {
+    // The event table's CHECK lists ten operations and the table cannot be rebuilt safely (immutable
+    // triggers), so SET-Q416 B records a role change as 'update' with the member and role in result_json.
+    const event = (setId: number, next: number, eventKey = requestKey, operation: string = action) => {
         // A failed conditional write aborts the entire batch, even if a later statement could succeed.
         append(`INSERT INTO v2_collection_set_events(set_id, revision, operation, actor, request_key, request_hash, result_json)
             VALUES (CASE WHEN changes() = 1 THEN ? END, ?, ?, ?, ?, ?, ?)`,
-        setId, next, action, actor, eventKey, requestHash, JSON.stringify(result));
+        setId, next, operation, actor, eventKey, requestHash, JSON.stringify(result));
     };
     const bump = (setId: number, expected: number, assignments = '', values: (string | number | null)[] = [],
         guard = '', guardValues: (string | number | null)[] = []) => {
@@ -308,11 +329,13 @@ export async function writeCollectionSet(db: D1Database, id: number | null, acto
     let conflictQuery: D1PreparedStatement | undefined;
     const setConflictQuery = (targetId: number, identity: Identity, sourceId: number | null) =>
         prepared(otherSet, targetId, sourceId, identity.bgg_id, identity.notbgg_seq);
-    const insertMember = (targetId: number, identity: Identity, sourceId: number | null = null) => {
+    // A move archives the source row and inserts a new one, so the role must be carried over
+    // (S3: the role moves with the member). New members are required (SET-Q417).
+    const insertMember = (targetId: number, identity: Identity, sourceId: number | null = null, role: MemberRole = 'required') => {
         conflictQuery = setConflictQuery(targetId, identity, sourceId);
-        append(`INSERT INTO v2_collection_set_members(set_id, bgg_id, notbgg_seq, sort_order)
-            VALUES (CASE WHEN NOT EXISTS (${otherSet}) THEN ? END, ?, ?, ${nextMemberOrder})`,
-        targetId, sourceId, identity.bgg_id, identity.notbgg_seq, targetId, identity.bgg_id, identity.notbgg_seq, targetId);
+        append(`INSERT INTO v2_collection_set_members(set_id, bgg_id, notbgg_seq, sort_order, role)
+            VALUES (CASE WHEN NOT EXISTS (${otherSet}) THEN ? END, ?, ?, ${nextMemberOrder}, ?)`,
+        targetId, sourceId, identity.bgg_id, identity.notbgg_seq, targetId, identity.bgg_id, identity.notbgg_seq, targetId, role);
     };
     const validateIdentity = async (identity: Identity) => {
         if (identity.bgg_id !== null && !getGames().some(game => game.bggId === identity.bgg_id && game.bgg)
@@ -385,12 +408,22 @@ export async function writeCollectionSet(db: D1Database, id: number | null, acto
                 event(setId, revision + 1);
             } else {
                 let member: MemberRow | null = null;
+                const role = action === 'member_role' ? body.role : undefined;
+                if (action === 'member_role' && role !== 'required' && role !== 'optional') throw new HttpError(400, 'INVALID_ROLE');
                 if (action !== 'member_add') {
                     member = await prepared(`SELECT * FROM v2_collection_set_members WHERE id = ? AND set_id = ?
                         AND archived_at IS NULL`, positive(body.memberId), setId).first<MemberRow>();
                     if (!member) throw new HttpError(404, 'SET_MEMBER_NOT_FOUND');
                 }
-                if (action === 'member_move') {
+                if (action === 'member_role') {
+                    // Like SET_ORDER_BOUNDARY: a no-op change is refused rather than recorded as an empty event.
+                    if (member!.role === role) throw new HttpError(409, 'SET_MEMBER_ROLE_UNCHANGED');
+                    result.memberId = member!.id;
+                    result.role = role as MemberRole;
+                    bump(setId, revision);
+                    event(setId, revision + 1, requestKey, 'update');
+                    append('UPDATE v2_collection_set_members SET role = ? WHERE id = ?', role as MemberRole, member!.id);
+                } else if (action === 'member_move') {
                     const target = await readSet(positive(body.targetId), positive(body.targetRevision, 'INVALID_REVISION'));
                     if (target.id === setId) throw new HttpError(400, 'INVALID_TARGET');
                     if (target.archived_at) throw new HttpError(409, 'SET_ARCHIVED');
@@ -402,7 +435,7 @@ export async function writeCollectionSet(db: D1Database, id: number | null, acto
                     bump(target.id, target.revision);
                     event(target.id, target.revision + 1, requestKey + ':target');
                     append('UPDATE v2_collection_set_members SET archived_at = CURRENT_TIMESTAMP WHERE id = ?', member!.id);
-                    insertMember(target.id, member!, setId);
+                    insertMember(target.id, member!, setId, member!.role);
                 } else {
                     bump(setId, revision);
                     event(setId, revision + 1);

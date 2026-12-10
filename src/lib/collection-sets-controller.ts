@@ -61,8 +61,14 @@ export function connectCollectionSets(root: HTMLElement) {
     const members = findAll('[data-member-status]');
     const filter = root.querySelector('[data-member-filter]') as HTMLSelectElement | null;
     filter?.addEventListener('change', () => {
-        members.forEach(row => { row.hidden = !!filter.value && filter.value !== row.dataset.memberStatus; });
-        find('[data-filter-empty]').hidden = !filter.value || members.some(row => !row.hidden);
+        // SET-Q418: "missing required items" = required members not owned now (preordered and wishlist included).
+        const matches = (row: HTMLElement) => !filter.value || (filter.value === 'missing_required'
+            ? row.dataset.memberRole === 'required' && row.dataset.memberStatus !== 'owned'
+            : filter.value === row.dataset.memberStatus);
+        members.forEach(row => { row.hidden = !matches(row); });
+        const empty = find('[data-filter-empty]');
+        empty.textContent = (filter.value === 'missing_required' ? empty.dataset.missingText : empty.dataset.text) ?? '';
+        empty.hidden = !filter.value || members.some(row => !row.hidden);
     });
 
     const dialog = root.querySelector<HTMLDialogElement>('[data-set-dialog]');
@@ -102,6 +108,7 @@ export function connectCollectionSets(root: HTMLElement) {
             SET_ARCHIVED: t('套組的封存狀態已變更，請重新載入。', 'The archive status changed. Reload the page.'),
             REVISION_CONFLICT: t('套組已變更，請重新載入頁面。', 'The set changed. Reload the page.'),
             SET_ORDER_BOUNDARY: t('已到排序邊界。', 'The entry is already at the end of the order.'),
+            SET_MEMBER_ROLE_UNCHANGED: t('成員角色已經變更，請重新載入。', 'The member role already changed. Reload the page.'),
             INVALID_TEXT: t('請確認套組名稱及備註長度。', 'Check the set name and notes length.'),
             RATE_LIMITED: t('操作過於頻繁，請稍後再試。', 'Too many requests. Try again later.'),
         };
@@ -162,6 +169,7 @@ export function connectCollectionSets(root: HTMLElement) {
         if (action === 'reorder') body.direction = fields.get('direction');
         if (button.dataset.member) body.memberId = Number(button.dataset.member);
         if (action === 'member_reorder') body.direction = button.dataset.direction;
+        if (action === 'member_role') body.role = button.dataset.role;
         if (action === 'member_move') {
             const option = (root.querySelector('[name=targetId]') as HTMLSelectElement | null)!.selectedOptions[0];
             body.targetId = Number(option.value);
@@ -197,7 +205,7 @@ export function connectCollectionSets(root: HTMLElement) {
             const action = button.dataset.setAction!;
             const menu = button.closest<HTMLDetailsElement>('.set-menu');
             if (menu) menu.open = false;
-            if (action === 'restore' || action === 'member_reorder') {
+            if (action === 'restore' || action === 'member_reorder' || action === 'member_role') {
                 void run(() => submit(button));
                 return;
             }

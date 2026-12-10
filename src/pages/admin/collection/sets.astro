@@ -45,6 +45,12 @@ const percent = (owned: number, total: number) => new Intl.NumberFormat(lang, { 
 // Member names follow the selected language: Chinese uses the linked collection's own name (where
 // Chinese titles live), English uses the catalog (BGG / NotBGG) name. Falls back to the catalog name.
 const memberName = (member: { name: string; collection_name: string | null }) => (!en && member.collection_name) || member.name;
+// SET-S3 (SET-Q414, Q415, Q427 A): completion counts required members only; optional ones are shown apart.
+const completeLabel = t('完整', 'Complete');
+const childCompletion = (counts: { required: number; requiredOwned: number; optional: number; optionalOwned: number }) =>
+    (counts.required ? t(`必要 ${counts.requiredOwned}/${counts.required}`, `Required ${counts.requiredOwned}/${counts.required}`)
+        : t('尚未設定必要項目', 'No required items set'))
+    + (counts.optional ? t(` · 選購 ${counts.optionalOwned}/${counts.optional}`, ` · Optional ${counts.optionalOwned}/${counts.optional}`) : '');
 const costLine = (costs: SetCost[]) => costs.map(cost => money(cost.currency, cost.amount)).join(' · ');
 const missingText = (count: number) => t(`${count} 款已收藏或預購中，但尚未記錄成本`,
     count === 1 ? '1 owned or preordered member without recorded costs' : `${count} owned or preordered members without recorded costs`);
@@ -100,7 +106,8 @@ const navigation = { ...(selected ? { set: String(selected.id) } : {}), ...(arch
                 {t('切換套組', 'Switch set')}<AdminIcon name="chevron-down" size={16}/></button>
             </div>
             <header class="set-title">
-              <h2 id="set-current-name">{selected.name}</h2>
+              <div class="set-title-name"><h2 id="set-current-name">{selected.name}</h2>
+                {selected.subtree.complete && <span class="set-complete" data-set-complete><AdminIcon name="check" size={14}/>{completeLabel}</span>}</div>
               <div class="set-actions">
                 <button class="admin-kit-button" data-set-action="update">{t('編輯', 'Edit')}</button>
                 <details class="set-menu"><summary class="admin-kit-button member-menu" aria-label={t('更多套組操作', 'More set actions')}><AdminIcon name="more-horizontal" size={18}/></summary>
@@ -116,12 +123,15 @@ const navigation = { ...(selected ? { set: String(selected.id) } : {}), ...(arch
               `Level ${selected.depth} · ${children.length} child ${children.length === 1 ? 'set' : 'sets'} · ${selected.direct.total} direct ${selected.direct.total === 1 ? 'member' : 'members'}`)}</p>
             {selected.notes && <p class="set-notes">{selected.notes}</p>}
             <div class="set-stats" data-set-stats>
-              <div data-tone="owned"><span>{labels.owned}</span><strong>{selected.subtree.owned} / {selected.subtree.total}</strong></div>
+              <div data-tone="owned" data-stat="required"><span class="set-stat-label">{en ? 'Required owned' : <>必要項目<wbr/>已收藏</>}</span><strong>{selected.subtree.required
+                ? `${selected.subtree.requiredOwned} / ${selected.subtree.required}` : '—'}</strong></div>
               <div data-tone="preordered"><span>{labels.preordered}</span><strong>{selected.subtree.preordered}</strong></div>
               <div data-tone="wishlist"><span>{labels.wishlist}</span><strong>{selected.subtree.wishlist}</strong></div>
             </div>
-            <div class="set-progress"><span>{t('收藏進度', 'Collection progress')}</span><strong>{percent(selected.subtree.owned, selected.subtree.total)}</strong></div>
-            <progress aria-label={t('收藏進度', 'Collection progress')} value={selected.subtree.owned} max={selected.subtree.total || 1}></progress>
+            {selected.subtree.optional > 0 && <p class="set-optional" data-set-optional>{t('選購項目：已收藏 ', 'Optional owned: ')}<strong>{selected.subtree.optionalOwned} / {selected.subtree.optional}</strong>{t('（不計入完成度）', ' (not counted in completion)')}</p>}
+            <div class="set-progress" data-set-completion><span>{selected.subtree.required ? t('完成度（必要項目）', 'Completion (required items)') : t('完成度：尚未設定必要項目', 'Completion: no required items set')}</span>
+              <strong>{selected.subtree.required ? percent(selected.subtree.requiredOwned, selected.subtree.required) : '—'}</strong></div>
+            <progress class:list={{ complete: selected.subtree.complete }} aria-label={t('完成度（必要項目）', 'Completion (required items)')} value={selected.subtree.requiredOwned} max={selected.subtree.required || 1}></progress>
           </section>
 
           <section class="set-card set-spending" data-set-spending>
@@ -156,8 +166,9 @@ const navigation = { ...(selected ? { set: String(selected.id) } : {}), ...(arch
             <div class="set-children">
               {children.map(child => <a class="set-child" href={href(child.id)}>
                 <span class="set-child-name"><AdminIcon name="collection" size={16}/><strong>{child.name}</strong><AdminIcon name="chevron-right" size={16}/></span>
-                <span class="set-child-meta">{t(`第 ${child.depth} 層 · 已收藏 ${child.subtree.owned}/${child.subtree.total}`, `Level ${child.depth} · Owned ${child.subtree.owned}/${child.subtree.total}`)}</span>
-                <progress aria-hidden="true" tabindex="-1" value={child.subtree.owned} max={child.subtree.total || 1}></progress>
+                <span class="set-child-meta">{t(`第 ${child.depth} 層 · `, `Level ${child.depth} · `)}{childCompletion(child.subtree)}
+                  {child.subtree.complete && <span class="set-complete" data-variant="soft"><AdminIcon name="check" size={12}/>{completeLabel}</span>}</span>
+                <progress class:list={{ complete: child.subtree.complete }} aria-hidden="true" tabindex="-1" value={child.subtree.requiredOwned} max={child.subtree.required || 1}></progress>
                 <span class="set-child-cost">{child.subtreeSpending.costs.length
                   ? <>{t('採購花費 ', 'Spending ')}{costLine(child.subtreeSpending.costs)}</>
                   : t('尚未記錄採購成本', 'No purchase costs recorded')}</span>
@@ -170,32 +181,36 @@ const navigation = { ...(selected ? { set: String(selected.id) } : {}), ...(arch
               <div class="set-actions">
                 <select data-member-filter aria-label={t('收藏狀態篩選', 'Filter by collection status')}>
                   <option value="">{t('全部收藏狀態', 'All collection statuses')}</option>
+                  <option value="missing_required">{t('還缺的必要項目', 'Missing required items')}</option>
                   {Object.entries(labels).map(([status, label]) => <option value={status}>{label}</option>)}
                 </select>
                 <button class="admin-kit-button" data-set-action="member_add">{t('＋ 成員', '+ Member')}</button>
               </div>
             </header>
             {selected.members.length === 0 && <p class="set-empty">{t('沒有直屬成員。', 'No direct members.')}</p>}
-            <p data-filter-empty hidden>{t('沒有符合篩選條件的成員。', 'No members match the filter.')}</p>
+            <p data-filter-empty hidden data-text={t('沒有符合篩選條件的成員。', 'No members match the filter.')}
+              data-missing-text={t('沒有還缺的必要項目。', 'No missing required items.')}>{t('沒有符合篩選條件的成員。', 'No members match the filter.')}</p>
             {selected.members.length > 0 && <div class="set-members" role="table" aria-label={t('直屬成員', 'Direct members')}>
               <div class="set-member set-member-head" role="row">
                 <span role="columnheader">{t('桌遊名稱', 'Game')}</span><span role="columnheader">{t('類型', 'Type')}</span>
                 <span role="columnheader" class="set-money">{t('採購花費', 'Spending')}</span><span role="columnheader">{t('狀態', 'Status')}</span>
                 <span role="columnheader">{t('操作', 'Actions')}</span>
               </div>
-              {selected.members.map((member, position) => <div class="set-member" role="row" data-member-status={member.status}>
+              {selected.members.map((member, position) => <div class="set-member" role="row" data-member-status={member.status} data-member-role={member.role}>
                 <div class="set-member-name" role="cell">
                   <span class="set-cover" aria-hidden="true"><AdminIcon name="box" size={20}/>{member.cover && <span class="admin-collection-cover-media"><img src={member.cover} alt="" width="40" height="52" loading="lazy" referrerpolicy="no-referrer"/>{member.cover_is_component_photo && <span class="admin-collection-cover-label">{t('組件照片', 'Photo')}</span>}</span>}</span>
                   <span>{member.collection_id ? <a href={'/admin/collection/' + member.collection_id + '?lang=' + lang}>{memberName(member)}</a> : <strong>{memberName(member)}</strong>}
-                    <small>{member.identity}<span class="set-member-type-inline"> · {adminGameTypeLabel(member.type, en)}</span></small></span>
+                    <small>{member.identity}<span class="set-member-type-inline"> · {adminGameTypeLabel(member.type, en)} {member.role === 'optional' && <span class="set-optional-tag">{t('選購', 'Optional')}</span>}</span></small></span>
                 </div>
-                <span class="set-member-type" role="cell">{adminGameTypeLabel(member.type, en)}</span>
+                <span class="set-member-type" role="cell">{adminGameTypeLabel(member.type, en)} {member.role === 'optional' && <span class="set-optional-tag">{t('選購', 'Optional')}</span>}</span>
                 <span class="set-money" role="cell" data-member-costs>{member.costs.length ? costLine(member.costs) : '—'}</span>
                 <span role="cell" class="set-member-status"><span class="set-status" data-status={member.status}>{labels[member.status]}{member.collection_count > 1 && ' (' + member.collection_count + ')'}</span></span>
                 <span role="cell" class="set-member-menu"><details class="set-menu"><summary class="admin-kit-button member-menu" aria-label={t('成員操作：', 'Member actions: ') + memberName(member)}><AdminIcon name="more-horizontal" size={18}/></summary>
                   <div>
                     <button class="admin-kit-button" data-set-action="member_reorder" data-member={member.id} data-direction="up" disabled={position === 0}>{t('上移', 'Move up')}</button>
                     <button class="admin-kit-button" data-set-action="member_reorder" data-member={member.id} data-direction="down" disabled={position === (selected?.members.length ?? 0) - 1}>{t('下移', 'Move down')}</button>
+                    <button class="admin-kit-button" data-set-action="member_role" data-member={member.id}
+                      data-role={member.role === 'required' ? 'optional' : 'required'}>{member.role === 'required' ? t('設為選購', 'Set as optional') : t('設為必要', 'Set as required')}</button>
                     <button class="admin-kit-button" data-set-action="member_move" data-member={member.id} disabled={!targets.length}>{t('移到其他套組', 'Move to another set')}</button>
                     <button class="admin-kit-button" data-variant="danger" data-set-action="member_remove" data-member={member.id}>{t('從套組移除', 'Remove from set')}</button>
                   </div>
@@ -283,6 +298,17 @@ const navigation = { ...(selected ? { set: String(selected.id) } : {}), ...(arch
   .set-switch { display: none !important; }
   .set-title { display: flex; justify-content: space-between; align-items: flex-start; gap: .5rem; margin-block-start: .25rem; }
   .set-title .set-actions { flex: none; flex-wrap: nowrap; }
+  .set-title-name { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .6rem; min-inline-size: 0; }
+  /* SET-Q415 / Q427 A: solid green next to the set title, soft green on child cards. */
+  .set-complete { display: inline-flex; align-items: center; gap: .2rem; padding: .1rem .55rem; border-radius: 999px;
+    background: var(--success); color: #fff; font: var(--text-small); font-weight: 700; white-space: nowrap; }
+  .set-complete[data-variant="soft"] { background: var(--success-soft); color: var(--success); padding-block: 0; margin-inline-start: .25rem; }
+  /* On phones the label wraps only between 必要項目 and 已收藏 (the <wbr>), never inside a word. */
+  .set-stat-label { word-break: keep-all; }
+  .set-optional { margin: .5rem 0 0; color: var(--ink-muted); font: var(--text-small); }
+  .set-optional strong { color: var(--brand-purple); font-variant-numeric: tabular-nums; }
+  .set-optional-tag { display: inline-block; padding: 0 .35rem; border-radius: .35rem; background: var(--brand-purple-soft);
+    color: var(--brand-purple); font: var(--text-small); font-size: .75rem; white-space: nowrap; }
   .set-meta { margin: .15rem 0 0; color: var(--ink-muted); font: var(--text-small); }
   .set-notes { white-space: pre-wrap; overflow-wrap: anywhere; margin: .5rem 0 0; }
   .set-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .6rem; margin-block-start: .85rem; }
@@ -294,6 +320,7 @@ const navigation = { ...(selected ? { set: String(selected.id) } : {}), ...(arch
   .set-progress { display: flex; justify-content: space-between; margin-block-start: .6rem; color: var(--ink-muted); font: var(--text-small); }
   .set-progress strong { color: var(--ink); }
   .set-summary progress, .set-child progress { display: block; inline-size: 100%; block-size: 6px; margin-block-start: .3rem; accent-color: var(--brand-purple); }
+  .set-summary progress.complete, .set-child progress.complete { accent-color: var(--success); }
 
   /* R1-04: currency left, amount right; the two scopes on different tints because one contains the other. */
   .set-explain { position: relative; }

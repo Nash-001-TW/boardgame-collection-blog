@@ -22,7 +22,10 @@ const children = rows.filter(row => row.parent_set_id === parent && !row.archive
         <a href={href(row.id)} aria-current={row.id === selected ? 'page' : undefined}>
           <AdminIcon name="collection" size={16}/>
           <span class="set-tree-name">{row.name}</span>
-          <small>{row.subtree.owned}/{row.subtree.total}</small>
+          {/* SET-S3 (Q427 A): required completion; a check marks a complete set, a dash a set without required members. */}
+          {row.subtree.required
+            ? <small data-complete={row.subtree.complete ? '' : undefined}>{row.subtree.complete && <span class="set-tree-check" role="img" aria-label={en ? 'Complete' : '完整'}>✓</span>}{row.subtree.requiredOwned}/{row.subtree.required}</small>
+            : <small class="set-tree-none" aria-label={en ? 'No required items set' : '尚未設定必要項目'}>—</small>}
         </a>
       </div>
       {hasChildren && <div data-branch-children><Astro.self rows={rows} parent={row.id} selected={selected} href={href} en={en}/></div>}
@@ -44,4 +47,6 @@ const children = rows.filter(row => row.parent_set_id === parent && !row.archive
   .set-tree-entry a[aria-current] { background: var(--brand-purple-soft); color: var(--brand-purple-strong); font-weight: 700; }
   .set-tree-name { flex: 1; min-inline-size: 0; text-align: start; }
   small { flex: none; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--brand-purple); }
+  .set-tree-check { color: var(--success); margin-inline-end: .15rem; }
+  .set-tree-none { color: var(--ink-muted); font-weight: 400; }
 </style>

@@ -1,8 +1,8 @@
-# 收藏套組 S3：收藏完成度｜規劃（2026-12-08，候選：SET-Q412～Q420 待決）
+# 收藏套組 S3：收藏完成度｜規劃（2026-12-08；SET-Q412～Q420 已於 2026-12-09 採納）
 
 > 對應 CURRENT_TASK #32。上游：[套組規劃 §5](collection-sets-plan-20261126.md)（S3＝必要和選購項目、`7／7` 完成度、願望清單；和實體清點完成度 P0-C 分開顯示）、[S1 設計](collection-sets-s1-design-20261206.md)、[S2 規劃](collection-sets-s2-plan-20261207.md)（皆已上線）。
 >
-> 狀態：**候選**。本文件只靜態閱讀程式碼與 Migration，沒有讀正式 D1、沒有執行 SQL、沒有改程式。依 Q412 的結果，**可能需要 Migration 0034**（只新增欄位）。
+> 狀態：Q412～Q420 **已採納**（2026-12-09 使用者「全部照建議」，DECISION_LOG SET-Q412～Q420；Q416 採 B，其餘採 A）；版面採 **A**（2026-12-10，SET-Q427，§9）；工作命令 `SET-S3-20261208-01` 已授權並在本機實作與驗證（2026-12-10，§11；未提交）；Migration 0034 正式套用與部署尚未授權。以下原文保留起草時的狀態：**候選**。本文件只靜態閱讀程式碼與 Migration，沒有讀正式 D1、沒有執行 SQL、沒有改程式。依 Q412 的結果，**可能需要 Migration 0034**（只新增欄位）。
 
 ## 1. 現況核對（2026-12-08，Claude 唯讀）
 
@@ -87,3 +87,176 @@ ALTER TABLE v2_collection_set_members
 2. 版面確認後寫工作命令 `SET-S3-20261208-01`：0034 候選檔、API `member_role` 動作、讀取與完成度計算、畫面、Node 與瀏覽器測試。
 3. 照慣例：本機實作與驗證 → 0034 正式套用（A1～A5，另行授權）→ 部署 → 內建瀏覽器驗收。
 4. 若 Q412 選 B：不需要 Migration，S3 只剩「完整」標示與缺少清單，工作量小很多。
+
+## 9. 版面比較頁（2026-12-09）
+
+[docs/UI/SET-S3-layout-options.html](UI/SET-S3-layout-options.html)，以現行套組頁（S1 B+＋S2 版面 A）為底，只畫 S3 變動（可用虛線標出）；資料是模擬的，可切換「未收齊／完整／沒有必要項目」三種範例與桌面／375 寬度，成員篩選「還缺的必要項目」可實際操作。
+
+- **A 沿用現版＋標籤**：三格統計的第一格改為「必要項目已收藏 n/m」，下方加一行「選購項目：已收藏 n/m（不計入完成度）」；「收藏進度」改名「完成度（必要項目）」。完整時標題旁綠色「✓ 完整」、子套組卡淺綠「✓ 完整」、套組目錄數字前加 ✓。成員表維持一張，選購成員在類型旁加「選購」小標籤。
+- **B 四格統計＋成員分組**：統計改為完成度、選購、預購中、願望清單四格；完整時標題下方綠色橫幅，沒有必要成員時灰色說明。套組目錄完整時數字換成「完整」標籤。成員表分「必要」「選購」兩段小標題，不加逐列標籤；篩選「還缺的必要項目」時隱藏選購段。
+- 兩案共用：「⋯」選單加「設為選購／設為必要」；加成員彈窗不變（Q417）；採購花費區不變。
+- 內建瀏覽器檢查（2026-12-09，Claude）：A／B × 三種範例 × 桌面／375 共 12 種組合，版面內沒有元素超出；篩選「還缺的必要項目」在「未收齊」範例只留下「獨立劇本：狂歡節之惡」。
+- 狀態：~~候選，待使用者選定 A 或 B~~ → ✅ **使用者選定 A（2026-12-10，SET-Q427，已採納）**。
+
+## 10. 工作命令 `SET-S3-20261208-01`（候選，待授權本機實作）
+
+起草：2026-12-10，Claude。依據：SET-Q412～Q420、SET-Q427（皆已採納）。本節是工作命令，**不是執行授權**；需使用者在對話中明確批准後才可開始。
+
+### 10.1 目標
+
+依 §3、Q412～Q420 與版面 A 實作 S3 收藏完成度：成員角色（必要／選購）、完成度、「完整」標示、「還缺的必要項目」篩選。**只在本機實作與驗證**；新增候選 Migration 0034 檔案並只套用到本機與測試資料庫；不碰正式 D1，不推送，不部署，不提交。
+
+### 10.2 核對結果（2026-12-10，Claude 唯讀）
+
+| # | 發現 | 對工作命令的影響 |
+| --- | --- | --- |
+| 1 | `member_move` 以「封存原列＋在目標套組新增一列」完成（`collection-sets.ts` `insertMember`） | 新增的那一列必須帶入原列的 `role`，否則移動後一律變回必要（違反 §3「角色跟著成員一起移動」） |
+| 2 | `event()` 把 `action` 直接寫入 `operation`，而事件表 CHECK 只允許 10 種操作 | `member_role` 必須對應寫成 `update`（Q416 B），`result_json` 加 `memberId`、`role` |
+| 3 | `requestHash` 由 `actionFields[action]` 組成 | `actionFields.member_role = ['memberId', 'role']`，同一個冪等鍵改不同角色會回 `IDEMPOTENCY_CONFLICT` |
+| 4 | API 的 `/members` PATCH 只接受 `member_remove`、`member_reorder`、`member_move` | 要加 `member_role` |
+| 5 | 成員表的 update 觸發器在未封存列更新時會檢查套組未封存 | 改角色不需動觸發器 |
+| 6 | 套組目錄 `CollectionSetTree.astro` 顯示 `subtree.owned/subtree.total` | 改為必要成員數字；這個元件同時用在桌面目錄與手機「切換套組」面板 |
+| 7 | 依 Q378 同一身分不會出現在兩個未封存套組，但資料表本身允許 | 計數依身分去重時，同一身分只要有任一列是必要就算必要 |
+| 8 | `tests/migration-0033.test.ts` 只套用到 0033 為止 | 新增 0034 不影響它；另需新的 `migration-0034.test.ts` |
+
+### 10.3 規格
+
+**A. Migration 0034（候選）**
+
+1. 新增 `migrations/0034_collection_set_member_role.sql`，內容只有一句：
+   ```sql
+   ALTER TABLE v2_collection_set_members
+     ADD COLUMN role TEXT NOT NULL DEFAULT 'required' CHECK (role IN ('required','optional'));
+   ```
+   不重建表、不動任何觸發器或索引、不改事件表。
+
+**B. 讀取與計算 `src/lib/collection-sets.ts`**
+
+2. `readCollectionSets` 的成員查詢多讀 `m.role`（同一句查詢，不新增查詢）。成員資料多一個 `role: 'required' | 'optional'`。
+3. `counts()` 在現有的 `total`、`owned`、`preordered`、`wishlist` 之外，新增（皆依身分去重）：
+   - `required`：角色為必要的身分數；同一身分在範圍內有任一列是必要，就算必要（§10.2 #7）。
+   - `requiredOwned`：上述身分中狀態為「已收藏」的數量（Q413；已售出、已送出不算，Q420）。
+   - `optional`、`optionalOwned`：其餘身分與其中已收藏的數量（Q414）。
+   - `complete`：`required > 0 && requiredOwned === required`（Q415）。
+   既有欄位與花費計算不變；`direct`、`subtree` 兩種範圍都要有。`?archived=1` 的已封存套組照同一規則計算。
+
+**C. 寫入 `src/lib/collection-sets.ts` 與 `src/lib/collection-sets-api.ts`**
+
+4. `WriteAction` 與 `actionFields` 加 `member_role: ['memberId', 'role']`。`role` 只接受 `'required'`、`'optional'`，其他值回 `400 INVALID_ROLE`。
+5. 流程同其他成員操作：讀取成員（不存在或已封存回 `404 SET_MEMBER_NOT_FOUND`）→ 若角色已經相同，回 `409 SET_MEMBER_ROLE_UNCHANGED`（同 `SET_ORDER_BOUNDARY` 的做法，不產生空事件）→ `bump` 套組 revision → 事件 → `UPDATE v2_collection_set_members SET role = ? WHERE id = ?`，同一個 batch 提交。併發由套組 revision 條件擋下。
+6. `event()` 新增可選的操作名稱參數；`member_role` 寫入 `operation = 'update'`，`result_json` 為 `{ id, revision, memberId, role }`（Q416 B）。API 回傳同一內容；重送同一請求回 `replayed: true`。
+7. `member_move` 的 `insertMember` 寫入原列的 `role`（§10.2 #1）。`member_add` 不帶角色，一律用預設必要（Q417）；移除後再加入視同新成員。
+8. `collection-sets-api.ts`：`/members` 的 PATCH 允許 `member_role`。
+
+**D. 畫面（版面 A，依 [比較頁](UI/SET-S3-layout-options.html)）**
+
+9. `sets.astro` 摘要區：
+   - 三格統計的第一格改為「必要項目已收藏 `requiredOwned / required`」；沒有必要成員時顯示「—」。預購中、願望清單兩格不變。
+   - 三格下方加一行「選購項目：已收藏 n / m（不計入完成度）」；沒有選購成員時不顯示這一行（與比較頁子套組卡的做法一致）。
+   - 「收藏進度」改名「完成度（必要項目）」，百分比與進度條改用必要數字；沒有必要成員時文字為「完成度：尚未設定必要項目」、百分比顯示「—」。
+   - `complete` 時標題旁顯示綠色「✓ 完整」，進度條改綠色。
+10. 子套組卡：第二行改為「第 n 層 · 必要 a/b」，有選購時接「・選購 c/d」；沒有必要成員時寫「尚未設定必要項目」；完整時加淺綠「✓ 完整」，進度條改綠。花費行不變。
+11. 套組目錄 `CollectionSetTree.astro`：數字改為 `requiredOwned/required`，完整時數字前加綠色 ✓（帶無障礙名稱「完整」）；沒有必要成員時顯示灰色「—」。手機「切換套組」面板沿用同一元件。
+12. 直屬成員列：選購成員在類型旁加紫色「選購」小標籤；必要成員不加。手機寬度時標籤跟著類型一起顯示在第二行。每列加 `data-member-role`。
+13. 成員「⋯」選單：在「下移」之後加「設為選購」或「設為必要」（依目前角色只顯示一個），點選後直接送出（同上移／下移，不開對話框），成功後重新載入頁面。
+14. 篩選選單：在「全部收藏狀態」之後加「還缺的必要項目」（必要且狀態不是已收藏）；沒有符合的成員時顯示「沒有還缺的必要項目。」，其他篩選維持原文案。
+15. 加成員彈窗不變（Q417）；採購花費區不變；公開網站不變（Q419）。
+16. 新錯誤碼的提示文案：`SET_MEMBER_ROLE_UNCHANGED`「成員角色已經變更，請重新載入。」、`INVALID_ROLE` 沿用一般錯誤提示。
+17. 英文（`?lang=en`）：`Required owned`、`Optional owned: n / m (not counted in completion)`、`Completion (required items)`、`Completion: no required items set`、`Complete`、`Required a/b`、`Optional c/d`、`No required items set`、`Optional`（成員標籤）、`Set as optional`、`Set as required`、`Missing required items`、`No missing required items.`。
+
+**E. 測試**
+
+18. 新增 `tests/migration-0034.test.ts`：0001～0034 可依序套用；0034 只多出 `role` 欄位、其他 schema 不變；既有成員資料全部變成 `required`；`role` 寫入其他值被 CHECK 拒絕；事件表三個觸發器與成員觸發器仍有效。
+19. `tests/collection-sets.test.ts` 新增：
+    - 完成度只算必要且已收藏；預購中、願望清單、已售出、已送出都不算（Q413、Q420）；
+    - 選購另計，不影響完成度（Q414）；沒有必要成員時 `complete` 為 false（Q415）；
+    - 本套組與含子套組兩種範圍；同一身分在範圍內有必要列就算必要；
+    - `member_role`：改角色成功、revision 加一、事件 `operation = 'update'` 且 `result_json` 含 `memberId`、`role`；重送同一請求回 `replayed`；同一冪等鍵換角色回 `IDEMPOTENCY_CONFLICT`；角色相同回 `SET_MEMBER_ROLE_UNCHANGED`；不合法角色回 `INVALID_ROLE`；舊 revision 回 `REVISION_CONFLICT`；已封存成員回 `SET_MEMBER_NOT_FOUND`；
+    - `member_move` 後選購角色保留；`member_add` 預設必要；
+    - API：`/members` PATCH 接受 `member_role`，其他路徑拒絕。
+20. 讀取量：沿用 S1／S2 合成資料（50 套組、500 成員、300 收藏、600 筆分攤），實測套組頁 GET 的 `rows_read` 並回報，必須低於 30,000，且與 S2 實測值相比不增加查詢句數。
+21. `tests/collection-sets-browser.mjs` 擴充：
+    - 「未收齊」「完整」「沒有必要項目」三種狀態 × 桌面 1440 與 375 × 中英文截圖，存到 `docs/SET-S3-screenshots/`；
+    - 375 寬度無水平溢出；
+    - 「⋯」選單改角色後重新載入，標籤、統計、目錄數字正確；
+    - 篩選「還缺的必要項目」只留下必要且未收藏的成員，沒有時顯示空狀態文案。
+22. 既有測試全部通過：Node 全量、`npm run astro -- check` 0 錯誤、`collection-sets-browser.mjs` 既有案例、收藏詳細頁與側欄腳本。已知的 `admin-collection-detail-browser.mjs --relink` 第 363 行失敗是既有問題，照實回報，不在本命令修。
+
+### 10.4 允許修改
+
+- 新增 `migrations/0034_collection_set_member_role.sql`
+- `src/lib/collection-sets.ts`、`src/lib/collection-sets-api.ts`、`src/lib/collection-sets-controller.ts`
+- `src/pages/admin/collection/sets.astro`
+- `src/components/admin/CollectionSetTree.astro`
+- 新增 `tests/migration-0034.test.ts`；`tests/collection-sets.test.ts`、`tests/collection-sets-browser.mjs`
+- 若既有測試因 migration 數量或 schema 快照而需要調整（例如 `tests/release-migration-chain.test.ts`），只改斷言，並在回報中逐條說明
+- 新增 `docs/SET-S3-screenshots/`
+- 本文件 §11 以後（實作回報）
+
+### 10.5 驗收
+
+| 編號 | 條件 |
+| --- | --- |
+| S3-01 | 0034 只新增 `role` 欄位，預設必要、CHECK 有效，既有 schema 與資料不變 |
+| S3-02 | 完成度、選購、完整的計算符合 §3、Q413～Q415、Q420；兩種範圍都正確；依身分去重 |
+| S3-03 | `member_role` 寫入：revision、事件 `update` 與 `result_json`、冪等、錯誤碼都符合 §10.3 C |
+| S3-04 | 移動成員保留角色；新成員預設必要 |
+| S3-05 | 版面符合比較頁 A：三格統計、選購一行、完整徽章、子套組卡、目錄 ✓、「選購」標籤、「⋯」選單、篩選 |
+| S3-06 | 三種狀態 × 桌面與 375 × 中英文截圖；375 無水平溢出 |
+| S3-07 | 讀取量實測回報，套組頁低於 30,000 列，查詢句數不增加 |
+| S3-08 | 公開網站、採購花費、加成員彈窗、收藏詳細頁「所屬套組」行為不變 |
+| S3-09 | Node 全量通過；`astro check` 0 錯誤；既有已知失敗照實列出 |
+| S3-10 | 沒有修改 §10.4 以外的檔案 |
+
+### 10.6 限制
+
+- 不連網；不碰正式 D1／R2；0034 只套用到本機與測試資料庫；不推送、不部署、不提交。
+- **程式依賴 0034**：0034 正式套用並對帳通過前，不得推送 `main`（推送會由 Workers Builds 自動部署，舊資料庫沒有 `role` 欄位，套組頁會讀取失敗）。
+- 不改公開網站、系列花費、工作台、事件表結構、S1／S2 已確認的其他版面與文案。
+- 照慣例：Claude 審查並重跑 → 使用者確認截圖 → 本機提交 → 0034 正式套用（A1 唯讀預檢 → A2 備份與本機預演 → 正式套用 → 對帳，每步另行授權）→ 推送部署（另需授權）→ 內建瀏覽器驗收。
+
+## 11. 實作回報（2026-12-10，Claude）
+
+授權：使用者 2026-12-10「授權本機實作」。只在本機實作與驗證；0034 只套用到測試資料庫；沒有連正式 D1／R2，沒有推送、部署或提交。
+
+### 11.1 檔案
+
+| 類別 | 檔案 | 摘要 |
+| --- | --- | --- |
+| 新增 | `migrations/0034_collection_set_member_role.sql` | 一句 `ALTER TABLE ... ADD COLUMN role ... DEFAULT 'required' CHECK (...)` |
+| 修改 | `src/lib/collection-sets.ts` | 成員查詢多讀 `m.role`（同一句）；`counts()` 新增 `required`、`requiredOwned`、`optional`、`optionalOwned`、`complete`（依身分去重，有任一必要列就算必要）；`member_role` 寫入（`INVALID_ROLE`、`SET_MEMBER_ROLE_UNCHANGED`、事件 `operation = 'update'`、`result_json` 含 `memberId`、`role`）；`member_move` 新增的那一列帶入原角色 |
+| 修改 | `src/lib/collection-sets-api.ts` | `/members` PATCH 接受 `member_role` |
+| 修改 | `src/lib/collection-sets-controller.ts` | 「⋯」選單改角色直接送出後重新載入；篩選「還缺的必要項目」與空狀態文案；`SET_MEMBER_ROLE_UNCHANGED` 提示 |
+| 修改 | `src/pages/admin/collection/sets.astro` | 版面 A：「必要項目已收藏」、選購一行、「完成度（必要項目）」、標題「✓ 完整」、子套組卡必要／選購與淺綠「完整」、選購小標籤、選單、篩選選項；完整時進度條綠色 |
+| 修改 | `src/components/admin/CollectionSetTree.astro` | 目錄改為必要數字，完整加 ✓，沒有必要成員顯示「—」 |
+| 新增 | `tests/migration-0034.test.ts` | S3-01 |
+| 修改 | `tests/collection-sets.test.ts` | S05 計數斷言加新欄位；新增 S3-02、S3-03/04；S06 加 `member_role` 路徑檢查 |
+| 修改 | `tests/collection-sets-browser.mjs` | 新增 S3 區塊（三種狀態、篩選、選單、截圖），結束時還原狀態 |
+| 新增 | `docs/SET-S3-screenshots/` | 31 張；S3 專屬為 `set-s3-{incomplete,complete,none}-{1440,375}-{zh-TW,en}.png` |
+
+### 11.2 與 §10 的差異
+
+- 手機寬度時「必要項目已收藏」會在字中間斷行（「必要項目已收／藏」）。加上 `<wbr>` 與 `word-break: keep-all`，只在「必要項目｜已收藏」之間換行；文字不變。
+- `--relink` 第 363 行既有失敗這次沒有出現（`admin-collection-detail-browser.mjs --relink` 9 項 PASS）；原因未追查，仍視為可能不穩定。
+
+### 11.3 驗收
+
+| 編號 | 結果 |
+| --- | --- |
+| S3-01 | ✅ `migration-0034.test.ts`：0001～0034 依序套用；只多 `role` 欄位；既有成員皆為 `required`；CHECK、NOT NULL、唯一性、封存與事件表觸發器仍有效 |
+| S3-02 | ✅ S3-02：預購中、願望清單、已售出、已送出都算還缺；選購另計；沒有必要成員不算完整；兩種範圍；同一身分重複時有必要列就算必要 |
+| S3-03 | ✅ S3-03/04：revision 加一、事件 `update` 與 `result_json`、重送 `replayed`、冪等衝突、角色相同、不合法角色、舊 revision、已移走成員；事件數等於 revision |
+| S3-04 | ✅ 移動後保留選購；移除後再加入為必要 |
+| S3-05 | ✅ 瀏覽器腳本逐項比對統計、選購一行、完成度、徽章、目錄、子套組卡、標籤、選單文字、篩選 |
+| S3-06 | ✅ 三種狀態 × 1440／375 × 中英文 12 張截圖；375 無水平溢出 |
+| S3-07 | ✅ 套組頁 GET 讀取 `100 + 5398 + 6795 = 12,293` 列，與改動前實測相同；查詢仍為 3 句 |
+| S3-08 | ✅ 花費、加成員彈窗、收藏詳細頁「所屬套組」既有瀏覽器檢查全數 PASS；公開網站程式未改 |
+| S3-09 | ✅ Node 全量 850／850；`astro check` 0 錯誤；`admin-collection-detail-browser.mjs`（74 項）、`--relink`（9 項）、`admin-shell-browser.mjs`（9 項）PASS |
+| S3-10 | ✅ 只改 §10.4 允許的檔案（另有本文件、HANDOFF、CURRENT_TASK、PROJECT_STATUS 的紀錄） |
+
+### 11.4 下一步（各需另行授權）
+
+1. ~~使用者看截圖確認版面~~ → ✅ 使用者 2026-12-10「版面確認」。
+2. 本機提交（**不推送**）。
+3. 0034 正式套用：A1 唯讀預檢 → A2 備份與本機預演 → 正式套用 → 對帳。
+4. 推送 `main` 部署（0034 對帳通過後才可推送），內建瀏覽器正式驗收。

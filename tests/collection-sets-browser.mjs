@@ -469,6 +469,96 @@ try {
     assert.match(await evaluate(() => document.querySelector('#set-current-name').textContent), /Expedition/);
     console.log('PASS remove and archive confirmations, archive fallback and restore');
 
+    // SET-S3-20261208-01 (版面 A): required / optional roles, completion, the complete badge and the
+    // "missing required items" filter. The leaf gets the owned game back for a complete child card;
+    // it is removed again at the end so the S2-04 header checks below see the earlier state.
+    await viewport(1440);
+    await navigate(page + '?set=' + leaf);
+    await add(games[0].id);
+    const setRole = async (setId, status) => {
+        await navigate(page + '?set=' + setId);
+        const previous = navigationCount;
+        await click('[data-member-status="' + status + '"] [data-set-action="member_role"]');
+        await until(async () => navigationCount > previous && await ready()
+            && !await evaluate(() => !!document.querySelector('[data-set-message]:not([hidden])')), 'member role ' + status);
+    };
+    const s3State = () => evaluate(() => ({
+        required: document.querySelector('[data-stat="required"]').innerText.replace(/\s+/g, ' ').trim(),
+        optional: document.querySelector('[data-set-optional]')?.innerText.replace(/\s+/g, ' ').trim() ?? null,
+        completion: document.querySelector('[data-set-completion]').innerText.replace(/\s+/g, ' ').trim(),
+        badge: document.querySelector('[data-set-complete]')?.innerText.trim() ?? null,
+        tree: [...document.querySelectorAll('.set-desktop .set-tree-entry small')].map(item => item.textContent.trim()),
+        child: document.querySelector('.set-children a .set-child-meta')?.innerText.replace(/\s+/g, ' ').trim(),
+        tags: [...document.querySelectorAll('[data-member-role]')].map(row => [row.dataset.memberStatus, row.dataset.memberRole,
+            [...row.querySelectorAll('.set-optional-tag')].some(tag => tag.getClientRects().length > 0)]),
+        menu: [...document.querySelectorAll('[data-set-action="member_role"]')].map(button => button.textContent.trim()),
+        scrollbar: document.documentElement.scrollWidth,
+    }));
+    // The tree starts with the long-named empty set, which has no members and so no required items.
+    const s3Expect = {
+        incomplete: { zh: { required: '必要項目已收藏 2 / 3', optional: null, completion: '完成度（必要項目） 66.7%', badge: null,
+            tree: ['—', '2/3', '✓1/1', '✓1/1'], child: '第 2 層 · 必要 1/1 完整' },
+        en: { required: 'Required owned 2 / 3', completion: 'Completion (required items) 66.7%', child: 'Level 2 · Required 1/1 Complete' } },
+        complete: { zh: { required: '必要項目已收藏 2 / 2', optional: '選購項目：已收藏 0 / 1（不計入完成度）', completion: '完成度（必要項目） 100%',
+            badge: '完整', tree: ['—', '✓2/2', '✓1/1', '✓1/1'], child: '第 2 層 · 必要 1/1 完整' },
+        en: { required: 'Required owned 2 / 2', optional: 'Optional owned: 0 / 1 (not counted in completion)', badge: 'Complete' } },
+        none: { zh: { required: '必要項目已收藏 —', optional: '選購項目：已收藏 2 / 3（不計入完成度）', completion: '完成度：尚未設定必要項目 —', badge: null,
+            tree: ['—', '—', '—', '—'], child: '第 2 層 · 尚未設定必要項目 · 選購 1/1' },
+        en: { completion: 'Completion: no required items set —', child: 'Level 2 · No required items set · Optional 1/1' } },
+    };
+    const s3Check = async state => {
+        for (const width of [1440, 375]) {
+            await viewport(width);
+            for (const lang of ['zh-TW', 'en']) {
+                await navigate(page + '?' + (lang === 'en' ? 'lang=en&' : '') + 'set=' + root);
+                const actual = await s3State();
+                const expected = { ...s3Expect[state].zh, ...(lang === 'en' ? s3Expect[state].en : {}) };
+                for (const key of Object.keys(expected)) {
+                    if (lang === 'en' && !(key in s3Expect[state].en) && ['required', 'optional', 'completion', 'badge', 'child'].includes(key)) continue;
+                    assert.deepEqual(actual[key], expected[key], state + ' ' + width + ' ' + lang + ' ' + key);
+                }
+                // Optional members carry a visible tag; required members never do.
+                assert.ok(actual.tags.every(([, role, tag]) => tag === (role === 'optional')), JSON.stringify(actual.tags));
+                assert.ok(actual.scrollbar <= width, 'S3 horizontal overflow at ' + width + ': ' + actual.scrollbar);
+                const { cssContentSize } = await cdp('Page.getLayoutMetrics');
+                const { data } = await cdp('Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: true,
+                    clip: { x: 0, y: 0, width, height: Math.ceil(cssContentSize.height), scale: 1 } });
+                await writeFile(join(output, 'set-s3-' + state + '-' + width + '-' + lang + '.png'), Buffer.from(data, 'base64'));
+            }
+        }
+        await viewport(1440);
+    };
+    await s3Check('incomplete');
+    await navigate(page + '?set=' + root);
+    assert.deepEqual((await s3State()).menu, ['設為選購', '設為選購']);
+    // SET-Q418: the preorder is the only required member not owned now.
+    await control('[data-member-filter]', 'missing_required', 'change');
+    assert.deepEqual(await evaluate(() => [...document.querySelectorAll('[data-member-status]:not([hidden])')].map(row => row.dataset.memberStatus)), ['preordered']);
+    assert.equal(await evaluate(() => document.querySelector('[data-filter-empty]').hidden), true);
+    await setRole(root, 'preordered');
+    await s3Check('complete');
+    await navigate(page + '?lang=en&set=' + root);
+    assert.deepEqual((await s3State()).menu.sort(), ['Set as optional', 'Set as required']);
+    await control('[data-member-filter]', 'missing_required', 'change');
+    assert.deepEqual(await evaluate(() => {
+        const empty = document.querySelector('[data-filter-empty]');
+        return [document.querySelectorAll('[data-member-status]:not([hidden])').length, empty.hidden, empty.textContent];
+    }), [0, false, 'No missing required items.']);
+    await control('[data-member-filter]', 'preordered', 'change');
+    assert.equal(await evaluate(() => document.querySelector('[data-filter-empty]').hidden), true);
+    await setRole(root, 'owned');
+    await setRole(leaf, 'owned');
+    await s3Check('none');
+    // Back to the earlier state: every member required, the owned game out of the leaf again.
+    await setRole(root, 'owned');
+    await setRole(root, 'preordered');
+    await navigate(page + '?set=' + leaf);
+    await action('member_remove');
+    await commit('S3 cleanup');
+    await navigate(page + '?set=' + root);
+    assert.deepEqual((await s3State()).tags.map(([, role]) => role), ['required', 'required']);
+    console.log('PASS S3 roles, completion, complete badge, missing filter and screenshots');
+
     // S2-04: the preorder (collection 11) is a direct member of the root set.
     for (const [width, lang] of [[1440, 'zh-TW'], [375, 'en']]) {
         await viewport(width);

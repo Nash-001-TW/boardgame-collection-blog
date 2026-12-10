@@ -111,8 +111,12 @@ test('S05 derives status, linked ID and count and deduplicates a subtree', async
             INSERT INTO v2_collection_management(collection_item_id,archived_at) VALUES(1,NULL),(10,NULL),(11,NULL),(12,NULL),(13,'archived'),(15,NULL);
             INSERT INTO v2_collection_set_members(set_id,bgg_id) VALUES(1,${bggId}),(2,${bggId}),(2,910010),(2,910011),(2,910012)`);
         const [root, child] = await readCollectionSets(db, { archived: false });
-        assert.deepEqual(root.subtree, { total: 4, owned: 1, preordered: 1, wishlist: 1 });
-        assert.deepEqual(root.direct, { total: 1, owned: 1, preordered: 0, wishlist: 0 });
+        // 0034 makes existing members required, so completion equals the former owned/total figures.
+        assert.deepEqual(root.subtree, { total: 4, owned: 1, preordered: 1, wishlist: 1,
+            required: 4, requiredOwned: 1, optional: 0, optionalOwned: 0, complete: false });
+        assert.deepEqual(root.direct, { total: 1, owned: 1, preordered: 0, wishlist: 0,
+            required: 1, requiredOwned: 1, optional: 0, optionalOwned: 0, complete: true });
+        assert.deepEqual(child.members.map(row => row.role), ['required', 'required', 'required', 'required']);
         assert.deepEqual(child.members.map(row => [row.status, row.collection_count, row.collection_id]), [
             ['owned', 2, 1], ['preordered', 1, 10], ['wishlist', 1, 11], ['not_owned', 0, null],
         ]);
@@ -132,6 +136,97 @@ test('S05 derives status, linked ID and count and deduplicates a subtree', async
         assert.equal(withPhoto.members[3].cover, null);
         assert.deepEqual(withPhoto.members.map(row => row.cover_is_component_photo), [false, false, true, false]);
         assert.equal('component_photo' in withPhoto.members[2], false);
+    } finally { sqlite.close(); }
+});
+
+test('S3-02 completion counts required members owned now; optional apart; both scopes; identity dedup', async () => {
+    const { db, sqlite, bggId } = await sleeveWorkflowFixture();
+    try {
+        sqlite.exec(`INSERT INTO v2_collection_sets(id,parent_set_id,depth,name) VALUES(1,NULL,1,'Root'),(2,1,2,'Child'),(3,NULL,1,'Optional only');
+            INSERT INTO v2_games(id,bgg_id,primary_name) VALUES(10,910010,'Preorder'),(11,910011,'Wishlist'),(12,910012,'Sold'),
+              (13,910013,'Gifted'),(14,910014,'Optional owned'),(15,910015,'Optional missing');
+            INSERT INTO v2_collection_items(id,game_id,display_name,acquisition_status,record_scope) VALUES
+              (10,10,'Preorder','preordered','production'),(11,11,'Wishlist','wishlist','production'),(12,12,'Sold','sold','production'),
+              (13,13,'Gifted','gifted_away','production'),(14,14,'Optional','owned','production');
+            INSERT INTO v2_collection_management(collection_item_id,archived_at) VALUES(1,NULL),(10,NULL),(11,NULL),(12,NULL),(13,NULL),(14,NULL);
+            INSERT INTO v2_collection_set_members(set_id,bgg_id,role) VALUES(1,${bggId},'required'),(1,910010,'required'),(1,910014,'optional'),
+              (2,910011,'required'),(2,910012,'required'),(2,910013,'required'),(2,910015,'optional'),
+              -- The tables allow one identity twice (the API blocks it, Q378): required anywhere wins, counted once.
+              (2,910014,'required'),
+              (3,${bggId},'optional')`);
+        const [root, child, optionalOnly] = await readCollectionSets(db, { archived: false });
+        // Q413/Q420: preordered, wishlist, sold and given away are all still missing.
+        assert.deepEqual(root.direct, { total: 3, owned: 2, preordered: 1, wishlist: 0,
+            required: 2, requiredOwned: 1, optional: 1, optionalOwned: 1, complete: false });
+        assert.deepEqual(child.direct, { total: 5, owned: 1, preordered: 0, wishlist: 1,
+            required: 4, requiredOwned: 1, optional: 1, optionalOwned: 0, complete: false });
+        assert.deepEqual(root.subtree, { total: 7, owned: 2, preordered: 1, wishlist: 1,
+            required: 6, requiredOwned: 2, optional: 1, optionalOwned: 0, complete: false });
+        // Q415: no required members means no completion and never complete, even when everything is owned.
+        assert.deepEqual(optionalOnly.subtree, { total: 1, owned: 1, preordered: 0, wishlist: 0,
+            required: 0, requiredOwned: 0, optional: 1, optionalOwned: 1, complete: false });
+        sqlite.exec(`UPDATE v2_collection_items SET acquisition_status = 'owned' WHERE id IN (10,11,12,13)`);
+        const [doneRoot, doneChild] = await readCollectionSets(db, { archived: false });
+        // The optional 910015 has no collection: it is still missing, yet both sets are complete.
+        assert.equal(doneChild.direct.complete, true);
+        assert.equal(doneRoot.subtree.complete, true);
+        assert.deepEqual([doneRoot.subtree.optional, doneRoot.subtree.optionalOwned], [1, 0]);
+        assert.throws(() => sqlite.exec(`UPDATE v2_collection_set_members SET role = 'extra' WHERE set_id = 1`), /CHECK/);
+    } finally { sqlite.close(); }
+});
+
+test('S3-03/04 member_role: revision, update event, replay, conflicts, errors; move keeps the role; add is required', async () => {
+    const { db, sqlite, bggId } = await sleeveWorkflowFixture();
+    try {
+        const extra = 910101;
+        sqlite.prepare("INSERT INTO bgg_games(bgg_id,name,last_success_at,cache_json) VALUES(?,'S3','2026-12-10',?)").run(extra, cache(extra));
+        const write = (id: number | null, revision: number, action: string, fields = {}, key: string = crypto.randomUUID()) =>
+            writeCollectionSet(db, id, 'fixture', key, { action, revision, ...fields });
+        const root = await write(null, 0, 'create', { name: 'Root' });
+        const other = await write(null, 0, 'create', { name: 'Other' });
+        await write(root.id, 1, 'member_add', { bggId });
+        await write(root.id, 2, 'member_add', { bggId: extra });
+        const rows = async () => (await readCollectionSets(db, { archived: false }));
+        const members = async (setId: number) => (await rows()).find(row => row.id === setId)!.members;
+        const [first, second] = await members(root.id);
+        assert.deepEqual([first.role, second.role], ['required', 'required']);
+
+        await assert.rejects(write(root.id, 3, 'member_role', { memberId: first.id, role: 'extra' }), code('INVALID_ROLE', 400));
+        await assert.rejects(write(root.id, 3, 'member_role', { memberId: first.id }), code('INVALID_ROLE', 400));
+        await assert.rejects(write(root.id, 3, 'member_role', { memberId: first.id, role: 'required' }), code('SET_MEMBER_ROLE_UNCHANGED'));
+        await assert.rejects(write(root.id, 2, 'member_role', { memberId: first.id, role: 'optional' }), code('REVISION_CONFLICT'));
+        await assert.rejects(write(root.id, 3, 'member_role', { memberId: 999, role: 'optional' }), code('SET_MEMBER_NOT_FOUND', 404));
+        await assert.rejects(write(root.id, 3, 'member_role', { memberId: first.id, role: 'optional', direction: 'up' }), code('UNKNOWN_FIELD', 400));
+        assert.equal(sqlite.prepare('SELECT count(*) AS n FROM v2_collection_set_events WHERE set_id = ?').get(root.id)?.n, 3);
+
+        const change = { memberId: first.id, role: 'optional' };
+        assert.deepEqual(await write(root.id, 3, 'member_role', change, 'role-key'),
+            { id: root.id, revision: 4, memberId: first.id, role: 'optional' });
+        assert.deepEqual(await write(root.id, 3, 'member_role', change, 'role-key'),
+            { id: root.id, revision: 4, memberId: first.id, role: 'optional', replayed: true });
+        await assert.rejects(write(root.id, 3, 'member_role', { ...change, role: 'required' }, 'role-key'), code('IDEMPOTENCY_CONFLICT'));
+        // Q416 B: recorded as the existing 'update' operation, with the member and role in result_json.
+        const event = sqlite.prepare(`SELECT operation, result_json FROM v2_collection_set_events
+            WHERE set_id = ? AND revision = 4`).get(root.id) as { operation: string; result_json: string };
+        assert.equal(event.operation, 'update');
+        assert.deepEqual(JSON.parse(event.result_json), { id: root.id, revision: 4, memberId: first.id, role: 'optional' });
+        assert.deepEqual((await members(root.id)).map(member => member.role), ['optional', 'required']);
+        const summary = (await rows()).find(row => row.id === root.id)!.direct;
+        // Neither member has a managed collection in this fixture; ownership is covered by S3-02.
+        assert.deepEqual([summary.required, summary.requiredOwned, summary.optional, summary.optionalOwned, summary.complete], [1, 0, 1, 0, false]);
+
+        // S3: the role moves with the member (move archives the row and inserts a new one).
+        await write(root.id, 4, 'member_move', { memberId: first.id, targetId: other.id, targetRevision: 1 });
+        assert.deepEqual((await members(other.id)).map(member => [member.bgg_id, member.role]), [[bggId, 'optional']]);
+        await assert.rejects(write(root.id, 5, 'member_role', { memberId: first.id, role: 'required' }), code('SET_MEMBER_NOT_FOUND', 404));
+        // Q417: removing and adding again makes a new, required member.
+        const [moved] = await members(other.id);
+        await write(other.id, 2, 'member_remove', { memberId: moved.id });
+        await write(other.id, 3, 'member_add', { bggId });
+        assert.deepEqual((await members(other.id)).map(member => member.role), ['required']);
+        for (const row of await rows()) {
+            assert.equal(sqlite.prepare('SELECT count(*) AS n FROM v2_collection_set_events WHERE set_id = ?').get(row.id)?.n, row.revision);
+        }
     } finally { sqlite.close(); }
 });
 
@@ -255,7 +350,7 @@ test('S06 API Access, same origin, conflicts, and a redacted 503', async () => {
         const token = await auth.token();
         assert.equal((await handleCollectionSetsRequest(new Request(requestBase), bindings)).status, 401);
         const forbidden = await auth.token({ email: 'elsewhere@example.test' });
-        const request = (url = requestBase, jwt = token, origin = 'http://localhost', method = 'POST', body = { action: 'create', revision: 0, name: 'API' }) =>
+        const request = (url = requestBase, jwt = token, origin = 'http://localhost', method = 'POST', body: Record<string, unknown> = { action: 'create', revision: 0, name: 'API' }) =>
             new Request(url, { method, headers: { 'Cf-Access-Jwt-Assertion': jwt, Origin: origin,
                 'X-NotBGG-Request': '1', 'Content-Type': 'application/json', 'Idempotency-Key': 'api-test' }, body: JSON.stringify(body) });
         assert.equal((await handleCollectionSetsRequest(request(requestBase, forbidden), bindings)).status, 403);
@@ -265,6 +360,16 @@ test('S06 API Access, same origin, conflicts, and a redacted 503', async () => {
         assert.equal((await handleCollectionSetsRequest(request(), bindings)).status, 200);
         assert.equal((await handleCollectionSetsRequest(request(requestBase + '/1', token, undefined, 'PATCH',
             { action: 'archive', revision: 2, name: 'API' }), bindings)).status, 400);
+        // S3: member_role is accepted on the members PATCH only.
+        const roleBody = { action: 'member_role', revision: 1, memberId: 1, role: 'optional' };
+        assert.deepEqual(await (await handleCollectionSetsRequest(request(requestBase + '/1', token, undefined, 'PATCH', roleBody), bindings)).json(),
+            { success: false, error: { code: 'INVALID_ACTION' } });
+        assert.deepEqual(await (await handleCollectionSetsRequest(request(requestBase + '/1/members', token, undefined, 'POST', roleBody), bindings)).json(),
+            { success: false, error: { code: 'INVALID_ACTION' } });
+        const roleRequest = request(requestBase + '/1/members', token, undefined, 'PATCH', roleBody);
+        roleRequest.headers.set('Idempotency-Key', 'api-role');
+        assert.deepEqual(await (await handleCollectionSetsRequest(roleRequest, bindings)).json(),
+            { success: false, error: { code: 'SET_MEMBER_NOT_FOUND' } });
         const original = console.error;
         const calls: unknown[][] = [];
         console.error = (...args) => { calls.push(args); };
