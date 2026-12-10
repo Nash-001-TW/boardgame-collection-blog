@@ -260,3 +260,65 @@ ALTER TABLE v2_collection_set_members
 2. 本機提交（**不推送**）。
 3. 0034 正式套用：A1 唯讀預檢 → A2 備份與本機預演 → 正式套用 → 對帳。
 4. 推送 `main` 部署（0034 對帳通過後才可推送），內建瀏覽器正式驗收。
+
+## 12. 正式套用 0034
+
+### 12.1 A1 唯讀預檢（2026-12-10，Claude 執行，使用者授權「授權 A1 預檢」）：通過
+
+- 查詢檔在 scratchpad `apply0034/q34.sql`（不加入 Git），只輸出計數。
+- 遠端操作：Metadata 1 次（`wrangler deployments list`）、SELECT 2 次（第一次用 `--file` 只回統計、不回結果，改用 `--command` 重跑同一句；各讀 1,412 列）、`PRAGMA foreign_key_check` 1 次（讀 11,264 列）；寫入 0，`changed_db` 皆為 false。
+
+| 項目 | 結果 |
+| --- | --- |
+| 流量 | 100% `49c446c5`（2026-12-09 09:53 台北建立；S3 程式未部署） |
+| ledger／最後一筆／0034 筆數 | 33／`0033_collection_sets.sql`／0 |
+| schema 物件／資料表／觸發器 | 344／66／169（與 0033 套用後 A4 相同） |
+| 成員表欄位／`role` 欄位 | 8／0 |
+| 套組（未封存）／成員（未封存）／套組事件 | 1（1）／4（4）／5 |
+| 收藏／副本／NotBGG | 266／15／1 |
+| 外鍵違反 | 0 |
+
+- 判斷：正式環境停在 0033，沒有 `role` 欄位，可以套用 0034。套用後既有 4 名成員都會是「必要」，套組 #1 的數字不變。
+- 舊程式（`49c446c5`）的成員查詢與新增都不指定 `role`，套用 0034 後仍可運作；因此順序是先套用 0034、對帳，再部署 S3 程式。
+- 下一步：A2 備份（官方 Export 1 次）與本機預演，需另行授權。→ 已於 2026-12-10 完成（§12.2）。
+
+### 12.2 A2 備份與本機預演（2026-12-10，Claude 執行，使用者授權「授權 A2」）：通過
+
+- **套用檔** scratchpad `apply0034/0034-apply.sql`（不加入 Git）：分支 `set-s3-20261208-01`（`5e5c495`）的 0034，LF，SHA-256 `932f02d3…7206`，與工作樹相同；再加上 `INSERT INTO d1_migrations(name) VALUES ('0034_collection_set_member_role.sql');`。合併後 SHA-256 `a57f103f733e9542ce51c241729404236c49645ffc6a1d0043ab726e62d52f12`。
+- **官方 Export 1 次（唯讀）**：
+  - 位置：`D:/CodexHome/private-0034-backup-cb0857173a83/boardgame-collection-db-before-0034.sql`，2,340,581 bytes。
+  - SHA-256：`495dbe0b5f143716bce6f29dc4f486f89f236db53b5507d5930150fb7c006900`。
+  - 資料夾在專案外，已停用權限繼承，只有 `TRANMAX\031202` 有 FullControl；不加入 Git；備份內容沒有輸出。Wrangler 另外印出的一小時有效下載連結沒有記錄。
+- **還原**（演練腳本 scratchpad `apply0034/rehearse0034.mjs`，只輸出計數與 PASS／FAIL）：
+  - 匯出檔有觸發器排在它引用的資料表之前，直接執行會失敗；改為切成 7,507 句，依「建表 → 資料 → 索引、檢視、觸發器」順序還原，外鍵在還原時關閉、之後明確檢查。
+  - 還原後與 A1 相同：ledger 33、成員表 8 欄、套組／成員／事件 1／4／5、收藏／副本／NotBGG 266／15／1。schema 343／65／169，正式環境 344／66／169，差的是 D1 內部表 `_cf_KV`（與 0033 時相同）。
+- **在交易中套用**：19／19 通過。
+  - ledger +1（最後一筆 0034）；schema 物件、資料表、觸發器數不變；成員表多 `role` 一欄（NOT NULL、預設 `'required'`）。
+  - 其他物件定義雜湊、其他資料表資料雜湊、成員表既有欄位、0034 之前的 ledger 都不變；4 名既有成員都是 `required`。
+  - 外鍵檢查 0 筆，完整性檢查 ok。
+- **真實資料試寫**（savepoint，之後回滾）：一名真實成員改為 `optional` 成功；`'extra'`、NULL 被擋；事件表仍不可刪；`member_role` 操作仍被事件表 CHECK 擋下（所以程式寫成 `update`，Q416 B）；回滾後 4 名都是 `required`。
+- **重複套用**被拒（`duplicate column name: role`），且沒有留下變更。
+- 遠端操作：Export 1 次，寫入 0。
+- 下一步：A3 正式套用（正式寫入 1 次，`wrangler d1 execute --remote --file 0034-apply.sql`，套用前再確認雜湊、流量與 A1 查詢）與 A4 對帳，需另行授權。→ 已於 2026-12-10 完成（§12.3～§12.4）。
+
+### 12.3 A3 正式套用（2026-12-10，使用者授權「授權 A3～A4」）：成功
+
+- **套用前確認**：套用檔 SHA-256 `a57f103f…2f12` 不變；流量 100% `49c446c5`；A1 查詢結果完全相同（SELECT 1 次）。
+- **正式寫入 1 次**（台北 10:22:15～10:22:22）：
+  - 指令：`wrangler d1 execute boardgame-collection-db --remote --json --yes --file 0034-apply.sql`，沒有使用 `migrations apply`。
+  - 結果：結束碼 0、`success: true`、`changed_db: true`；執行 2 個查詢，讀 348 列、寫 4 列，`last_row_id` 34，大小 2.21 MB。
+
+### 12.4 A4 套用後唯讀對帳：通過
+
+| 項目 | 結果 | 預期 |
+| --- | --- | --- |
+| ledger／最後一筆／0034 筆數 | 34／`0034_collection_set_member_role.sql`／1 | 相符 |
+| schema 物件／資料表／觸發器 | 344／66／169（與 A1 相同） | 相符（ALTER 只改表定義） |
+| 成員表欄位／`role` 欄位／定義含 `DEFAULT 'required'` | 9／1／是 | 相符 |
+| 套組／成員／事件 | 1／4／5；4 名皆為 `required` | 相符 |
+| 收藏／副本／NotBGG | 266／15／1（與 A1 相同） | 相符 |
+| 外鍵違反 | 0 | 相符 |
+
+- **網站抽查**（不登入）：`/`、`/en/`、`/collection/`、`/en/collection/` 回 200；`/admin/`、`/admin/collection/sets`、`/api/admin/collection-sets` 回 302 轉到 Access。流量仍是 `49c446c5`；舊程式不讀 `role`，新增成員時用預設值，不受影響。
+- **A1～A4 遠端操作合計**：Metadata 3、SELECT 4、`foreign_key_check` 2、Export 1、正式寫入 1、HTTP 7。
+- **S3 程式尚未部署**：分支 `set-s3-20261208-01`（`5e5c495`）仍未合併、未推送；合併到 `main` 並推送部署需另行授權，之後以內建瀏覽器正式驗收。
