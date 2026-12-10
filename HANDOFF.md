@@ -692,3 +692,4 @@ node --import tsx --test tests/public-site-data.test.ts tests/public-site-sqlite
 - **2026-12-10（Asia/Taipei）**：S3 已在本機分支 `set-s3-20261208-01` 提交 `5e5c495`（未推送，`main` 未變）。0034 A1 唯讀預檢通過：ledger 33、無 `role` 欄位、schema 344／66／169、套組 1／成員 4、外鍵違反 0；遠端 Metadata 1、SELECT 2、FK 檢查 1，寫入 0。見 S3 規劃 §12.1。
 - **2026-12-10（Asia/Taipei）**：0034 A2 通過：官方 Export 1 次（`D:/CodexHome/private-0034-backup-cb0857173a83/`，2,340,581 bytes，SHA-256 `495dbe0b…6900`，資料夾限本人），還原後與 A1 相同；交易中套用 19／19 通過（只多 `role` 欄、其他定義與資料雜湊不變、外鍵 0、完整性 ok、重複套用被拒）；寫入 0。見 S3 規劃 §12.2。
 - **2026-12-10（Asia/Taipei）**：0034 已正式套用（A3，台北 10:22，寫入 1 次，`changed_db: true`）並對帳通過（A4：ledger 34、`role` 欄位存在、4 名成員皆 `required`、其他計數與 A1 相同、外鍵 0；網站 200／302 正常）。流量仍是 `49c446c5`；S3 程式尚未合併、推送、部署。見 S3 規劃 §12.3～§12.4。
+- **2026-12-10（Asia/Taipei）**：S3 合併推送 `main`（`560ac48`，10:24:59），Workers Builds 部署 `170b7b5a`（10:26，100%）。內建瀏覽器正式驗收通過（套組 #1：必要 4/4、100%、「✓ 完整」、目錄 ✓4/4、篩選空狀態、英文、1280／375 無溢出；只讀）。見 S3 規劃 §13。
