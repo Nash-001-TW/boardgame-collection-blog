@@ -1,5 +1,7 @@
 import {HttpError} from './notbgg-admin-api';
 import { purchaseCostStatusSql } from './purchase-status';
+import { adminOwnedSql } from './admin-dashboard-summary';
+import { collectionCoverSql, withCollectionCover } from './collection-cover-catalog';
 
 export function purchaseInteger(value:unknown,min=0,max=1_000_000_000_000):number{
  if(typeof value!=='number'||!Number.isSafeInteger(value)||value<min||value>max)throw new HttpError(400,'INVALID_PURCHASE_INPUT');return value;
@@ -205,30 +207,68 @@ export async function readPurchase(db:D1Database,id:number){
  return {order,lines:lines.results,allocations:allocations.results,locked:dependencies.n>0||graphChanged};
 }
 
+const purchaseStatuses=['open','paid','partially_received','completed','cancelled'];
 export async function readPurchases(db:D1Database,params:URLSearchParams){
  const year=params.get('year')??'',merchant=params.get('merchant')??'',collection=Number(params.get('collection')||0),after=Number(params.get('after')||0);
- if((year&&!/^\d{4}$/.test(year))||merchant.length>200)throw new HttpError(400,'INVALID_PURCHASE_INPUT');purchaseInteger(collection);purchaseInteger(after);
+ // PUI-Q444/Q446: status, collection-name keyword and incomplete-allocation filters apply to every section.
+ const status=params.get('status')??'',query=(params.get('q')??'').trim(),incomplete=params.get('incomplete')==='1'?1:0;
+ if((year&&!/^\d{4}$/.test(year))||merchant.length>200||query.length>100||(status&&!purchaseStatuses.includes(status)))throw new HttpError(400,'INVALID_PURCHASE_INPUT');
+ purchaseInteger(collection);purchaseInteger(after);
  const filter=`(?='' OR substr(o.ordered_at,1,4)=?) AND (?='' OR instr(lower(COALESCE(o.merchant_name,'')),lower(?))>0)
  AND (?=0 OR EXISTS(SELECT 1 FROM v2_purchase_order_lines l WHERE l.purchase_order_id=o.id AND l.collection_item_id=?)
- OR EXISTS(SELECT 1 FROM v2_purchase_allocations a LEFT JOIN v2_owned_copies c ON c.id=a.owned_copy_id WHERE a.purchase_order_id=o.id AND COALESCE(a.collection_item_id,c.collection_item_id)=?))`;
- const args=[year,year,merchant,merchant,collection,collection,collection];
+ OR EXISTS(SELECT 1 FROM v2_purchase_allocations a LEFT JOIN v2_owned_copies c ON c.id=a.owned_copy_id WHERE a.purchase_order_id=o.id AND COALESCE(a.collection_item_id,c.collection_item_id)=?))
+ AND (?='' OR o.status=?)
+ AND (?='' OR EXISTS(SELECT 1 FROM v2_purchase_order_lines l LEFT JOIN v2_collection_items i ON i.id=l.collection_item_id
+  WHERE l.purchase_order_id=o.id AND (instr(lower(l.description),lower(?))>0 OR instr(lower(COALESCE(i.display_name,'')),lower(?))>0)))
+ AND (?=0 OR EXISTS(SELECT 1 FROM v2_purchase_order_reconciliation ir WHERE ir.purchase_order_id=o.id AND ir.unallocated_minor<>0))`;
+ const args=[year,year,merchant,merchant,collection,collection,collection,status,status,query,query,query,incomplete];
  const showCancelled=params.get('showCancelled')==='1';
- const [orders,totals,costs]=await Promise.all([
-  db.prepare(`SELECT o.*,r.paid_minor,r.allocated_minor,r.unallocated_minor FROM v2_purchase_orders o JOIN v2_purchase_order_reconciliation r ON r.purchase_order_id=o.id WHERE ${filter} AND o.id>? AND (?=1 OR o.status<>'cancelled') ORDER BY o.id LIMIT 21`).bind(...args,after,Number(showCancelled)).all<Record<string,unknown>>(),
-  db.prepare(`SELECT o.currency_code,o.status,SUM(r.paid_minor) net_minor,SUM(r.unallocated_minor) unallocated_minor,COUNT(*) order_count
+ // PUI-Q443: newest first. `after` stays an order id; the page continues below that order's (date, id).
+ const [orders,totals,costs,uncosted,cursor]=await Promise.all([
+  db.prepare(`SELECT o.*,r.paid_minor,r.allocated_minor,r.unallocated_minor,
+    (SELECT COALESCE(i.display_name,l.description) FROM v2_purchase_order_lines l LEFT JOIN v2_collection_items i ON i.id=l.collection_item_id
+      WHERE l.purchase_order_id=o.id ORDER BY l.line_number LIMIT 1) first_item_name,
+    (SELECT COUNT(*) FROM v2_purchase_order_lines l WHERE l.purchase_order_id=o.id) line_count
+   FROM v2_purchase_orders o JOIN v2_purchase_order_reconciliation r ON r.purchase_order_id=o.id WHERE ${filter}
+   AND (?=0 OR (COALESCE(o.ordered_at,''),o.id)<(SELECT COALESCE(ordered_at,''),id FROM v2_purchase_orders WHERE id=?))
+   AND (?=1 OR ?='cancelled' OR o.status<>'cancelled') ORDER BY COALESCE(o.ordered_at,'') DESC,o.id DESC LIMIT 21`)
+   .bind(...args,after,after,+showCancelled,status).all<Record<string,unknown>>(),
+  db.prepare(`SELECT o.currency_code,o.status,SUM(r.paid_minor) net_minor,SUM(r.unallocated_minor) unallocated_minor,COUNT(*) order_count,
+   SUM(r.unallocated_minor<>0) incomplete_count
    FROM v2_purchase_orders o JOIN v2_purchase_order_reconciliation r ON r.purchase_order_id=o.id WHERE ${filter} GROUP BY o.currency_code,o.status`).bind(...args)
-   .all<{currency_code:string;status:string;net_minor:number;unallocated_minor:number;order_count:number}>(),
-  db.prepare(`SELECT COALESCE(a.collection_item_id,c.collection_item_id) collection_item_id,o.currency_code,SUM(a.allocated_minor) allocated_minor,i.display_name collection_name
-   FROM v2_purchase_allocations a JOIN v2_purchase_orders o ON o.id=a.purchase_order_id LEFT JOIN v2_owned_copies c ON c.id=a.owned_copy_id
-   LEFT JOIN v2_collection_items i ON i.id=COALESCE(a.collection_item_id,c.collection_item_id)
-   WHERE ${filter} AND (?=0 OR COALESCE(a.collection_item_id,c.collection_item_id)=?) AND o.status IN ${purchaseCostStatusSql}
-   GROUP BY COALESCE(a.collection_item_id,c.collection_item_id),o.currency_code`).bind(...args,collection,collection)
-   .all<{collection_item_id:number|null;currency_code:string;allocated_minor:number;collection_name:string|null}>()]);
- if(!orders.success||!totals.success||!costs.success)throw new HttpError(503,'DATABASE_UNAVAILABLE');
+   .all<{currency_code:string;status:string;net_minor:number;unallocated_minor:number;order_count:number;incomplete_count:number}>(),
+  // PUI-Q447: one row per collection and currency, largest first. Grouping and conditions are unchanged.
+  db.prepare(`SELECT x.*,i.display_name collection_name,i.item_type,${collectionCoverSql('x.collection_item_id')} FROM (
+    SELECT COALESCE(a.collection_item_id,c.collection_item_id) collection_item_id,o.currency_code,SUM(a.allocated_minor) allocated_minor,
+     COUNT(DISTINCT o.id) order_count,MAX(o.ordered_at) last_ordered_at,json_group_array(DISTINCT o.merchant_name) merchants_json,
+     MIN(o.acquisition_channel IN ('gift','prize')) all_gift
+    FROM v2_purchase_allocations a JOIN v2_purchase_orders o ON o.id=a.purchase_order_id LEFT JOIN v2_owned_copies c ON c.id=a.owned_copy_id
+    WHERE ${filter} AND (?=0 OR COALESCE(a.collection_item_id,c.collection_item_id)=?) AND o.status IN ${purchaseCostStatusSql}
+    GROUP BY COALESCE(a.collection_item_id,c.collection_item_id),o.currency_code
+   ) x LEFT JOIN v2_collection_items i ON i.id=x.collection_item_id ORDER BY x.allocated_minor DESC,x.collection_item_id,x.currency_code`).bind(...args,collection,collection)
+   .all<{collection_item_id:number|null;currency_code:string;allocated_minor:number;collection_name:string|null;item_type:string|null;
+    order_count:number;last_ordered_at:string|null;merchants_json:string;all_gift:number}>(),
+  // PUI-Q446: owned production collections with no allocation from any non-cancelled order. Unfiltered on purpose.
+  // A non-correlated NOT IN list is built once, instead of probing every allocation per collection.
+  db.prepare(`SELECT COUNT(*) n FROM (SELECT id,${adminOwnedSql} AS owned FROM v2_collection_items WHERE record_scope=?) i
+   JOIN v2_collection_management m ON m.collection_item_id=i.id AND m.archived_at IS NULL
+   WHERE i.owned=1 AND i.id NOT IN (SELECT COALESCE(a.collection_item_id,c.collection_item_id)
+    FROM v2_purchase_allocations a JOIN v2_purchase_orders o ON o.id=a.purchase_order_id AND o.status<>'cancelled'
+    LEFT JOIN v2_owned_copies c ON c.id=a.owned_copy_id WHERE COALESCE(a.collection_item_id,c.collection_item_id) IS NOT NULL)`)
+   .bind('production').all<{n:number}>(),
+  after?db.prepare('SELECT id FROM v2_purchase_orders WHERE id=?').bind(after).all<{id:number}>():Promise.resolve({success:true,results:[{id:0}]})]);
+ if(!orders.success||!totals.success||!costs.success||!uncosted.success||!cursor.success)throw new HttpError(503,'DATABASE_UNAVAILABLE');
+ if(!cursor.results.length)throw new HttpError(400,'INVALID_PURCHASE_INPUT');
  // SQLite aggregates may exceed JavaScript exactness. Reject inexact money and counts.
- if(totals.results.some(row=>!Number.isSafeInteger(row.unallocated_minor)||!Number.isSafeInteger(row.order_count)))throw new HttpError(503,'AMOUNT_OUT_OF_RANGE');
+ if(totals.results.some(row=>!Number.isSafeInteger(row.unallocated_minor)||!Number.isSafeInteger(row.order_count)||!Number.isSafeInteger(row.incomplete_count))
+  ||costs.results.some(row=>!Number.isSafeInteger(row.order_count))||!Number.isSafeInteger(uncosted.results[0]?.n))throw new HttpError(503,'AMOUNT_OUT_OF_RANGE');
  for(const row of [...orders.results,...totals.results,...costs.results])for(const [name,value]of Object.entries(row))if(name.endsWith('_minor')&&value!==null&&!Number.isSafeInteger(value))throw new HttpError(503,'AMOUNT_OUT_OF_RANGE');
- return {orders:orders.results.slice(0,20),totals:totals.results,costs:costs.results,nextCursor:orders.results.length>20?Number(orders.results[19].id):null};
+ const costRows=costs.results.map(({merchants_json,...row})=>{
+  const merchants=(JSON.parse(merchants_json) as unknown[]).filter((name):name is string=>typeof name==='string'&&name.trim()!=='');
+  return withCollectionCover({...row,merchants,all_gift:row.all_gift===1});
+ });
+ return {orders:orders.results.slice(0,20),totals:totals.results,costs:costRows,uncosted:uncosted.results[0].n,
+  nextCursor:orders.results.length>20?Number(orders.results[19].id):null};
 }
 
 export const conditionCodes=['sealed','opened_unplayed','sleeved','missing_parts','moisture_damage'] as const;

@@ -1,5 +1,6 @@
 import {collectionPickerNumeric,collectionPickerOutcome,collectionPickerRequests,mergeCollectionPickerPages} from './collection-picker';
 import type {DuplicatePurchase} from './purchase-admin';
+import {watchCollectionCover} from './collection-cover';
 const root=document.querySelector<HTMLElement>('[data-purchase-admin]');
 if(root){
  const en=root.dataset.lang==='en',t=(zh:string,english:string)=>en?english:zh,status=root.querySelector<HTMLElement>('[data-purchase-status]')!;
@@ -262,3 +263,10 @@ if(root){
   });
  }
 }
+// PUI-Q442: a cover that fails to load (deleted image, blocked host) becomes the empty placeholder box.
+for(const image of document.querySelectorAll<HTMLImageElement>('[data-purchase-admin] img.purchase-cover'))watchCollectionCover(image,()=>{
+ const box=document.createElement('span');
+ // Keep the class and Astro's scope attribute so the placeholder gets the same box styles.
+ for(const {name,value} of image.attributes)if(name==='class'||name.startsWith('data-astro-cid'))box.setAttribute(name,value);
+ box.setAttribute('aria-hidden','true');image.replaceWith(box);
+});

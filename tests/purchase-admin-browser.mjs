@@ -104,6 +104,8 @@ try{
   INSERT INTO v2_purchase_allocations(purchase_order_id,collection_item_id,owned_copy_id,allocated_minor,allocation_method) VALUES
    (101,1,NULL,7500,'manual'),(101,2,NULL,0,'manual'),(102,NULL,1,2500,'direct'),(101,999,NULL,0,'manual');
   PRAGMA foreign_keys=ON;
+  INSERT INTO v2_purchase_order_lines(purchase_order_id,line_number,description,collection_item_id,unit_price_minor) VALUES
+   (101,1,'Fixture box',1,10000),(101,2,'Fixture extra',2,2500);
  `);
  const listHeights={};
  for(const [lang,n] of [['zh-TW',1280],['zh-TW',768],['zh-TW',375],['en',1280]]){
@@ -122,7 +124,9 @@ try{
   listHeights[lang+'-'+n]=state.height;
   assert.ok(state.fits);
   assert.equal(state.table,n>=768);assert.equal(state.cards,n<768);
-  assert.deepEqual(state.summaries,[['TWD',['11,750','7,500','4,250','2']],['USD',['2,500','2,500','0','1']]]);
+  assert.deepEqual(state.summaries,[['TWD',['11,750','7,500','4,250','63.8%','2']],['USD',['2,500','2,500','0','100%','1']]]);
+  assert.ok(await evaluate((sel,zh)=>[...document.querySelectorAll(sel)].some(el=>el.getClientRects().length&&el.textContent.includes(zh?'Synthetic collection 等 2 項':'Synthetic collection + 1 more')),n<768?'.purchase-order-card .purchase-product':'.purchase-orders-table .purchase-product',lang==='zh-TW'));
+  assert.ok(await evaluate(()=>['status','q'].every(name=>document.querySelector('form[method=get] [name='+name+']'))));
   assert.equal(state.tags,3);
   assert.ok(await evaluate(selector=>[...document.querySelectorAll(selector)].some(row=>
    row.innerText.includes('#105')&&row.innerText.match(/-250/g)?.length===2&&row.querySelector('.purchase-incomplete')
@@ -137,9 +141,10 @@ try{
   type,key:' ',code:'Space',windowsVirtualKeyCode:32,...(type==='keyDown'?{text:' '}:{}),
  });
  await until(()=>evaluate(()=>document.querySelector('.purchase-allocations').open),'keyboard opens collection allocations');
- assert.deepEqual(await evaluate(()=>[...document.querySelectorAll('.purchase-allocations tbody tr')].map(row=>[...row.cells].map(cell=>cell.textContent))),[
-  ['#1','Synthetic collection','TWD','7,500'],['#1','Synthetic collection','USD','2,500'],['#2','Other collection','TWD','0'],['#999','—','TWD','0']
- ]);
+ assert.deepEqual(await evaluate(()=>[...document.querySelectorAll('.purchase-allocations tbody tr')].map(row=>[...row.cells].map(cell=>cell.textContent.replace(/\s+/g,'')))),[
+  ['Synthetic collection #1','未知類型','TWD','7,500','1','2026-12-01','Local game shop'],['Synthetic collection #1','未知類型','USD','2,500','1','2026-12-01','Game publisher'],
+  ['Other collection #2','未知類型','TWD','0零元分攤','1','2026-12-01','Local game shop'],['（收藏不存在） #999','—','TWD','0零元分攤','1','2026-12-01','Local game shop']
+ ].map(row=>row.map(cell=>cell.replace(/\s+/g,''))));
  assert.equal(await evaluate(()=>document.querySelector('.purchase-allocations .purchase-muted').textContent),'0');
  const contrast=await evaluate(()=>{
   function luminance(color){
@@ -164,15 +169,45 @@ try{
  await width(375);
  assert.ok(await evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
  await goto('/admin/purchases?year=2026&collection=2&lang=zh-TW');
- assert.deepEqual(await evaluate(()=>[...document.querySelectorAll('.purchase-currency dd')].map(cell=>cell.textContent)),['12,000','0','4,500','1']);
+ assert.deepEqual(await evaluate(()=>[...document.querySelectorAll('.purchase-currency dd')].map(cell=>cell.textContent)),['12,000','0','4,500','0%','1']);
  await click('.purchase-list details:last-of-type summary');
  assert.ok(await evaluate(()=>document.querySelector('.purchase-list details[open]').innerText.includes('整筆訂單金額')));
  assert.equal(await evaluate(()=>document.querySelector('main nav a').getAttribute('href')),'/admin/purchases/entry?lang=zh-TW');
  await click('.purchase-order-card h3 a');
  await text('.purchase-panel h2','#101');
+ // PUI-Q440/Q449: the order view shows only the order, with a read-only summary card above the form.
+ for(const [lang,n] of [['zh-TW',1280],['zh-TW',375],['en',1280]]){
+  await width(n);await goto('/admin/purchases?id=101&lang='+lang);await waitVisible('[data-purchase-summary]');
+  const detail=await evaluate(()=>({
+   fits:document.documentElement.scrollWidth<=document.documentElement.clientWidth,
+   old:['.purchase-list','form[method=get]','a[href*="showCancelled"]'].some(sel=>document.querySelector(sel)),
+   oldText:/已付款訂單的收藏分攤|Collection allocations from paid orders|已記錄訂單金額|Recorded order amounts/.test(document.querySelector('main').innerText),
+   money:[...document.querySelectorAll('[data-purchase-summary] .purchase-money dd')].map(dd=>dd.textContent),
+   lines:[...document.querySelectorAll('.purchase-summary-lines li')].map(li=>li.innerText.replace(/\s+/g,' ').trim()),
+   form:!!document.querySelector('[data-purchase-form]'),
+  }));
+  assert.ok(detail.fits,lang+n);assert.equal(detail.old,false);assert.equal(detail.oldText,false);assert.equal(detail.form,false);
+  assert.deepEqual(detail.money,['12,500','0','0','0','−0','−500','12,000','7,500','4,500','62.5%']);
+  assert.equal(detail.lines.length,2);assert.ok(detail.lines[0].includes('Synthetic collection #1'),detail.lines[0]);
+  const shot=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width:n,height:await evaluate(()=>document.querySelector('[data-purchase-summary]').getBoundingClientRect().bottom+window.scrollY+16),scale:1}});
+  await writeFile(out+'/purchase-detail-'+lang+'-'+n+'.png',Buffer.from(shot.data,'base64'));
+ }
+ const cardIds=()=>evaluate(()=>[...document.querySelectorAll('.purchase-order-card h3')].map(h=>h.textContent.split(' ')[0]));
+ await goto('/admin/purchases?year=2026&incomplete=1&lang=zh-TW');
+ assert.deepEqual(await cardIds(),['#105','#103','#101']);
+ await goto('/admin/purchases?year=2026&status=paid&lang=zh-TW');
+ assert.deepEqual(await cardIds(),['#105','#101']);
+ await goto('/admin/purchases?year=2026&q=extra&lang=zh-TW');
+ assert.deepEqual(await cardIds(),['#101']);
+ await width(375);await goto('/admin/purchases?year=2026&lang=zh-TW');await evaluate(()=>{document.querySelector('.purchase-allocations').open=true;document.querySelectorAll('img.purchase-cover').forEach(image=>{image.loading='eager';});});
+ // External covers are blocked in this browser: a failed cover must become the placeholder box, not a broken image.
+ await until(()=>evaluate(()=>!document.querySelector('img.purchase-cover')&&document.querySelectorAll('span.purchase-cover').length===4),'failed covers replaced');
+ assert.ok(await evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
+ {const shot=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width:375,height:await evaluate(()=>document.documentElement.scrollHeight),scale:1}});
+ await writeFile(out+'/purchase-ui-zh-TW-375-expanded.png',Buffer.from(shot.data,'base64'));}
  await writeFile(out+'/purchase-ui-heights.json',JSON.stringify(listHeights,null,2));
  console.log('PASS purchase list summary, responsive layout and keyboard allocation disclosure',listHeights,contrast.map(ratio=>ratio.toFixed(2)));
- f.sqlite.exec('DELETE FROM v2_purchase_allocations WHERE purchase_order_id BETWEEN 101 AND 105; DELETE FROM v2_purchase_orders WHERE id BETWEEN 101 AND 105;');
+ f.sqlite.exec('DELETE FROM v2_purchase_allocations WHERE purchase_order_id BETWEEN 101 AND 105; DELETE FROM v2_purchase_order_lines WHERE purchase_order_id BETWEEN 101 AND 105; DELETE FROM v2_purchase_orders WHERE id BETWEEN 101 AND 105;');
  for(const [lang,n] of [['zh-TW',1280],['zh-TW',375],['en',1280]]){
   await width(n);await goto('/admin/collection/1?lang='+lang);
   await waitVisible('[data-register-purchase]');
@@ -249,6 +284,8 @@ try{
  assert.equal(await evaluate(()=>document.querySelector('[name=description]').value),'Custom fixture description');
  await click('[data-add-line]');await choose(2,1);
  await fill(line(1),{price:50});assert.equal(await value(line(1)+' [name=allocated]'),'0');
+ // PUI-Q440 removed the old list below the form, so give the page room to scroll for the wheel checks.
+ await evaluate(()=>{document.querySelector('main').style.paddingBottom='150vh';});
  const wheelField=line(2)+' [name=quantity]';
  const position=await evaluate(selector=>{
   const field=document.querySelector(selector);field.scrollIntoView({block:'center'});field.focus();

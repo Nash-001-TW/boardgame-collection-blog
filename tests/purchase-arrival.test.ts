@@ -159,7 +159,8 @@ test('Y05 complete, partial and skipped orders; Y06 financial graph unchanged',a
  ];
  const initial=finance();
  const costs=async()=>[
-  (await readPurchases(db,new URLSearchParams('collection=1'))).costs,
+  // PUI-V2: covers follow the game link changed below; only the financial columns must stay the same.
+  (await readPurchases(db,new URLSearchParams('collection=1'))).costs.map(({cover,cover_is_component_photo,...row})=>row),
   await readSeriesSpending(db,1),
  ];
  const initialCosts=exact(await costs());

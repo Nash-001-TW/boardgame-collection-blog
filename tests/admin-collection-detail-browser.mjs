@@ -718,13 +718,14 @@ try {
         };
     });
     assert.deepEqual(purchaseView, {
-        lang:'en', costs:['TWD · 1500', 'USD · 75'], count:20, next:'?scope=production&lang=en&after=120',
+        // PUI-Q443: same-date orders 101–121 now list newest first (121…102), so page two starts below #102.
+        lang:'en', costs:['TWD · 1500', 'USD · 75'], count:20, next:'?scope=production&lang=en&after=102',
         links:['/admin/purchases?new=1&collection=1&lang=en', '/admin/purchases?collection=1&lang=en'], forms:0,
     });
     await captureS5c('purchases-english');
     await navigate(purchasePath + purchaseView.next);
     assert.deepEqual(await evaluate(() => [...document.querySelectorAll('.admin-collection-purchase-orders h3 a')]
-        .map(a => a.pathname + a.search)), ['/admin/purchases?id=121&lang=en']);
+        .map(a => a.pathname + a.search)), ['/admin/purchases?id=101&lang=en']); // PUI-Q443: the oldest order is now on page two.
     await captureS5c('purchases-page-2');
     pass('related orders use a 20-row cursor, retain scope and language, and display separate currency costs');
 

@@ -6,6 +6,7 @@ import {handlePurchaseAdminRequest} from '../src/lib/purchase-admin-api.ts';
 import {handleCollectionCopiesRequest} from '../src/lib/collection-copies-api.ts';
 import {proportionalAllocation,readPurchase,readPurchases} from '../src/lib/purchase-admin.ts';
 import {readPublicGameCollection} from '../src/lib/public-game-collection.ts';
+import {readCollectionCovers} from '../src/lib/collection-cover-catalog.ts';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 
@@ -78,7 +79,7 @@ test('purchase allocations and private copy conditions in isolated SQLite',async
   } as unknown as D1Database;
   const filtered=await readPurchases(recordedDb,new URLSearchParams({collection:'1'}));
   assert.deepEqual(filtered,data);
-  assert.equal(reads.length,3);
+  assert.equal(reads.length,4);
   for(const row of data.totals){
    const matched=data.orders.filter(order=>order.status===row.status&&order.currency_code===row.currency_code);
    assert.deepEqual([row.net_minor,row.unallocated_minor,row.order_count],[
@@ -214,4 +215,74 @@ test('PLR-20261209-01 saved lines are deleted only when named, renumbered and ne
    assert.deepEqual({lines:rows(id),allocations:allocations(id)},before);
   });
  }finally{f.sqlite.close();auth.restore();}
+});
+
+test('PUI-V2-20261210-01 newest-first cursor, filters, product summary, collection costs and covers',async t=>{
+ const f=await sleeveWorkflowFixture();
+ try{
+  f.sqlite.exec(`INSERT INTO v2_collection_items(id,display_name,acquisition_status,item_type,record_scope) VALUES
+    (3,'Gift deck','owned','promo','production'),(4,'Archived owned','owned','base','production'),(5,'Test scope','owned','base','test'),(6,'Never bought','owned','base','production');
+   INSERT OR IGNORE INTO v2_collection_management(collection_item_id) VALUES(1),(2),(3),(5),(6);
+   INSERT OR IGNORE INTO v2_collection_management(collection_item_id,archived_at) VALUES(4,'2026-12-01');
+   INSERT INTO v2_purchase_orders(id,merchant_name,ordered_at,item_subtotal_minor,status,acquisition_channel) VALUES
+    (201,'Shop A','2026-12-01',300,'completed','purchase'),(202,'Shop B','2026-12-01',100,'paid','purchase'),
+    (203,'Shop A','2026-12-03',0,'completed','gift'),(204,'Shop C',NULL,50,'open','purchase'),(205,'Shop B','2026-11-01',80,'cancelled','purchase');
+   INSERT INTO v2_purchase_order_lines(id,purchase_order_id,line_number,description,collection_item_id,unit_price_minor) VALUES
+    (201,201,1,'Big box',1,200),(202,201,2,'Extra',2,100),(203,202,1,'Loose item',NULL,100),(204,203,1,'Promo',3,0),(205,204,1,'Pending',2,50),(206,205,1,'Cancelled',6,80);
+   INSERT INTO v2_purchase_allocations(purchase_order_id,purchase_order_line_id,collection_item_id,allocated_minor) VALUES
+    (201,201,1,200),(201,202,2,100),(202,203,2,40),(203,204,3,0),(205,206,6,80);`);
+  const read=(query:Record<string,string>={})=>readPurchases(f.db,new URLSearchParams(query));
+  await t.test('newest first with a two-column cursor that keeps the order id format',async()=>{
+   const all=await read({showCancelled:'1'});
+   assert.deepEqual(all.orders.map(o=>o.id),[203,202,201,205,204]);
+   assert.equal(all.nextCursor,null);
+   // Same date: higher id first, then continue strictly below (date, id); a null date sorts last.
+   for(let i=0;i<21;i++)f.sqlite.prepare("INSERT INTO v2_purchase_orders(merchant_name,ordered_at,status) VALUES('Bulk','2026-12-01','open')").run();
+   const first=await read({merchant:'Bulk'});assert.equal(first.orders.length,20);assert.equal(first.nextCursor,first.orders[19].id);
+   const second=await read({merchant:'Bulk',after:String(first.nextCursor)});assert.equal(second.orders.length,1);assert.ok(Number(second.orders[0].id)<Number(first.orders[19].id));
+   const mixed=await read({year:'2026'});const page=await read({year:'2026',after:String(mixed.nextCursor)});
+   assert.equal(page.orders.length,4);assert.deepEqual(page.orders.slice(2).map(o=>o.id),[202,201]);
+   await assert.rejects(read({after:'999999'}),/INVALID_PURCHASE_INPUT/);
+   f.sqlite.exec("DELETE FROM v2_purchase_orders WHERE merchant_name='Bulk'");
+  });
+  await t.test('status, keyword and incomplete filters; invalid values are rejected',async()=>{
+   assert.deepEqual((await read({status:'paid'})).orders.map(o=>o.id),[202]);
+   assert.deepEqual((await read({status:'cancelled'})).orders.map(o=>o.id),[205]);
+   assert.deepEqual((await read({q:'big'})).orders.map(o=>o.id),[201]);
+   assert.deepEqual((await read({q:'other collection'})).orders.map(o=>o.id),[201,204]);
+   assert.deepEqual((await read({incomplete:'1'})).orders.map(o=>o.id),[202,204]);
+   for(const query of [{status:'shipped'},{q:'x'.repeat(101)}] as Record<string,string>[])await assert.rejects(read(query),/INVALID_PURCHASE_INPUT/);
+  });
+  await t.test('product summary, incomplete counts and unfiltered uncosted count',async()=>{
+   const data=await read({showCancelled:'1'});
+   const row=(id:number)=>data.orders.find(o=>o.id===id)!;
+   assert.deepEqual([row(201).first_item_name,row(201).line_count],['Synthetic collection',2]);
+   assert.deepEqual([row(202).first_item_name,row(202).line_count],['Loose item',1]);
+   assert.deepEqual(data.totals.map(r=>[r.status,r.incomplete_count]).sort(),[['cancelled',0],['completed',0],['open',1],['paid',1]]);
+   // Owned, production, unarchived, with no allocation from a non-cancelled order: only #6 (its one allocation is cancelled).
+   assert.equal(data.uncosted,1);
+   assert.equal((await read({merchant:'Shop A'})).uncosted,1);
+  });
+  await t.test('collection cost rows: largest first, extra columns, gifts and covers',async()=>{
+   const {costs}=await read();
+   assert.deepEqual(costs.map(c=>[c.collection_item_id,c.allocated_minor,c.order_count,c.last_ordered_at,c.merchants,c.all_gift,c.item_type]),[
+    [1,200,1,'2026-12-01',['Shop A'],false,'unknown'],[2,140,2,'2026-12-01',['Shop A','Shop B'],false,'unknown'],[3,0,1,'2026-12-03',['Shop A'],true,'promo']]);
+   assert.ok(costs[0].cover?.startsWith('http'),'static catalog cover');
+   assert.equal(costs[1].cover,null);assert.equal(costs[1].cover_is_component_photo,false);
+   for(const row of costs)for(const key of Object.keys(row))assert.ok(!key.startsWith('cover_')||key==='cover_is_component_photo',key);
+   assert.ok(!JSON.stringify(costs).includes('merchants_json'));
+  });
+  await t.test('order card covers: catalog image first, component photo only without one; readPurchase unchanged',async()=>{
+   const key='12345678-1234-4123-8123-123456789abc';
+   f.sqlite.exec("INSERT INTO v2_component_definitions(id,collection_item_id,component_name,component_type) VALUES(901,2,'Photo box','other'),(902,1,'Photo board','other')");
+   f.sqlite.prepare("INSERT INTO v2_component_photos(definition_id,object_key,thumb_key,content_type,width,height,byte_size) VALUES(?,?,?,'image/webp',10,10,10)").run(901,'o/'+key,key);
+   f.sqlite.prepare("INSERT INTO v2_component_photos(definition_id,object_key,thumb_key,content_type,width,height,byte_size) VALUES(?,?,?,'image/webp',10,10,10)").run(902,'o/x','22345678-1234-4123-8123-123456789abc');
+   const covers=await readCollectionCovers(f.db,[1,2,2,3,0]);
+   assert.deepEqual([...covers.keys()].sort(),[1,2,3]);
+   assert.ok(covers.get(1)!.cover!.startsWith('http'));assert.equal(covers.get(1)!.cover_is_component_photo,false);
+   assert.deepEqual(covers.get(2),{cover:'/api/admin/collection/component-photos/'+key,cover_is_component_photo:true});
+   assert.deepEqual(covers.get(3),{cover:null,cover_is_component_photo:false});
+   assert.ok(!Object.keys((await readPurchase(f.db,201)).lines[0]).some(name=>name.startsWith('cover')));
+  });
+ }finally{f.sqlite.close();}
 });

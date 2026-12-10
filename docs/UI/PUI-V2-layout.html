@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="zh-TW">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>採購管理頁第二輪改版版面示意</title>
+<style>
+  :root { --app:#fdf4e7; --surface:#fffbf5; --sunken:#f7dfc2; --soft:#eadacd; --strong:#d9c3a5; --ink:#2b1914; --body:#4a3b33; --muted:#725e50; --purple:#674080; --purple-soft:#ede4f2; --ok:#276e44; --ok-soft:#e3f1e8; --warn:#8a5a00; --warn-soft:#fbefd2; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--app); color:var(--body); font:400 15px/1.6 "Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif; overflow-wrap:anywhere; }
+  .tools { position:sticky; top:0; z-index:5; display:flex; flex-wrap:wrap; gap:8px 20px; align-items:center; padding:10px 16px; background:#fff; border-bottom:2px solid var(--strong); }
+  .tools fieldset { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; border:0; margin:0; padding:0; min-width:0; }
+  .tools legend { float:left; font-weight:700; margin-right:8px; padding:0; }
+  .tools label { display:inline-flex; gap:4px; align-items:center; min-height:36px; }
+  main { max-width:1040px; margin:0 auto; padding:24px 16px 80px; }
+  body[data-width=mobile] main { max-width:375px; padding:16px 12px 80px; outline:2px dashed var(--strong); }
+  h1 { margin:0 0 12px; color:var(--ink); font-size:28px; line-height:1.3; }
+  h2 { margin:0 0 8px; color:var(--ink); font-size:17px; }
+  h3 { margin:0; color:var(--ink); font-size:15px; }
+  a { color:var(--purple); }
+  .btn { display:inline-flex; align-items:center; min-height:44px; padding:8px 14px; border:1px solid var(--strong); border-radius:10px; background:#fff; color:var(--purple); font-weight:700; text-decoration:none; }
+  .btn.primary { background:var(--purple); border-color:var(--purple); color:#fff; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:0 0 12px; }
+  .box { border:1px solid var(--strong); border-radius:8px; background:var(--surface); padding:8px 12px; margin:0 0 12px; min-width:0; }
+  .new { outline:2px dashed #b48ad0; outline-offset:2px; border-radius:6px; }
+  body.nomark .new { outline:0; }
+  .small { font-size:13px; color:var(--muted); }
+  .num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .filters { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)) auto; gap:8px; align-items:end; margin:0 0 12px; }
+  .filters label { display:grid; gap:2px; font-size:13px; }
+  input, select { min-height:44px; padding:4px 8px; border:1px solid var(--strong); border-radius:8px; font:inherit; background:#fff; min-width:0; }
+  .cur { display:grid; grid-template-columns:3rem minmax(0,1fr); gap:8px; border-top:1px solid var(--soft); padding:6px 0; }
+  .metrics { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:4px 12px; margin:0; }
+  .metrics dt { font-size:13px; color:var(--muted); text-align:right; }
+  .metrics dd { margin:0; font-weight:700; text-align:right; font-variant-numeric:tabular-nums; }
+  .note { display:flex; flex-wrap:wrap; gap:2px 16px; font-size:13px; color:var(--muted); margin:4px 0 0; }
+  table { width:100%; border-spacing:0; font-size:14px; text-align:left; }
+  th, td { padding:6px; vertical-align:top; border-bottom:1px solid var(--soft); }
+  tbody tr:last-child > * { border-bottom:0; }
+  .sum { display:block; font-size:13px; color:var(--muted); font-weight:400; }
+  .tag { display:inline-block; padding:0 6px; border-radius:4px; font-size:12px; white-space:nowrap; }
+  .t-inc { background:var(--purple-soft); color:var(--purple); }
+  .t-zero { background:var(--sunken); color:var(--muted); }
+  .t-gift { background:var(--ok-soft); color:var(--ok); }
+  .t-ok { background:var(--ok-soft); color:var(--ok); }
+  .cover { width:32px; height:32px; border-radius:4px; background:linear-gradient(135deg,#c9b2d9,#e9d6b8); flex:none; display:inline-block; vertical-align:middle; }
+  .cover.none { background:var(--soft); }
+  .name { display:flex; gap:8px; align-items:center; }
+  summary { cursor:pointer; font-weight:700; padding:4px 0; }
+  .muted0 { color:var(--muted); }
+  .cards { display:none; }
+  .ocard { border:1px solid var(--strong); border-radius:8px; background:var(--surface); padding:8px 12px; margin:0 0 6px; }
+  .ocard .top { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; }
+  .ocard p { margin:2px 0; }
+  .ccard { display:grid; grid-template-columns:32px minmax(0,1fr) auto; gap:8px; padding:6px 0; border-top:1px solid var(--soft); font-size:14px; }
+  .ccard:first-child { border-top:0; }
+  .detail-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px 16px; margin:0 0 12px; }
+  .detail-grid dt { font-size:13px; color:var(--muted); }
+  .detail-grid dd { margin:0; font-weight:700; }
+  .money { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 16px; max-width:360px; margin:0; font-size:14px; }
+  .money dd { margin:0; text-align:right; font-variant-numeric:tabular-nums; }
+  .money .total { font-weight:700; border-top:1px solid var(--strong); padding-top:4px; }
+  .split { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:16px; }
+  .form-stub { border:1px dashed var(--strong); border-radius:10px; padding:16px; color:var(--muted); text-align:center; }
+  .callout { background:#fff; border-left:4px solid #b48ad0; padding:8px 12px; margin:0 0 16px; font-size:14px; }
+  [hidden] { display:none !important; }
+  body[data-width=mobile] .filters { grid-template-columns:1fr 1fr; }
+  body[data-width=mobile] .filters .wide { grid-column:1 / -1; }
+  body[data-width=mobile] .cur { grid-template-columns:1fr; }
+  body[data-width=mobile] .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  body[data-width=mobile] .wide-table { display:none; }
+  body[data-width=mobile] .cards { display:block; }
+  body[data-width=mobile] .detail-grid { grid-template-columns:1fr 1fr; }
+  body[data-width=mobile] .split { grid-template-columns:1fr; }
+</style>
+</head>
+<body data-width="desktop" data-view="list">
+<div class="tools">
+  <fieldset><legend>畫面</legend>
+    <label><input type="radio" name="view" value="list" checked /> 清單</label>
+    <label><input type="radio" name="view" value="detail" /> 單筆訂單 #1</label>
+  </fieldset>
+  <fieldset><legend>寬度</legend>
+    <label><input type="radio" name="width" value="desktop" checked /> 桌面</label>
+    <label><input type="radio" name="width" value="mobile" /> 375</label>
+  </fieldset>
+  <label><input type="checkbox" id="mark" checked /> 標出本次新增或變更（紫色虛線）</label>
+</div>
+<main>
+  <p class="callout">示意資料（名稱與金額為範例，不是正式資料）。決策：PUI-Q439～Q452（docs/purchase-ui-v2-plan-20261210.md）。不加貨幣符號、幣別另外標示（Q317 維持）。</p>
+  <h1>採購與已記錄成本</h1>
+  <div class="row"><a class="btn" href="#">登錄新購入</a><a class="btn primary" href="#">新增採購</a><a href="#">採購清單</a></div>
+
+  <!-- ========== 清單模式 ========== -->
+  <section data-show="list">
+    <div class="row"><a class="btn" href="#">顯示已取消</a></div>
+    <form class="filters" onsubmit="return false">
+      <label>年份<input value="2026" /></label>
+      <label>商店<input /></label>
+      <label class="new">狀態<select><option>全部</option><option>未付款／待處理</option><option>已付款</option><option>部分收貨</option><option>完成</option></select></label>
+      <label class="new wide">收藏名稱<input placeholder="例如：克蘇魯" /></label>
+      <label>收藏 ID<input type="number" /></label>
+      <button class="btn wide" type="button">篩選</button>
+    </form>
+
+    <section class="box">
+      <h2>訂單金額摘要</h2>
+      <div class="cur">
+        <h3>TWD</h3>
+        <div>
+          <dl class="metrics">
+            <div><dt>計入成本的訂單淨額</dt><dd>16,454</dd></div>
+            <div><dt>已分攤到收藏</dt><dd>16,454</dd></div>
+            <div><dt>尚未分攤</dt><dd>0</dd></div>
+            <div class="new"><dt>分攤完成度</dt><dd>100%</dd></div>
+            <div><dt>計入成本的訂單數</dt><dd>7</dd></div>
+          </dl>
+          <p class="note">未付款／待處理 <span class="num">0</span> · 0 筆</p>
+        </div>
+      </div>
+      <p class="note new">分攤未完成的訂單：<a href="#">0 筆</a>　·　有收藏但尚無採購紀錄：245 筆</p>
+    </section>
+
+    <details class="box new" open>
+      <summary>收藏成本 · 21 筆</summary>
+      <table class="wide-table" aria-label="收藏成本">
+        <thead><tr><th>收藏</th><th>類型</th><th>幣別</th><th class="num">累計分攤</th><th class="num">訂單數</th><th>最近採購</th><th>商店</th></tr></thead>
+        <tbody>
+          <tr><td><span class="name"><span class="cover"></span><span><a href="#">小小史詩克蘇魯</a> <span class="small">#262</span></span></span></td><td>本體</td><td>TWD</td><td class="num">4,110</td><td class="num">2</td><td>2026-12-02</td><td>跳蚤二手、卡牌屋</td></tr>
+          <tr><td><span class="name"><span class="cover"></span><span><a href="#">勃根地城堡 全擴充版</a> <span class="small">#6</span></span></span></td><td>套組</td><td>TWD</td><td class="num">2,227</td><td class="num">1</td><td>2026-11-28</td><td>桌遊侍</td></tr>
+          <tr><td><span class="name"><span class="cover"></span><span><a href="#">小小史詩克蘇魯：混亂教團擴充</a> <span class="small">#263</span></span></span></td><td>擴充</td><td>TWD</td><td class="num">1,100</td><td class="num">1</td><td>2026-11-28</td><td>桌遊侍</td></tr>
+          <tr><td><span class="name"><span class="cover none"></span><span><a href="#">專屬遊戲墊</a> <span class="small">#265</span></span></span></td><td>配件</td><td>TWD</td><td class="num">755</td><td class="num">1</td><td>2026-11-21</td><td>跳蚤二手</td></tr>
+          <tr><td><span class="name"><span class="cover"></span><span><a href="#">小小史詩克蘇魯：玩家桌墊</a> <span class="small">#264</span></span></span></td><td>配件</td><td>TWD</td><td class="num muted0">0 <span class="tag t-zero">零元分攤</span></td><td class="num">1</td><td>2026-11-21</td><td>跳蚤二手</td></tr>
+          <tr><td><span class="name"><span class="cover"></span><span><a href="#">抽獎贈品卡包</a> <span class="small">#270</span></span></span></td><td>宣傳品</td><td>TWD</td><td class="num muted0">0 <span class="tag t-gift">贈品</span></td><td class="num">1</td><td>2026-12-01</td><td>卡牌屋</td></tr>
+        </tbody>
+      </table>
+      <div class="cards">
+        <div class="ccard"><span class="cover"></span><div><a href="#">小小史詩克蘇魯</a> <span class="small">#262</span><br /><span class="small">本體 · 2 筆訂單 · 2026-12-02<br />跳蚤二手、卡牌屋</span></div><div class="num"><span class="small">TWD</span><br /><strong>4,110</strong></div></div>
+        <div class="ccard"><span class="cover"></span><div><a href="#">勃根地城堡 全擴充版</a> <span class="small">#6</span><br /><span class="small">套組 · 1 筆訂單 · 2026-11-28<br />桌遊侍</span></div><div class="num"><span class="small">TWD</span><br /><strong>2,227</strong></div></div>
+        <div class="ccard"><span class="cover"></span><div><a href="#">小小史詩克蘇魯：玩家桌墊</a> <span class="small">#264</span><br /><span class="small">配件 · 1 筆訂單 · 2026-11-21<br />跳蚤二手</span></div><div class="num"><span class="small">TWD</span><br /><strong class="muted0">0</strong><br /><span class="tag t-zero">零元分攤</span></div></div>
+        <div class="ccard"><span class="cover"></span><div><a href="#">抽獎贈品卡包</a> <span class="small">#270</span><br /><span class="small">宣傳品 · 1 筆訂單 · 2026-12-01<br />卡牌屋</span></div><div class="num"><span class="small">TWD</span><br /><strong class="muted0">0</strong><br /><span class="tag t-gift">贈品</span></div></div>
+      </div>
+      <p class="small">依金額由大到小。「贈品」只在整筆訂單登記為贈品或獎品時顯示；其他 0 元一律標「零元分攤」。</p>
+    </details>
+
+    <details class="box"><summary>計算方式</summary><p class="small">（沿用現有三段說明）</p></details>
+
+    <section>
+      <h2>訂單 <span class="small new">（最新在前）</span></h2>
+      <table class="box wide-table" aria-label="訂單">
+        <thead><tr><th>訂單</th><th>日期</th><th>幣別</th><th>狀態</th><th class="num">淨額</th><th class="num">已分攤</th><th class="num">尚未分攤</th></tr></thead>
+        <tbody>
+          <tr><th><a href="#">#9 卡牌屋</a><span class="sum new">抽獎贈品卡包 等 2 項</span></th><td>2026-12-02</td><td>TWD</td><td>完成</td><td class="num">2,072</td><td class="num">2,072</td><td class="num">0</td></tr>
+          <tr><th><a href="#">#5 桌遊侍</a><span class="sum new">勃根地城堡 全擴充版</span></th><td>2026-11-28</td><td>TWD</td><td>完成</td><td class="num">2,227</td><td class="num">2,227</td><td class="num">0</td></tr>
+          <tr><th><a href="#">#4 桌遊侍</a><span class="sum new">小小史詩克蘇魯：混亂教團擴充</span></th><td>2026-11-28</td><td>TWD</td><td>完成</td><td class="num">1,100</td><td class="num">1,100</td><td class="num">0</td></tr>
+          <tr><th><a href="#">#3 示範商店</a><span class="sum new">示範擴充 等 3 項</span></th><td>2026-11-25</td><td>TWD</td><td>已付款</td><td class="num">1,500</td><td class="num">1,200</td><td class="num">300<br /><span class="tag t-inc">分攤尚未完成</span></td></tr>
+          <tr><th><a href="#">#1 跳蚤二手</a><span class="sum new">小小史詩克蘇魯 等 4 項</span></th><td>2026-11-21</td><td>TWD</td><td>完成</td><td class="num">2,038</td><td class="num">2,038</td><td class="num">0</td></tr>
+        </tbody>
+      </table>
+      <div class="cards">
+        <article class="ocard"><div class="top"><h3><a href="#">#9 卡牌屋</a></h3><div class="num"><span class="small">淨額</span> <strong>2,072</strong></div></div><p class="small new">抽獎贈品卡包 等 2 項</p><p class="small">2026-12-02 · TWD · 完成 · 已全額分攤</p></article>
+        <article class="ocard"><div class="top"><h3><a href="#">#5 桌遊侍</a></h3><div class="num"><span class="small">淨額</span> <strong>2,227</strong></div></div><p class="small new">勃根地城堡 全擴充版</p><p class="small">2026-11-28 · TWD · 完成 · 已全額分攤</p></article>
+        <article class="ocard"><div class="top"><h3><a href="#">#3 示範商店</a></h3><div class="num"><span class="small">淨額</span> <strong>1,500</strong></div></div><p class="small new">示範擴充 等 3 項</p><p class="small">2026-11-25 · TWD · 已付款</p><p class="small num"><span class="tag t-inc">分攤尚未完成</span> 已分攤 1,200 · 尚未分攤 300</p></article>
+        <article class="ocard"><div class="top"><h3><a href="#">#1 跳蚤二手</a></h3><div class="num"><span class="small">淨額</span> <strong>2,038</strong></div></div><p class="small new">小小史詩克蘇魯 等 4 項</p><p class="small">2026-11-21 · TWD · 完成 · 已全額分攤</p></article>
+      </div>
+      <div class="row"><a class="btn" href="#">第一頁</a><a class="btn" href="#">下一頁</a></div>
+    </section>
+  </section>
+
+  <!-- ========== 單筆模式 ========== -->
+  <section data-show="detail" hidden>
+    <section class="box new">
+      <div class="row" style="justify-content:space-between;margin:0 0 8px"><h2 style="margin:0">#1 跳蚤二手</h2><span class="tag t-ok">完成 · 已全額分攤</span></div>
+      <dl class="detail-grid">
+        <div><dt>採購日期</dt><dd>2026-11-21</dd></div>
+        <div><dt>幣別</dt><dd>TWD</dd></div>
+        <div><dt>訂單編號</dt><dd>—</dd></div>
+        <div><dt>通路</dt><dd>購買</dd></div>
+      </dl>
+      <div class="split">
+        <div>
+          <h3>金額明細</h3>
+          <dl class="money">
+            <dt>商品小計</dt><dd>2,038</dd>
+            <dt>運費</dt><dd>0</dd>
+            <dt>稅費</dt><dd>0</dd>
+            <dt>其他費用</dt><dd>0</dd>
+            <dt>訂單折扣</dt><dd>−0</dd>
+            <dt>累計退款</dt><dd>−0</dd>
+            <dt class="total">淨額</dt><dd class="total">2,038</dd>
+          </dl>
+        </div>
+        <div>
+          <h3>分攤</h3>
+          <dl class="money">
+            <dt>已分攤</dt><dd>2,038</dd>
+            <dt>尚未分攤</dt><dd>0</dd>
+            <dt class="total">分攤完成度</dt><dd class="total">100%</dd>
+          </dl>
+        </div>
+      </div>
+      <h3 style="margin-top:12px">明細與收藏</h3>
+      <table class="wide-table">
+        <thead><tr><th>收藏</th><th>說明</th><th class="num">數量 × 單價</th><th class="num">分攤</th></tr></thead>
+        <tbody>
+          <tr><td><span class="name"><span class="cover"></span><a href="#">小小史詩克蘇魯 #262</a></span></td><td>簡中版</td><td class="num">1 × 1,283</td><td class="num">1,283</td></tr>
+          <tr><td><span class="name"><span class="cover"></span><a href="#">混亂教團擴充 #263</a></span></td><td>—</td><td class="num">1 × 0</td><td class="num muted0">0 <span class="tag t-zero">零元分攤</span></td></tr>
+          <tr><td><span class="name"><span class="cover"></span><a href="#">玩家桌墊 #264</a></span></td><td>—</td><td class="num">1 × 0</td><td class="num muted0">0 <span class="tag t-zero">零元分攤</span></td></tr>
+          <tr><td><span class="name"><span class="cover none"></span><a href="#">專屬遊戲墊 #265</a></span></td><td>—</td><td class="num">1 × 755</td><td class="num">755</td></tr>
+        </tbody>
+      </table>
+      <div class="cards">
+        <div class="ccard"><span class="cover"></span><div><a href="#">小小史詩克蘇魯 #262</a><br /><span class="small">簡中版 · 1 × 1,283</span></div><div class="num"><strong>1,283</strong></div></div>
+        <div class="ccard"><span class="cover"></span><div><a href="#">混亂教團擴充 #263</a><br /><span class="small">1 × 0</span></div><div class="num"><strong class="muted0">0</strong><br /><span class="tag t-zero">零元分攤</span></div></div>
+        <div class="ccard"><span class="cover"></span><div><a href="#">玩家桌墊 #264</a><br /><span class="small">1 × 0</span></div><div class="num"><strong class="muted0">0</strong><br /><span class="tag t-zero">零元分攤</span></div></div>
+        <div class="ccard"><span class="cover none"></span><div><a href="#">專屬遊戲墊 #265</a><br /><span class="small">1 × 755</span></div><div class="num"><strong>755</strong></div></div>
+      </div>
+      <p class="small">明細金額與分攤分開顯示；套組訂單一筆明細可分攤到多個收藏時，分攤欄列出各收藏。</p>
+    </section>
+    <div class="form-stub">（原有編輯表單，維持不變；唯讀訂單則顯示上方摘要卡即可）</div>
+    <p class="callout new" style="margin-top:16px">原本表單下方的「已記錄訂單金額」「已付款訂單的收藏分攤」與整份訂單卡片清單<strong>全部移除</strong>（Q440）；要回清單請按頁首「採購清單」。</p>
+  </section>
+</main>
+<script>
+  const body=document.body;
+  for(const r of document.querySelectorAll('input[name=view]'))r.addEventListener('change',()=>{body.dataset.view=r.value;for(const s of document.querySelectorAll('[data-show]'))s.hidden=s.dataset.show!==r.value;});
+  for(const r of document.querySelectorAll('input[name=width]'))r.addEventListener('change',()=>{body.dataset.width=r.value;});
+  document.getElementById('mark').addEventListener('change',e=>body.classList.toggle('nomark',!e.target.checked));
+</script>
+</body>
+</html>
