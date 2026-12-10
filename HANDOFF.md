@@ -704,3 +704,4 @@ node --import tsx --test tests/public-site-data.test.ts tests/public-site-sqlite
 - **2026-12-10（Asia/Taipei）**：使用者「版面可以」→ PUI-Q453 已採納；工作命令 `PUI-V2-20261210-01` 寫於 docs/purchase-ui-v2-plan-20261210.md §7（`after` 維持訂單編號、改兩欄 keyset；清單查詢 3→4 句；不改寫入與 Migration），待授權本機實作。
 - **2026-12-10（Asia/Taipei）｜PUI-V2-20261210-01 本機實作**：`main` 工作樹（未提交；誤開的分支已刪除，使用者要求不開分支）。新增 `collection-cover-catalog.ts`；`readPurchases` 最新在前（`after` 仍為訂單編號）、新篩選、商品摘要、收藏成本新欄位、尚無採購紀錄計數；`readPurchase` 不變（X07 寫入 SQL 逐字比對），單筆封面另讀。Node 88/88、`astro check` 0、採購 Edge 8/8（既有不穩定步驟在 main 也 3 次失敗 2 次）、詳細頁 74 PASS、到貨 Edge 通過；合成資料清單 rows_read 1,824→4,469。截圖 docs/PUI-V2-screenshots/ 待使用者確認。見規劃 §8。
 - **2026-12-10（Asia/Taipei）**：使用者確認 PUI-V2 截圖，於 main 本機提交（未推送、未部署）。
+- **2026-12-10 13:45（Asia/Taipei）｜PUI-V2 部署**：`e454564` → Worker `e082d188`；正式只讀驗收通過（清單、收藏成本 21 筆含 21 張封面、單筆摘要卡、375 寬、英文版）。見規劃 §9。
