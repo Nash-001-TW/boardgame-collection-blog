@@ -135,7 +135,7 @@ test('R01 keeps both languages usable with real missing tables after migration 0
             assert.ok(row?.[1].includes(unavailable), lang + ': ' + label);
         }
         assert.ok(card(details, purchase).includes(unavailable), lang + ': ' + purchase);
-        for (const title of lang === 'en' ? ['Unallocated amount', 'Purchase order status'] : ['未分攤金額', '採購訂單狀態']) {
+        for (const title of lang === 'en' ? ['Unallocated item amount', 'Purchase order status'] : ['商品未分攤金額', '採購訂單狀態']) {
             const block = card(details, title);
             assert.ok(block.includes(unavailable) && block.includes('—'), lang + ': ' + title);
         }

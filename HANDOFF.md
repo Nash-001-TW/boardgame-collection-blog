@@ -705,3 +705,5 @@ node --import tsx --test tests/public-site-data.test.ts tests/public-site-sqlite
 - **2026-12-10（Asia/Taipei）｜PUI-V2-20261210-01 本機實作**：`main` 工作樹（未提交；誤開的分支已刪除，使用者要求不開分支）。新增 `collection-cover-catalog.ts`；`readPurchases` 最新在前（`after` 仍為訂單編號）、新篩選、商品摘要、收藏成本新欄位、尚無採購紀錄計數；`readPurchase` 不變（X07 寫入 SQL 逐字比對），單筆封面另讀。Node 88/88、`astro check` 0、採購 Edge 8/8（既有不穩定步驟在 main 也 3 次失敗 2 次）、詳細頁 74 PASS、到貨 Edge 通過；合成資料清單 rows_read 1,824→4,469。截圖 docs/PUI-V2-screenshots/ 待使用者確認。見規劃 §8。
 - **2026-12-10（Asia/Taipei）**：使用者確認 PUI-V2 截圖，於 main 本機提交（未推送、未部署）。
 - **2026-12-10 13:45（Asia/Taipei）｜PUI-V2 部署**：`e454564` → Worker `e082d188`；正式只讀驗收通過（清單、收藏成本 21 筆含 21 張封面、單筆摘要卡、375 寬、英文版）。見規劃 §9。
+- **2026-12-10（Asia/Taipei）｜PUI-Q454**：使用者表示運費跟訂單走、攤到品項會混淆原始購入成本，採納修訂：分攤目標改為 MIN(商品小計, 淨額)，目標≤已分攤≤淨額都算完成，另列「訂單費用（不分攤）」；首頁未分攤金額同步。工作命令 `PUI-V2-20261210-02`（規劃 §10）待授權本機實作。
+- **2026-12-10（Asia/Taipei）｜PUI-V2-20261210-02 本機實作**：新增 `purchase-allocation-state.ts`；採購清單／單筆、首頁未分攤金額、收藏詳細相關採購改用 PUI-Q454（目標 MAX(MIN(商品小計,淨額),0)）。Node 101/101、`astro check` 0、採購 Edge 8/8、詳細頁 74、首頁 7；讀取量不變。未提交，待截圖確認（規劃 §10.5）。

@@ -127,7 +127,7 @@ const purchaseRows = purchases ? [
         detail: ids.length === 1 ? t(`訂單 #${ids[0]}`, `Order #${ids[0]}`) : undefined,
     }] : []),
     ...[
-        { label: t('未分攤金額', 'Unallocated amount'), amounts: purchases.unallocated },
+        { label: t('商品未分攤金額', 'Unallocated item amount'), amounts: purchases.unallocated },
         { label: t('超額分攤', 'Overallocated'), amounts: purchases.excess },
     ].flatMap(({ label, amounts }) => amounts.length ? [{
         title: label, href: purchaseHref,
@@ -213,7 +213,7 @@ const maintenanceRows = [
         </div>
         <div class="dashboard-panel-column">
           <article class="admin-kit-panel purchase-panel">
-            <h3 class="admin-kit-row"><AdminIcon name="cart" />{t('未分攤金額', 'Unallocated amount')}</h3>
+            <h3 class="admin-kit-row"><AdminIcon name="cart" />{t('商品未分攤金額', 'Unallocated item amount')}</h3>
             <dl class="admin-kit-list">
               {!purchases ? <div><dt class="admin-kit-sr">{unavailable}</dt><dd aria-hidden="true">—</dd></div> :
                 purchases.unallocated.length === 0 ? <div><dt>{t('無正數餘額', 'No positive balances')}</dt><dd></dd></div> :

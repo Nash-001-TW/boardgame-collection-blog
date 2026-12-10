@@ -161,7 +161,7 @@ const manageSeries = t('管理收藏組合關係', 'Manage collection relationsh
                     {data.orders.map(row => <li>
                         <h3><a href={purchaseLink({ id: String(row.id) })}>#{String(row.id)}{row.order_reference ? ' · ' + String(row.order_reference) : ''}</a></h3>
                         <p>{String(row.ordered_at ?? '—')} · {String(row.merchant_name ?? '—')} · {String(row.currency_code)} · {statuses.get(String(row.status)) ?? String(row.status)} · {purchaseCountsTowardCost(String(row.status))?t('計入成本','Included in cost'):t('不計入成本','Excluded from cost')}</p>
-                        <p>{t('淨額／已分攤／未分攤', 'Net / allocated / unallocated')} · {String(row.paid_minor)} / {String(row.allocated_minor)} / {String(row.unallocated_minor)}</p>
+                        <p>{t('淨額／已分攤／商品未分攤', 'Net / allocated / unallocated items')} · {String(row.paid_minor)} / {String(row.allocated_minor)} / {String(row.item_unallocated_minor)}{Number(row.order_fee_minor) > 0 && <>{t('（訂單費用 ', ' (order fees ')}{String(row.order_fee_minor)}{t('，不分攤）', ', not allocated)')}</>}</p>
                     </li>)}
                 </ul>
             </> : <p class="admin-kit-empty">{t('沒有符合條件的採購。', 'No matching purchases.')} <a href={createLink}>{createLabel}</a></p>}

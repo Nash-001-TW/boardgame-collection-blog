@@ -7,6 +7,7 @@ import {handleCollectionCopiesRequest} from '../src/lib/collection-copies-api.ts
 import {proportionalAllocation,readPurchase,readPurchases} from '../src/lib/purchase-admin.ts';
 import {readPublicGameCollection} from '../src/lib/public-game-collection.ts';
 import {readCollectionCovers} from '../src/lib/collection-cover-catalog.ts';
+import {allocationState} from '../src/lib/purchase-allocation-state.ts';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 
@@ -284,5 +285,37 @@ test('PUI-V2-20261210-01 newest-first cursor, filters, product summary, collecti
    assert.deepEqual(covers.get(3),{cover:null,cover_is_component_photo:false});
    assert.ok(!Object.keys((await readPurchase(f.db,201)).lines[0]).some(name=>name.startsWith('cover')));
   });
+ }finally{f.sqlite.close();}
+});
+
+test('PUI-Q454 order fees may stay on the order; allocation is complete between the item value and net',async t=>{
+ // [item subtotal, shipping, discount, allocated] → expected state
+ const cases:[string,number,number,number,number,{itemUnallocated:bigint;orderFee:bigint;excess:bigint;complete:boolean}][]=[
+  ['shipping kept on the order',2177,60,0,2177,{itemUnallocated:0n,orderFee:60n,excess:0n,complete:true}],
+  ['shipping spread into lines',2000,38,0,2038,{itemUnallocated:0n,orderFee:0n,excess:0n,complete:true}],
+  ['items not fully allocated',1000,50,0,900,{itemUnallocated:100n,orderFee:50n,excess:0n,complete:false}],
+  ['discount pulls net below items',1000,0,100,900,{itemUnallocated:0n,orderFee:0n,excess:0n,complete:true}],
+  ['over-allocation',1000,0,0,1100,{itemUnallocated:0n,orderFee:0n,excess:100n,complete:false}],
+ ];
+ for(const [name,subtotal,shipping,discount,allocated,expected] of cases){
+  const state=allocationState({item_subtotal_minor:subtotal,paid_minor:subtotal+shipping-discount,allocated_minor:allocated});
+  assert.deepEqual({itemUnallocated:state.itemUnallocated,orderFee:state.orderFee,excess:state.excess,complete:state.complete},expected,name);
+ }
+ const f=await sleeveWorkflowFixture();
+ try{
+  // The first four cases as stored orders (a D1 trigger already rejects over-allocation, so it is unit-tested only).
+  f.sqlite.exec(`INSERT INTO v2_purchase_orders(id,merchant_name,ordered_at,item_subtotal_minor,shipping_minor,discount_minor,status) VALUES
+    (301,'Fees','2026-12-05',2177,60,0,'completed'),(302,'Fees','2026-12-04',2000,38,0,'completed'),(303,'Fees','2026-12-03',1000,50,0,'paid'),
+    (304,'Fees','2026-12-02',1000,0,100,'completed');
+   INSERT INTO v2_purchase_allocations(purchase_order_id,collection_item_id,allocated_minor) VALUES(301,1,2177),(302,1,2038),(303,1,900),(304,1,900);`);
+  const data=await readPurchases(f.db,new URLSearchParams({merchant:'Fees'}));
+  const row=(id:number)=>data.orders.find(o=>o.id===id)!;
+  for(const [id,[unallocated,fee,complete]] of Object.entries({301:[0,60,1],302:[0,0,1],303:[100,50,0],304:[0,0,1]}))
+   assert.deepEqual([row(Number(id)).item_unallocated_minor,row(Number(id)).order_fee_minor,row(Number(id)).allocation_complete],[unallocated,fee,complete],'order '+id);
+  assert.deepEqual((await readPurchases(f.db,new URLSearchParams({merchant:'Fees',incomplete:'1'}))).orders.map(o=>o.id),[303]);
+  const totals=Object.fromEntries(data.totals.map(r=>[r.status,[r.item_unallocated_minor,r.order_fee_minor,r.covered_minor,r.target_minor,r.incomplete_count]]));
+  // completed: targets 2177 + 2000 + 900 (#304 net is below its items), all covered.
+  assert.deepEqual(totals.completed,[0,60,5077,5077,0]);
+  assert.deepEqual(totals.paid,[100,50,900,1000,1]);
  }finally{f.sqlite.close();}
 });

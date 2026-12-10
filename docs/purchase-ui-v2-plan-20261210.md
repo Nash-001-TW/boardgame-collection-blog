@@ -191,3 +191,74 @@
   - 單筆 #1：摘要卡金額 2,000＋38＝2,038、已分攤 100%、4 明細含封面與零元分攤標示；舊版三段已移除；編輯表單仍在。
   - 375 寬：清單與單筆無水平捲動；收藏詳細頁相關採購分頁正常。
 - 「尚無採購紀錄 0 筆」查核（唯讀查詢 1 次，讀 2,149 列、寫 0）：正式擁有 264 筆，其中只有 16 筆有管理資料（`v2_collection_management`），該 16 筆都已有分攤，因此為 0。此計數依設計只計有管理資料的收藏。
+
+## 10. 訂單費用不必分攤（PUI-Q454，2026-12-10 已採納）
+
+### 10.1 起因
+
+正式訂單 #8（卡牌屋，2017-12-05）商品小計 2,177、運費 60、淨額 2,237；4 項商品已分攤 2,177。使用者的記帳方式是**運費跟訂單走**，攤到品項會混淆原始購入成本。但 Q446／Q448／Q449／Q452 以淨額為分攤目標，因此這 60 被算成「尚未分攤」、完成度 97.3%，並出現在「分攤未完成的訂單」與首頁「未分攤金額」。
+
+### 10.2 新定義（每筆訂單）
+
+| 名稱 | 定義 |
+| --- | --- |
+| 淨額 `net` | 不變：商品小計＋運費＋稅＋費用－訂單折扣－退款（`v2_purchase_order_reconciliation.paid_minor`） |
+| 分攤目標 `target` | `MIN(item_subtotal_minor, net)`；有訂單折扣或退款使淨額低於商品小計時，以淨額為準（寫入本來就不允許分攤超過淨額） |
+| 商品未分攤 | `MAX(target − allocated, 0)` |
+| 訂單費用（不分攤） | `MAX(net − MAX(allocated, target), 0)`：留在訂單上的運費、稅、費用 |
+| 超額分攤 | 不變：`allocated > net` |
+| 分攤完成 | `target ≤ allocated ≤ net`。運費留在訂單（allocated = 商品小計）或攤進品項（allocated = 淨額）都算完成 |
+| 分攤完成度（每幣別） | `SUM(MIN(allocated, target)) ÷ SUM(target)`，`SUM(target)` 為 0 顯示 — |
+
+不變：訂單淨額、已分攤到收藏、收藏成本、系列花費、套組小計（都只讀分攤額）；編輯表單的三種分攤方式（「按明細淨額比例分攤全部淨額」保留，給想把運費攤進品項的訂單用）。
+
+### 10.3 正式資料的預期影響
+
+- #8：商品未分攤 0、訂單費用 60、分攤完成；「分攤未完成的訂單」由 1 筆變 0 筆。
+- #1（運費 38 已攤進品項，已分攤 2,038）：仍為完成，訂單費用 0。
+- 首頁「未分攤金額」TWD 60 → 無正數餘額。
+- 其他訂單不變。部署後以唯讀驗收核對。
+
+### 10.4 工作命令 `PUI-V2-20261210-02`（候選，待授權本機實作）
+
+**範圍**：只改讀取與顯示；不改 Schema（view 不動，計算寫在查詢內）、不改寫入流程、不改正式資料。
+
+| 檔案 | 變更 |
+| --- | --- |
+| `src/lib/purchase-admin.ts` | `readPurchase`：**不改 SQL**（X07 寫入 SQL 逐字比對），目標與費用在頁面由既有欄位 `item_subtotal_minor`、`paid_minor`、`allocated_minor` 算出。`readPurchases`：訂單列加 `item_unallocated_minor`、`order_fee_minor`、`allocation_complete`；`incomplete=1` 改用新完成條件（含超額分攤）；合計改為 `SUM(商品未分攤)`、`SUM(訂單費用)`、`SUM(MIN(allocated,target))`、`SUM(target)`、`incomplete_count`。查詢句數不變 |
+| `src/pages/admin/purchases/index.astro` | 清單摘要：「尚未分攤」改「商品未分攤」，加「訂單費用（不分攤）」（6 欄）；完成度用新公式；訂單列與手機卡片的「分攤尚未完成」／「已全額分攤」改用新條件（後者改稱「分攤完成」）。單筆摘要卡分攤區：已分攤、商品未分攤、訂單費用（不分攤，大於 0 才顯示）、完成度 |
+| `src/lib/admin-dashboard-summary.ts`、`src/pages/admin/index.astro` | 首頁「未分攤金額」改為商品未分攤額，標籤改「商品未分攤」；「超額分攤」「需檢查」條件不變。不增加查詢句數 |
+| `src/components/admin/CollectionPurchasesPanel.astro` | 收藏詳細頁相關採購的「淨額／已分攤／未分攤」改為商品未分攤額 |
+| 測試 | `purchase-admin.test.ts`：運費留在訂單 → 完成；運費攤進品項 → 完成；商品未分完 → 未完成；折扣使淨額低於商品小計 → 目標為淨額；超額 → 未完成；完成度公式。`admin-dashboard-summary.test.ts`：未分攤金額新定義。瀏覽器腳本 `purchase-admin-browser.mjs`、`admin-collection-detail-browser.mjs` 更新預期，加一筆「只有運費未分攤」的 fixture 訂單 |
+
+**驗收條件**
+1. 上述 Node 測試與既有採購、總覽、收藏詳細相關測試全過；`astro check` 0 錯誤。
+2. 採購頁、收藏詳細頁瀏覽器腳本通過（既有不穩定步驟依 §8.3 處理）；1280／375／英文截圖，交使用者確認後才提交。
+3. 合成資料讀取量：清單頁、首頁 `rows_read` 與目前相比增加不超過 5%（只多運算式，不多查詢）。
+4. 推送、部署另需授權；部署後唯讀核對 §10.3。
+
+### 10.5 實作報告（2026-12-10，`PUI-V2-20261210-02` 本機實作）
+
+狀態：**已實作、已本機驗證**，`main` 工作樹，**未提交**；待使用者確認截圖。未做 Migration、正式寫入、推送、部署。
+
+| 檔案 | 變更 |
+| --- | --- |
+| `src/lib/purchase-allocation-state.ts`（新） | 分攤目標、商品未分攤、訂單費用、涵蓋額、完成條件的 SQL 片段與同規則的 `allocationState()` |
+| `src/lib/purchase-admin.ts` | `readPurchases` 訂單列加 `item_unallocated_minor`、`order_fee_minor`、`allocation_complete`；合計加 `item_unallocated_minor`、`order_fee_minor`、`covered_minor`、`target_minor`，`incomplete_count` 與 `incomplete=1` 改用新完成條件。`readPurchase` 不變 |
+| `src/pages/admin/purchases/index.astro` | 摘要 6 欄（加「訂單費用（不分攤）」，「尚未分攤」改「商品未分攤」）、完成度 = 涵蓋額 ÷ 目標；單筆摘要卡顯示訂單費用（>0）與超額分攤（>0）；「已全額分攤」改「分攤完成」；計算方式說明補一句 |
+| `src/lib/admin-dashboard-summary.ts`、`src/pages/admin/index.astro` | 首頁「未分攤金額」改為商品未分攤額，標籤改「商品未分攤金額」；超額、需檢查條件不變 |
+| `src/components/admin/CollectionPurchasesPanel.astro` | 「淨額／已分攤／商品未分攤」，訂單費用大於 0 時附註 |
+| 測試 | `purchase-admin.test.ts` 新增 PUI-Q454（5 種情境純函式＋4 筆訂單讀取、篩選、合計）；`admin-dashboard-summary.test.ts` 新增運費留在訂單的總覽測試；`admin-dashboard*.ts/mjs` 標籤字串；`purchase-admin-browser.mjs` 摘要 6 欄預期、#105 列、收藏篩選完成度，新增 #106「只有運費未分攤」的單筆檢查與截圖 |
+
+**與工作命令的差異**
+1. 分攤目標加下限 0（`MAX(MIN(商品小計, 淨額), 0)`）：既有的歷史負淨額訂單（退款大於商品）若不設下限，完成度會被負數拉低；設下限後該訂單仍判為未完成（超額）。
+2. 收藏篩選下的完成度改為整筆訂單的涵蓋率（測試資料由 0% 變 62.5%），與「收藏篩選下淨額、未分攤仍是整筆訂單」的既有說明一致。
+3. 規劃列出的 `admin-collection-detail-browser.mjs` 不需修改；另外修改了 `admin-dashboard.test.ts`、`admin-dashboard-browser.mjs`（首頁標籤字串）。
+
+**驗證**
+- Node 測試 13 檔 **101／101 通過**；`astro check` 0 錯誤。
+- 瀏覽器：採購頁 **8／8**（第一次即全過），收藏詳細頁 74 PASS，首頁 7 項通過。
+- 讀取量（同 §8.3 合成資料）：清單頁 `rows_read` **4,469 → 4,469**、收藏篩選 3,188 → 3,188，查詢句數不變。
+- 截圖：`docs/PUI-V2-screenshots/` 更新清單與單筆 9 張，新增 `purchase-fee-*` 3 張（#106 運費留在訂單）。
+
+使用者確認（2026-12-10）：「截圖可以，提交」→ 已在 main 本機提交（PUI-V2-02-COMMIT）；推送與部署另需授權。

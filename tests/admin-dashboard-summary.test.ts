@@ -138,3 +138,16 @@ test('R01 distinguishes genuinely empty data from a failed section', async t => 
     for (const section of ['collection', 'sleeves', 'sources', 'sync', 'purchases'] as const) assert.ok(isolated[section]);
     assert.deepEqual(Object.values(await readAdminDashboardSummary(undefined)), Array(6).fill(null));
 });
+
+test('PUI-Q454 unallocated counts only the item value; fees kept on the order are not a balance', async t => {
+    const fixture = r01Fixture();
+    t.after(() => fixture.sqlite.close());
+    // Shipping 60 stays on the order (allocated = items); a second order is 100 short on items.
+    fixture.sqlite.exec(`
+        INSERT INTO v2_purchase_orders(id,currency_code,item_subtotal_minor,shipping_minor,status) VALUES(901,'USD',2177,60,'completed'),(902,'USD',1000,50,'paid');
+        INSERT INTO v2_purchase_allocations(purchase_order_id,collection_item_id,allocated_minor) VALUES(901,1,2177),(902,1,900);`);
+    const purchase = (await readAdminDashboardSummary(fixture.db)).purchases;
+    assert.ok(purchase);
+    assert.deepEqual(purchase.unallocated, [{ currency: 'TWD', amount: 3000 }, { currency: 'USD', amount: 100 }]);
+    assert.deepEqual(purchase.excess, []);
+});

@@ -1,6 +1,7 @@
 import {HttpError} from './notbgg-admin-api';
 import { purchaseCostStatusSql } from './purchase-status';
 import { adminOwnedSql } from './admin-dashboard-summary';
+import { allocationCompleteSql,allocationCoveredSql,allocationTargetSql,itemUnallocatedSql,orderFeeSql } from './purchase-allocation-state';
 import { collectionCoverSql, withCollectionCover } from './collection-cover-catalog';
 
 export function purchaseInteger(value:unknown,min=0,max=1_000_000_000_000):number{
@@ -220,12 +221,14 @@ export async function readPurchases(db:D1Database,params:URLSearchParams){
  AND (?='' OR o.status=?)
  AND (?='' OR EXISTS(SELECT 1 FROM v2_purchase_order_lines l LEFT JOIN v2_collection_items i ON i.id=l.collection_item_id
   WHERE l.purchase_order_id=o.id AND (instr(lower(l.description),lower(?))>0 OR instr(lower(COALESCE(i.display_name,'')),lower(?))>0)))
- AND (?=0 OR EXISTS(SELECT 1 FROM v2_purchase_order_reconciliation ir WHERE ir.purchase_order_id=o.id AND ir.unallocated_minor<>0))`;
+ AND (?=0 OR EXISTS(SELECT 1 FROM v2_purchase_order_reconciliation ir WHERE ir.purchase_order_id=o.id AND NOT ${allocationCompleteSql('o','ir')}))`;
+ // PUI-Q454: order fees may stay on the order; only the item value (or over-allocation) makes an order incomplete.
  const args=[year,year,merchant,merchant,collection,collection,collection,status,status,query,query,query,incomplete];
  const showCancelled=params.get('showCancelled')==='1';
  // PUI-Q443: newest first. `after` stays an order id; the page continues below that order's (date, id).
  const [orders,totals,costs,uncosted,cursor]=await Promise.all([
   db.prepare(`SELECT o.*,r.paid_minor,r.allocated_minor,r.unallocated_minor,
+    ${itemUnallocatedSql('o','r')} item_unallocated_minor,${orderFeeSql('o','r')} order_fee_minor,${allocationCompleteSql('o','r')} allocation_complete,
     (SELECT COALESCE(i.display_name,l.description) FROM v2_purchase_order_lines l LEFT JOIN v2_collection_items i ON i.id=l.collection_item_id
       WHERE l.purchase_order_id=o.id ORDER BY l.line_number LIMIT 1) first_item_name,
     (SELECT COUNT(*) FROM v2_purchase_order_lines l WHERE l.purchase_order_id=o.id) line_count
@@ -234,9 +237,11 @@ export async function readPurchases(db:D1Database,params:URLSearchParams){
    AND (?=1 OR ?='cancelled' OR o.status<>'cancelled') ORDER BY COALESCE(o.ordered_at,'') DESC,o.id DESC LIMIT 21`)
    .bind(...args,after,after,+showCancelled,status).all<Record<string,unknown>>(),
   db.prepare(`SELECT o.currency_code,o.status,SUM(r.paid_minor) net_minor,SUM(r.unallocated_minor) unallocated_minor,COUNT(*) order_count,
-   SUM(r.unallocated_minor<>0) incomplete_count
+   SUM(NOT ${allocationCompleteSql('o','r')}) incomplete_count,SUM(${itemUnallocatedSql('o','r')}) item_unallocated_minor,
+   SUM(${orderFeeSql('o','r')}) order_fee_minor,SUM(${allocationCoveredSql('o','r')}) covered_minor,SUM(${allocationTargetSql('o','r')}) target_minor
    FROM v2_purchase_orders o JOIN v2_purchase_order_reconciliation r ON r.purchase_order_id=o.id WHERE ${filter} GROUP BY o.currency_code,o.status`).bind(...args)
-   .all<{currency_code:string;status:string;net_minor:number;unallocated_minor:number;order_count:number;incomplete_count:number}>(),
+   .all<{currency_code:string;status:string;net_minor:number;unallocated_minor:number;order_count:number;incomplete_count:number;
+    item_unallocated_minor:number;order_fee_minor:number;covered_minor:number;target_minor:number}>(),
   // PUI-Q447: one row per collection and currency, largest first. Grouping and conditions are unchanged.
   db.prepare(`SELECT x.*,i.display_name collection_name,i.item_type,${collectionCoverSql('x.collection_item_id')} FROM (
     SELECT COALESCE(a.collection_item_id,c.collection_item_id) collection_item_id,o.currency_code,SUM(a.allocated_minor) allocated_minor,

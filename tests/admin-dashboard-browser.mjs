@@ -276,7 +276,7 @@ try {
     }));
     await evaluate(() => document.querySelector('.dashboard-details').scrollIntoView());
     await capture('wb50r2-purchases-zh-1280', true);
-    const detailOrder = ['已記錄採購成本', '未分攤金額', '採購訂單狀態', '卡套狀況', '組件狀況', '遊戲資料來源'];
+    const detailOrder = ['已記錄採購成本', '商品未分攤金額', '採購訂單狀態', '卡套狀況', '組件狀況', '遊戲資料來源'];
     const headingsInReadingOrder = () => evaluate(() => [...document.querySelectorAll('.dashboard-panel-column h3')]
         .map(heading => heading.textContent.trim()));
     assert.deepEqual(await headingsInReadingOrder(), detailOrder);

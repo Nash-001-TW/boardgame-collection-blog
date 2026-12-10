@@ -1,4 +1,5 @@
 import { readSleeveShortage } from './sleeve-shortage';
+import { itemUnallocatedSql } from './purchase-allocation-state';
 
 export const adminOwnedSql = "CASE WHEN json_valid(notes) = 1 THEN CASE WHEN json_type(notes, '$.owned') IS NOT NULL THEN CAST(json_extract(notes, '$.owned') AS INTEGER) ELSE acquisition_status = 'owned' END ELSE acquisition_status = 'owned' END";
 
@@ -34,9 +35,11 @@ async function counts<T extends Record<string, number>>(db: D1Database, sql: str
     return row;
 }
 
+// PUI-Q454: "unallocated" counts only the item value; shipping, tax and fees may stay on the order.
+// Over-allocation and review checks still compare against the whole net (unallocated_minor).
 const costOrders = `
         cost_orders AS (
-            SELECT o.id, o.currency_code, r.unallocated_minor
+            SELECT o.id, o.currency_code, r.unallocated_minor, ${itemUnallocatedSql('o', 'r')} AS item_unallocated_minor
             FROM v2_purchase_orders o JOIN v2_purchase_order_reconciliation r ON r.purchase_order_id = o.id
             WHERE o.status IN ('paid','partially_received','completed')
         )`;
@@ -77,8 +80,8 @@ async function readPurchases(db: D1Database) {
             ORDER BY kind, currency`),
         db.prepare(`
             WITH ${costOrders}
-            SELECT 'unallocated' AS kind, currency_code AS currency, SUM(unallocated_minor) AS amount, 0 AS order_id FROM cost_orders
-            WHERE unallocated_minor > 0 GROUP BY currency_code
+            SELECT 'unallocated' AS kind, currency_code AS currency, SUM(item_unallocated_minor) AS amount, 0 AS order_id FROM cost_orders
+            WHERE item_unallocated_minor > 0 GROUP BY currency_code
             ORDER BY currency`),
         db.prepare(`
             WITH ${costOrders}

@@ -124,12 +124,12 @@ try{
   listHeights[lang+'-'+n]=state.height;
   assert.ok(state.fits);
   assert.equal(state.table,n>=768);assert.equal(state.cards,n<768);
-  assert.deepEqual(state.summaries,[['TWD',['11,750','7,500','4,250','63.8%','2']],['USD',['2,500','2,500','0','100%','1']]]);
+  assert.deepEqual(state.summaries,[['TWD',['11,750','7,500','4,500','0','62.5%','2']],['USD',['2,500','2,500','0','0','100%','1']]]);
   assert.ok(await evaluate((sel,zh)=>[...document.querySelectorAll(sel)].some(el=>el.getClientRects().length&&el.textContent.includes(zh?'Synthetic collection 等 2 項':'Synthetic collection + 1 more')),n<768?'.purchase-order-card .purchase-product':'.purchase-orders-table .purchase-product',lang==='zh-TW'));
   assert.ok(await evaluate(()=>['status','q'].every(name=>document.querySelector('form[method=get] [name='+name+']'))));
   assert.equal(state.tags,3);
   assert.ok(await evaluate(selector=>[...document.querySelectorAll(selector)].some(row=>
-   row.innerText.includes('#105')&&row.innerText.match(/-250/g)?.length===2&&row.querySelector('.purchase-incomplete')
+   row.innerText.includes('#105')&&row.innerText.match(/-250/g)?.length===1&&row.querySelector('.purchase-incomplete')
   ),n<768?'.purchase-order-card':'.purchase-orders-table tbody tr'));
   assert.equal(await evaluate(()=>document.querySelector('.purchase-allocations').open),false);
   const shot=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width:n,height:await evaluate(()=>document.documentElement.scrollHeight),scale:1}});
@@ -169,7 +169,7 @@ try{
  await width(375);
  assert.ok(await evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
  await goto('/admin/purchases?year=2026&collection=2&lang=zh-TW');
- assert.deepEqual(await evaluate(()=>[...document.querySelectorAll('.purchase-currency dd')].map(cell=>cell.textContent)),['12,000','0','4,500','0%','1']);
+ assert.deepEqual(await evaluate(()=>[...document.querySelectorAll('.purchase-currency dd')].map(cell=>cell.textContent)),['12,000','0','4,500','0','62.5%','1']);
  await click('.purchase-list details:last-of-type summary');
  assert.ok(await evaluate(()=>document.querySelector('.purchase-list details[open]').innerText.includes('整筆訂單金額')));
  assert.equal(await evaluate(()=>document.querySelector('main nav a').getAttribute('href')),'/admin/purchases/entry?lang=zh-TW');
@@ -199,6 +199,29 @@ try{
  assert.deepEqual(await cardIds(),['#105','#101']);
  await goto('/admin/purchases?year=2026&q=extra&lang=zh-TW');
  assert.deepEqual(await cardIds(),['#101']);
+ // PUI-Q454: shipping kept on the order is an order fee, not an incomplete allocation.
+ f.sqlite.exec(`INSERT INTO v2_purchase_orders(id,currency_code,item_subtotal_minor,shipping_minor,status,merchant_name,ordered_at) VALUES(106,'TWD',2177,60,'completed','Card house','2026-12-03');
+  INSERT INTO v2_purchase_order_lines(id,purchase_order_id,line_number,description,collection_item_id,unit_price_minor) VALUES(1060,106,1,'Fee fixture',1,2177);
+  INSERT INTO v2_purchase_allocations(purchase_order_id,purchase_order_line_id,collection_item_id,allocated_minor,allocation_method) VALUES(106,1060,1,2177,'manual');`);
+ for(const [lang,n] of [['zh-TW',1280],['zh-TW',375],['en',1280]]){
+  await width(n);await goto('/admin/purchases?id=106&lang='+lang);await waitVisible('[data-purchase-summary]');
+  const fee=await evaluate(()=>({
+   money:[...document.querySelectorAll('[data-purchase-summary] .purchase-money')].map(dl=>[...dl.querySelectorAll('dt')].map(dt=>dt.textContent+'='+dt.nextElementSibling.textContent)),
+   state:document.querySelector('[data-purchase-summary] .purchase-state').textContent,
+   incomplete:!!document.querySelector('[data-purchase-summary] .purchase-incomplete'),
+   fits:document.documentElement.scrollWidth<=document.documentElement.clientWidth,
+  }));
+  assert.ok(fee.fits,lang+n);assert.equal(fee.incomplete,false);
+  assert.ok(fee.state.endsWith(lang==='en'?'Allocation complete':'分攤完成'),fee.state);
+  assert.deepEqual(fee.money[1],lang==='en'
+   ?['Allocated=2,177','Unallocated items=0','Order fees (not allocated)=60','Allocation progress=100%']
+   :['已分攤=2,177','商品未分攤=0','訂單費用（不分攤）=60','分攤完成度=100%']);
+  const shot=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width:n,height:await evaluate(()=>document.querySelector('[data-purchase-summary]').getBoundingClientRect().bottom+window.scrollY+16),scale:1}});
+  await writeFile(out+'/purchase-fee-'+lang+'-'+n+'.png',Buffer.from(shot.data,'base64'));
+ }
+ await goto('/admin/purchases?year=2026&incomplete=1&lang=zh-TW');
+ assert.deepEqual(await cardIds(),['#105','#103','#101']);
+ f.sqlite.exec('DELETE FROM v2_purchase_allocations WHERE purchase_order_id=106; DELETE FROM v2_purchase_order_lines WHERE purchase_order_id=106; DELETE FROM v2_purchase_orders WHERE id=106;');
  await width(375);await goto('/admin/purchases?year=2026&lang=zh-TW');await evaluate(()=>{document.querySelector('.purchase-allocations').open=true;document.querySelectorAll('img.purchase-cover').forEach(image=>{image.loading='eager';});});
  // External covers are blocked in this browser: a failed cover must become the placeholder box, not a broken image.
  await until(()=>evaluate(()=>!document.querySelector('img.purchase-cover')&&document.querySelectorAll('span.purchase-cover').length===4),'failed covers replaced');

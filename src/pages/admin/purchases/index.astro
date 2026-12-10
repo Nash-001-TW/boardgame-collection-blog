@@ -7,6 +7,7 @@ import PurchaseLine from '../../../components/admin/PurchaseLine.astro';
 import {readPurchaseArrival} from '../../../lib/purchase-arrival';
 import {readPurchases,readPurchase} from '../../../lib/purchase-admin';
 import {collectionItemTypeLabel} from '../../../lib/collection-item-types';
+import {allocationState} from '../../../lib/purchase-allocation-state';
 import {readCollectionCovers} from '../../../lib/collection-cover-catalog';
 const params=Astro.url.searchParams,lang=params.get('lang')==='en'?'en':'zh-TW',t=(zh:string,en:string)=>lang==='en'?en:zh;
 export const prerender=false;
@@ -35,6 +36,7 @@ if(id&&!creating&&editable&&detail){
  }catch(error){console.error('Purchase arrival availability',error);}
 }
 const order=detail?.order;
+const orderState=order?allocationState(order):null;
 const fields=[['merchant','商店或來源','Merchant / source','merchant_name',200],['reference','訂單編號','Order reference','order_reference',200],['currency','幣別代碼','Currency code','currency_code',3]] as const;
 const money=[['shipping','運費','Shipping','shipping_minor'],['tax','稅費','Tax','tax_minor'],['fee','其他費用','Other fees','fee_minor'],['discount','訂單折扣','Order discount','discount_minor'],['refunded','累計退款','Cumulative refund','refunded_minor']] as const;
 const statuses=['open','paid','partially_received','completed','cancelled'] as const;
@@ -44,15 +46,16 @@ const statusLabel=(value:unknown)=>labels[String(value)]??'—';
 const showCancelled=params.get('showCancelled')==='1';
 const link=(changes:Record<string,string|null>)=>{const p=new URLSearchParams(params);for(const[k,v]of Object.entries(changes))v===null?p.delete(k):p.set(k,v);return '?'+p;};
 const explanation=t('金額使用整數，台幣以元。不換匯、不加總不同幣別、不匯入歷史價格。以下不是完整收藏總價。','Enter whole-number amounts, in dollars for TWD. No currency conversion, mixed-currency sums or legacy price imports. These are not complete collection valuations.');
-const orderExplanation=t('待處理與取消訂單不列入已付款收藏成本。收藏篩選下的訂單支出與尚未分攤額仍是整筆訂單金額；已分攤到收藏只列該收藏的分攤。','Pending and cancelled orders are excluded from paid collection costs. With a collection filter, net and unallocated amounts still cover whole orders. Collection allocations include only the selected item.');
+const orderExplanation=t('待處理與取消訂單不列入已付款收藏成本。運費、稅與其他費用屬於訂單，可以不分攤到收藏，另列為訂單費用；分攤只要涵蓋商品小計就算完成。收藏篩選下的訂單支出與未分攤額仍是整筆訂單金額；已分攤到收藏只列該收藏的分攤。','Pending and cancelled orders are excluded from paid collection costs. Shipping, tax and fees belong to the order and may stay unallocated as order fees; allocation is complete once it covers the item subtotal. With a collection filter, net and unallocated amounts still cover whole orders. Collection allocations include only the selected item.');
 const allocationExplanation=t('只計採購分攤，不另加明細、舊價格提示或維修費。','Allocations only; line prices, legacy price hints and repair costs are not added.');
 const numberFormat=new Intl.NumberFormat(lang,{maximumFractionDigits:0});
 const format=(value:unknown)=>typeof value==='number'||typeof value==='bigint'?numberFormat.format(value):'—';
-const currencyLabel=t('幣別','Currency'),netLabel=t('淨額','Net'),allocatedLabel=t('已分攤','Allocated'),unallocatedLabel=t('尚未分攤','Unallocated');
+const currencyLabel=t('幣別','Currency'),netLabel=t('淨額','Net'),allocatedLabel=t('已分攤','Allocated'),unallocatedLabel=t('商品未分攤','Unallocated items');
+const feeLabel=t('訂單費用（不分攤）','Order fees (not allocated)'),completeLabel=t('分攤完成','Allocation complete');
 const incompleteLabel=t('分攤尚未完成','Allocation incomplete');
 const zeroLabel=t('零元分攤','Zero allocation'),giftLabel=t('贈品','Gift');
 const channelNames:Record<string,string>={purchase:t('購買','Purchase'),preorder:t('預購','Preorder'),gift:t('贈品','Gift'),prize:t('獎品','Prize'),trade:t('交換','Trade'),other:t('其他','Other')};
-// PUI-Q448: allocated ÷ net, one decimal, truncated so 99.96% never reads as 100%.
+// PUI-Q448 as revised by PUI-Q454: covered ÷ target (item value), one decimal, truncated so 99.96% never reads as 100%.
 const percentFormat=new Intl.NumberFormat(lang,{maximumFractionDigits:1});
 const percent=(part:bigint|number,whole:bigint|number)=>BigInt(whole)<=0n?'—':percentFormat.format(Number(BigInt(part)*1000n/BigInt(whole))/10)+'%';
 const status=params.get('status')??'',query=params.get('q')??'';
@@ -60,7 +63,7 @@ const status=params.get('status')??'',query=params.get('q')??'';
 const productSummary=(row:Record<string,unknown>)=>row.first_item_name==null?'':String(row.first_item_name)+(Number(row.line_count)>1?t(` 等 ${format(row.line_count)} 項`,` + ${format(Number(row.line_count)-1)} more`):'');
 const lineAllocation=(lineId:unknown)=>detail?.allocations.filter(a=>a.purchase_order_line_id===lineId).reduce((sum,a)=>sum+Number(a.allocated_minor),0)??0;
 const unmatchedAllocations=detail?detail.allocations.filter(a=>!detail!.lines.some(line=>line.id===a.purchase_order_line_id)).length:0;
-const summaries=new Map<string,{net:bigint;allocated:bigint;unallocated:bigint;count:bigint;excluded:NonNullable<typeof data>['totals']}>();
+const summaries=new Map<string,{net:bigint;allocated:bigint;unallocated:bigint;fees:bigint;covered:bigint;target:bigint;count:bigint;excluded:NonNullable<typeof data>['totals']}>();
 let incompleteOrders=0n;
 if(listMode&&data){
  const allocatedByCurrency=new Map<string,bigint>();
@@ -68,12 +71,15 @@ if(listMode&&data){
   allocatedByCurrency.set(row.currency_code,(allocatedByCurrency.get(row.currency_code)??0n)+BigInt(row.allocated_minor));
  }
  for(const row of data.totals){
-  const summary=summaries.get(row.currency_code)??{net:0n,allocated:allocatedByCurrency.get(row.currency_code)??0n,unallocated:0n,count:0n,excluded:[]};
+  const summary=summaries.get(row.currency_code)??{net:0n,allocated:allocatedByCurrency.get(row.currency_code)??0n,unallocated:0n,fees:0n,covered:0n,target:0n,count:0n,excluded:[]};
   // Every number on the currency row is cost-counted; other statuses list their own counts below.
   if(purchaseCountsTowardCost(row.status)){
    summary.count+=BigInt(row.order_count);
    summary.net+=BigInt(row.net_minor);
-   summary.unallocated+=BigInt(row.unallocated_minor);
+   summary.unallocated+=BigInt(row.item_unallocated_minor);
+   summary.fees+=BigInt(row.order_fee_minor);
+   summary.covered+=BigInt(row.covered_minor);
+   summary.target+=BigInt(row.target_minor);
    incompleteOrders+=BigInt(row.incomplete_count);
   }else summary.excluded.push(row);
   summaries.set(row.currency_code,summary);
@@ -93,8 +99,8 @@ if(listMode&&data){
   {!editable&&<p>{t('歷史採購或已有外部引用：保留原有資料，本頁僅供查詢。','Historical purchase or externally referenced order: preserved as read only.')}</p>}
   {order&&<section class="purchase-order-summary" data-purchase-summary aria-label={t('訂單摘要','Order summary')}>
    <div class="purchase-summary-head"><h3>{String(order.merchant_name??'—')}</h3>
-    <span class="purchase-state">{statusLabel(order.status)}{Number(order.unallocated_minor)===0?' · '+t('已全額分攤','Fully allocated'):''}</span>
-    {Number(order.unallocated_minor)!==0&&<span class="purchase-incomplete">{incompleteLabel}</span>}</div>
+    <span class="purchase-state">{statusLabel(order.status)}{orderState!.complete?' · '+completeLabel:''}</span>
+    {!orderState!.complete&&<span class="purchase-incomplete">{incompleteLabel}</span>}</div>
    <dl class="purchase-summary-facts">
     <div><dt>{t('採購日期','Purchase date')}</dt><dd>{String(order.ordered_at??'—')}</dd></div>
     <div><dt>{currencyLabel}</dt><dd>{String(order.currency_code)}</dd></div>
@@ -113,8 +119,10 @@ if(listMode&&data){
     </dl></div>
     <div><h4>{t('分攤','Allocation')}</h4><dl class="purchase-money">
      <dt>{allocatedLabel}</dt><dd>{format(order.allocated_minor)}</dd>
-     <dt>{unallocatedLabel}</dt><dd>{format(order.unallocated_minor)}</dd>
-     <dt class="purchase-total">{t('分攤完成度','Allocation progress')}</dt><dd class="purchase-total">{percent(Number(order.allocated_minor),Number(order.paid_minor))}</dd>
+     <dt>{unallocatedLabel}</dt><dd>{format(orderState!.itemUnallocated)}</dd>
+     {orderState!.orderFee>0n&&<><dt>{feeLabel}</dt><dd>{format(orderState!.orderFee)}</dd></>}
+     {orderState!.excess>0n&&<><dt>{t('超額分攤','Over-allocated')}</dt><dd>{format(orderState!.excess)}</dd></>}
+     <dt class="purchase-total">{t('分攤完成度','Allocation progress')}</dt><dd class="purchase-total">{percent(orderState!.target-orderState!.itemUnallocated,orderState!.target)}</dd>
     </dl></div>
    </div>
    <h4>{t('明細與收藏','Lines and collections')}</h4>
@@ -177,7 +185,8 @@ if(listMode&&data){
        <div><dt>{t('計入成本的訂單淨額','Cost-counted net')}</dt><dd class="purchase-number">{format(summary.net)}</dd></div>
        <div><dt>{t('已分攤到收藏','Allocated to collections')}</dt><dd class="purchase-number">{format(summary.allocated)}</dd></div>
        <div><dt>{unallocatedLabel}</dt><dd class="purchase-number">{format(summary.unallocated)}</dd></div>
-       <div><dt>{t('分攤完成度','Allocation progress')}</dt><dd class="purchase-number">{percent(summary.allocated,summary.net)}</dd></div>
+       <div><dt>{feeLabel}</dt><dd class="purchase-number">{format(summary.fees)}</dd></div>
+       <div><dt>{t('分攤完成度','Allocation progress')}</dt><dd class="purchase-number">{percent(summary.covered,summary.target)}</dd></div>
        <div><dt>{t('計入成本的訂單數','Cost-counted orders')}</dt><dd class="purchase-number">{format(summary.count)}</dd></div>
       </dl>
      </div>
@@ -227,7 +236,7 @@ if(listMode&&data){
        <th scope="row"><a href={link({id:String(row.id),new:null})}>#{String(row.id)} {String(row.merchant_name??'')}</a>{productSummary(row)&&<span class="purchase-product">{productSummary(row)}</span>}</th>
        <td>{String(row.ordered_at??'—')}</td><td>{String(row.currency_code)}</td><td>{statusLabel(row.status)}</td>
        <td class="purchase-number">{format(row.paid_minor)}</td><td class="purchase-number">{format(row.allocated_minor)}</td>
-       <td class="purchase-number">{format(row.unallocated_minor)}{Number(row.unallocated_minor)!==0&&<span class="purchase-incomplete">{incompleteLabel}</span>}</td>
+       <td class="purchase-number">{format(row.item_unallocated_minor)}{row.allocation_complete!==1&&<span class="purchase-incomplete">{incompleteLabel}</span>}</td>
       </tr>)}</tbody>
      </table>
      <div class="purchase-order-cards">{data.orders.map(row=><article class="purchase-list-box purchase-order-card">
@@ -236,12 +245,12 @@ if(listMode&&data){
        <div class="purchase-number"><span class="purchase-small">{netLabel}</span> <strong>{format(row.paid_minor)}</strong></div>
       </div>
       {productSummary(row)&&<p class="purchase-product">{productSummary(row)}</p>}
-      <p class="purchase-small">{String(row.ordered_at??'—')} · {String(row.currency_code)} · {statusLabel(row.status)}{Number(row.unallocated_minor)===0?' · '+t('已全額分攤','Fully allocated'):''}</p>
-      {Number(row.unallocated_minor)!==0&&<div class="purchase-card-allocation">
+      <p class="purchase-small">{String(row.ordered_at??'—')} · {String(row.currency_code)} · {statusLabel(row.status)}{row.allocation_complete===1?' · '+completeLabel:''}</p>
+      {row.allocation_complete!==1&&<div class="purchase-card-allocation">
        <span class="purchase-incomplete">{incompleteLabel}</span>
        <dl class="purchase-metrics">
         <div><dt>{allocatedLabel}</dt><dd class="purchase-number">{format(row.allocated_minor)}</dd></div>
-        <div><dt>{unallocatedLabel}</dt><dd class="purchase-number">{format(row.unallocated_minor)}</dd></div>
+        <div><dt>{unallocatedLabel}</dt><dd class="purchase-number">{format(row.item_unallocated_minor)}</dd></div>
        </dl>
       </div>}
      </article>)}</div>
@@ -268,7 +277,7 @@ if(listMode&&data){
  .purchase-muted { color:var(--admin-muted) }
  .purchase-currency { border-top:1px solid var(--admin-border); padding:6px 0 }
  .purchase-currency-row { display:grid; grid-template-columns:3rem minmax(0,1fr); gap:8px; align-items:start }
- .purchase-list .purchase-metrics { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); margin:0; gap:4px 12px }
+ .purchase-list .purchase-metrics { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); margin:0; gap:4px 12px }
  .purchase-list dt { text-align:right }
  .purchase-metrics > div > dd { margin:0; font-weight:600 }
  .purchase-excluded { display:flex; flex-wrap:wrap; gap:2px 16px; list-style:none; padding:0; margin:4px 0 0 }
