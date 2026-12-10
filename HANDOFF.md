@@ -711,3 +711,4 @@ node --import tsx --test tests/public-site-data.test.ts tests/public-site-sqlite
 - **2026-12-10（Asia/Taipei）｜#50 重新規劃**：本機合成資料重跑 W09 仍為 29,271 列；逐句量測最大是首頁摘要「組件狀況」計數 11,397 列（39%）。規劃見 docs/home-read-budget-plan-20261210.md，RB-Q455～Q458 候選待決策；未讀正式 D1、未改程式。
 - **2026-12-10（Asia/Taipei）｜RB-Q455～Q458 採納**：首頁移除「組件狀況」卡、讀取上限 30,000→20,000（修訂 WF4-Q370-REV）、其餘查詢調整待 #51 後重量、部署後正式量測另行授權。工作命令 `RB-20261210-01`（規劃 §5）待授權。
 - **2026-12-10（Asia/Taipei）｜RB-20261210-01 本機實作**：首頁移除組件狀況卡；W09 300 筆 29,271→17,874 列（≤20,000）。Node 52/52、sleeve-shortage 15/15、astro check 0、首頁 Edge 7/7。既有問題：`sleeve-shortage-browser.mjs` 自 WF4-A 起失敗（找已移除的警示）。未提交，截圖 docs/RB-screenshots/ 待確認（規劃 §6）。
+- **2026-12-10 15:57（Asia/Taipei）｜RB 部署**：`35b49fe` → Worker `1e633b7c`；首頁中英文已無組件狀況卡；正式 D1 唯讀量測首頁 25 句、rows_read 7,677、寫入 0（規劃 §7）。
