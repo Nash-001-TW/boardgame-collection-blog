@@ -276,7 +276,7 @@ try {
     }));
     await evaluate(() => document.querySelector('.dashboard-details').scrollIntoView());
     await capture('wb50r2-purchases-zh-1280', true);
-    const detailOrder = ['已記錄採購成本', '商品未分攤金額', '採購訂單狀態', '卡套狀況', '組件狀況', '遊戲資料來源'];
+    const detailOrder = ['已記錄採購成本', '商品未分攤金額', '採購訂單狀態', '卡套狀況', '遊戲資料來源'];
     const headingsInReadingOrder = () => evaluate(() => [...document.querySelectorAll('.dashboard-panel-column h3')]
         .map(heading => heading.textContent.trim()));
     assert.deepEqual(await headingsInReadingOrder(), detailOrder);
@@ -315,10 +315,12 @@ try {
     result = await inspect();
     assert.deepEqual(result.counts, ['3', '2', '1', '1']);
     assert.equal(result.alert, '');
-    assert.equal(await evaluate(() => document.querySelectorAll('main .admin-kit-sr').length), 2);
+    // RB-Q455: the home page no longer reads component totals, so a component-table failure leaves it intact.
+    // Section isolation itself stays covered by the sleeve-failure fixture.
+    assert.equal(await evaluate(() => document.querySelectorAll('main .admin-kit-sr').length), 0);
     assert.match(result.text, /JPY\s*500/);
     await capture('r01-section-failure');
-    pass('component read failure stays isolated');
+    pass('component read failure no longer reaches the home page');
 
     await navigate('/admin?lang=en');
     result = await inspect();

@@ -24,7 +24,7 @@ const [summary, workbench] = await Promise.all([
     readAdminDashboardSummary(env.DB),
     readAdminWorkbench(env.DB),
 ]);
-const { collection, sleeves, components, sources, purchases, sync } = summary;
+const { collection, sleeves, sources, purchases, sync } = summary;
 const title = t('管理工作台', 'Management Dashboard');
 const unavailable = t('無法取得', 'Unavailable');
 const number = new Intl.NumberFormat(lang);
@@ -61,10 +61,6 @@ const statuses = [
         { label: t('有需求紀錄', 'Requirement records'), count: sleeves?.requirements ?? null },
         { label: shortageLabel, count: sleeves?.shortage ?? null },
         { label: incompleteLabel, count: sleeves?.incomplete ?? null },
-    ] },
-    { title: t('組件狀況', 'Component status'), icon: 'puzzle', image: 'fn-components', rows: [
-        { label: t('組件定義數', 'Component definitions'), count: components?.definitions ?? null },
-        { label: t('實體組件紀錄', 'Physical component records'), count: components?.records ?? null },
     ] },
     { title: t('遊戲資料來源', 'Game data sources'), icon: 'database', image: 'fn-game-data', rows: [
         { label: t('BGG 資料', 'BGG records'), count: sources?.bgg ?? null },

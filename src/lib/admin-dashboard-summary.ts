@@ -4,10 +4,8 @@ import { itemUnallocatedSql } from './purchase-allocation-state';
 export const adminOwnedSql = "CASE WHEN json_valid(notes) = 1 THEN CASE WHEN json_type(notes, '$.owned') IS NOT NULL THEN CAST(json_extract(notes, '$.owned') AS INTEGER) ELSE acquisition_status = 'owned' END ELSE acquisition_status = 'owned' END";
 
 type Collection = { total: number; owned: number; wishlist: number; preorder: number };
-type Components = { definitions: number; records: number };
 type Sources = { bgg: number; notbgg: number };
 type PurchaseRow = { kind: string; currency: string; amount: number; order_id: number };
-const production = "SELECT id FROM v2_collection_items WHERE record_scope = 'production'";
 const sectionTimeoutMs = 8000;
 
 async function readSection<T>(name: string, db: D1Database | undefined, read: (db: D1Database) => Promise<T>) {
@@ -127,7 +125,7 @@ async function readPurchases(db: D1Database) {
 }
 
 export async function readAdminDashboardSummary(db: D1Database | undefined) {
-    const [collection, sleeves, components, sources, sync, purchases] = await Promise.all([
+    const [collection, sleeves, sources, sync, purchases] = await Promise.all([
         readSection('collection', db, db => counts<Collection>(db, `
             WITH imported AS (
                 SELECT wishlist, acquisition_status,
@@ -143,10 +141,7 @@ export async function readAdminDashboardSummary(db: D1Database | undefined) {
             return { sizes: shortage.rows.length, requirements: shortage.requirementCount,
                 shortage: shortage.totals.shortage, incomplete: shortage.totals.incomplete };
         }),
-        readSection('components', db, db => counts<Components>(db, `
-            SELECT (SELECT COUNT(*) FROM v2_component_definitions WHERE collection_item_id IN (${production})) AS definitions,
-                   (SELECT COUNT(*) FROM v2_copy_components c JOIN v2_owned_copies copy ON copy.id = c.owned_copy_id
-                    WHERE copy.collection_item_id IN (${production})) AS records`)),
+        // RB-Q455: whole-site component totals were the single largest home read and are not a to-do; removed.
         readSection('sources', db, db => counts<Sources>(db, `
             SELECT (SELECT COUNT(*) FROM v2_games g JOIN v2_legacy_id_map m
                     ON m.target_id = g.id AND m.target_table = 'v2_games' AND m.legacy_table = 'bgg_games') AS bgg,
@@ -159,5 +154,5 @@ export async function readAdminDashboardSummary(db: D1Database | undefined) {
             ))`)),
         readSection('purchases', db, readPurchases),
     ]);
-    return { collection, sleeves, components, sources, sync, purchases };
+    return { collection, sleeves, sources, sync, purchases };
 }

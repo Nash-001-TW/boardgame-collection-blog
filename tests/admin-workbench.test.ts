@@ -219,7 +219,7 @@ test('W09 Miniflare rows_read budget and constant statement count', async t => {
    const summary=await readAdminDashboardSummary(measured);
    assert.ok(Object.values(summary).every(Boolean));
    if (size === 300) {
-    assert.deepEqual(summary.components, {definitions:3000,records:6000});
+    assert.equal(await db.prepare('SELECT count(*) FROM v2_component_definitions').first<number>('count(*)'),3000);
     assert.equal(summary.collection?.total,300);
     assert.equal(summary.sleeves?.requirements,300);
     assert.equal((await db.prepare('SELECT count(*) FROM v2_owned_copies').first<number>('count(*)')),400);
@@ -233,7 +233,7 @@ test('W09 Miniflare rows_read budget and constant statement count', async t => {
    assert.deepEqual(batches,[10]);
    t.diagnostic(`${size} collections: ${before} -> ${reads} rows_read, workbench statements ${batches[0]}`);
    if (size === 300) {
-    assert.equal(reads, 29_271);
+    assert.ok(reads <= 20_000, String(reads)); // RB-Q456 ceiling; 2026-12-10 baseline 17,874 (was 29,271 before RB-Q455)
     const repo = new CollectionV2Writer(measured);
     for (const copies of [undefined, 'missing']) {
      reads = 0;

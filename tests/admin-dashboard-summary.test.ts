@@ -37,7 +37,7 @@ test('R01 keeps existing collection and source counts and scopes related records
     const summary = await readAdminDashboardSummary(fixture.db);
     assert.deepEqual({ ...summary.collection }, { total: 3, owned: 2, wishlist: 1, preorder: 1 });
     assert.deepEqual({ ...summary.sleeves }, { sizes: 2, requirements: 1, shortage: 0, incomplete: 0 });
-    assert.deepEqual({ ...summary.components }, { definitions: 1, records: 1 });
+    assert.equal('components' in summary, false); // RB-Q455
     assert.deepEqual({ ...summary.sources }, { bgg: 1, notbgg: 1 });
     assert.deepEqual({ ...summary.sync }, { failed: 0 });
     assert.ok(summary.purchases);
@@ -134,9 +134,8 @@ test('R01 distinguishes genuinely empty data from a failed section', async t => 
     });
     assert.match(readFileSync('src/pages/admin/index.astro', 'utf8'), /尚未記錄/);
     const isolated = await readAdminDashboardSummary(failed.db);
-    assert.equal(isolated.components, null);
     for (const section of ['collection', 'sleeves', 'sources', 'sync', 'purchases'] as const) assert.ok(isolated[section]);
-    assert.deepEqual(Object.values(await readAdminDashboardSummary(undefined)), Array(6).fill(null));
+    assert.deepEqual(Object.values(await readAdminDashboardSummary(undefined)), Array(5).fill(null));
 });
 
 test('PUI-Q454 unallocated counts only the item value; fees kept on the order are not a balance', async t => {

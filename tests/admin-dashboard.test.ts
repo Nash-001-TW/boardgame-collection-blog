@@ -145,11 +145,8 @@ test('R01 keeps both languages usable with real missing tables after migration 0
         const collection = card(overview, lang === 'en' ? 'Total collections' : '收藏總數');
         assert.match(collection, /<p\b[^>]*class="[^"]*admin-kit-number[^"]*"[^>]*>\s*\d+\s*<\/p>/, lang);
         assert.ok(card(details, sleeve).includes(unavailable), lang + ': ' + sleeve);
-        {
-            const block = card(details, components);
-            assert.match(block, /<dd\b[^>]*>\s*\d+\s*<\/dd>/, lang + ': ' + components);
-            assert.ok(!block.includes(unavailable), lang + ': ' + components);
-        }
+        // RB-Q455: the whole-site component totals card is gone from the home page.
+        assert.ok(!html.includes('>' + components + '<'), lang + ': ' + components);
         const actions = section(html, 'quick-actions');
         for (const route of ['/admin/collection/new', ...managementRoutes]) {
             assert.ok(actions.includes('href="' + route + suffix + '"'), lang + ': ' + route);
