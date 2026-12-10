@@ -61,9 +61,10 @@ export function connectCollectionSets(root: HTMLElement) {
     const members = findAll('[data-member-status]');
     const filter = root.querySelector('[data-member-filter]') as HTMLSelectElement | null;
     filter?.addEventListener('change', () => {
-        // SET-Q418: "missing required items" = required members not owned now (preordered and wishlist included).
+        // SET-Q418/Q433: the server marks the missing required members: required members outside alternatives
+        // that are not owned now, plus the unowned members of the nearest option of each unsatisfied alternative.
         const matches = (row: HTMLElement) => !filter.value || (filter.value === 'missing_required'
-            ? row.dataset.memberRole === 'required' && row.dataset.memberStatus !== 'owned'
+            ? row.dataset.memberMissing === '1'
             : filter.value === row.dataset.memberStatus);
         members.forEach(row => { row.hidden = !matches(row); });
         const empty = find('[data-filter-empty]');
@@ -108,6 +109,11 @@ export function connectCollectionSets(root: HTMLElement) {
             SET_ARCHIVED: t('套組的封存狀態已變更，請重新載入。', 'The archive status changed. Reload the page.'),
             REVISION_CONFLICT: t('套組已變更，請重新載入頁面。', 'The set changed. Reload the page.'),
             SET_ORDER_BOUNDARY: t('已到排序邊界。', 'The entry is already at the end of the order.'),
+            SET_MEMBER_IN_ALTERNATIVE: t('這個成員屬於替代組，請先從方案移除。', 'This member belongs to an alternative. Remove it from the option first.'),
+            INVALID_ALTERNATIVE: t('替代組至少要有 2 個方案，每個方案至少 1 名成員，方案標籤不可重複。',
+                'An alternative needs at least 2 options, each with at least 1 member and its own label.'),
+            ALTERNATIVE_NOT_FOUND: t('替代組已不存在，請重新載入。', 'The alternative no longer exists. Reload the page.'),
+            ALTERNATIVE_IMMUTABLE: t('替代組已不存在，請重新載入。', 'The alternative no longer exists. Reload the page.'),
             SET_MEMBER_ROLE_UNCHANGED: t('成員角色已經變更，請重新載入。', 'The member role already changed. Reload the page.'),
             INVALID_TEXT: t('請確認套組名稱及備註長度。', 'Check the set name and notes length.'),
             RATE_LIMITED: t('操作過於頻繁，請稍後再試。', 'Too many requests. Try again later.'),
@@ -154,6 +160,43 @@ export function connectCollectionSets(root: HTMLElement) {
         setConfirmation: () => {}, onOverride: () => {},
     });
 
+    // SET-S4: the alternative dialog builds one fieldset per option from the server-rendered template.
+    const optionList = root.querySelector<HTMLElement>('[data-alternative-options]');
+    const optionTemplate = root.querySelector<HTMLTemplateElement>('[data-option-template]');
+    const OPTION_LIMIT = { min: 2, max: 6 };
+    const optionRows = () => Array.from(optionList?.querySelectorAll<HTMLFieldSetElement>('[data-option]') ?? []);
+    const renumberOptions = () => {
+        const rows = optionRows();
+        rows.forEach((row, index) => {
+            row.querySelector('[data-option-legend]')!.textContent = t(`方案 ${index + 1}`, `Option ${index + 1}`);
+            row.querySelector<HTMLButtonElement>('[data-option-remove]')!.disabled = rows.length <= OPTION_LIMIT.min;
+        });
+        root.querySelector<HTMLButtonElement>('[data-option-add]')!.disabled = rows.length >= OPTION_LIMIT.max;
+    };
+    const addOption = (option?: { label: string; memberIds: number[] }) => {
+        if (!optionList || !optionTemplate) return;
+        const row = optionTemplate.content.firstElementChild!.cloneNode(true) as HTMLFieldSetElement;
+        row.querySelector<HTMLInputElement>('[name=optionLabel]')!.value = option?.label ?? '';
+        row.querySelectorAll<HTMLInputElement>('[data-option-member]').forEach(box => {
+            box.checked = option?.memberIds.includes(Number(box.value)) ?? false;
+        });
+        row.querySelector('[data-option-remove]')!.addEventListener('click', () => { row.remove(); renumberOptions(); });
+        optionList.appendChild(row);
+        renumberOptions();
+    };
+    root.querySelector('[data-option-add]')?.addEventListener('click', () => addOption());
+    const alternativeOptions = () => optionRows().map(row => ({
+        label: row.querySelector<HTMLInputElement>('[name=optionLabel]')!.value,
+        memberIds: Array.from(row.querySelectorAll<HTMLInputElement>('[data-option-member]:checked'), box => Number(box.value)),
+    }));
+    // Same rules as the server (INVALID_ALTERNATIVE), checked before sending.
+    const alternativeValid = () => {
+        const options = alternativeOptions();
+        const labels = options.map(option => option.label.trim());
+        return options.length >= OPTION_LIMIT.min && options.every(option => option.memberIds.length > 0)
+            && new Set(labels).size === labels.length;
+    };
+
     function command(button: HTMLButtonElement): Command {
         const action = button.dataset.setAction!;
         const id = Number(button.dataset.id ?? root.dataset.id);
@@ -170,6 +213,13 @@ export function connectCollectionSets(root: HTMLElement) {
         if (button.dataset.member) body.memberId = Number(button.dataset.member);
         if (action === 'member_reorder') body.direction = button.dataset.direction;
         if (action === 'member_role') body.role = button.dataset.role;
+        if (action === 'alternative_save' || action === 'alternative_delete') {
+            body.alternativeId = button.dataset.alternative ? Number(button.dataset.alternative) : null;
+        }
+        if (action === 'alternative_save') {
+            body.name = fields.get('alternativeName');
+            body.options = alternativeOptions();
+        }
         if (action === 'member_move') {
             const option = (root.querySelector('[name=targetId]') as HTMLSelectElement | null)!.selectedOptions[0];
             body.targetId = Number(option.value);
@@ -197,6 +247,7 @@ export function connectCollectionSets(root: HTMLElement) {
     }
     const fieldsByAction: Record<string, string> = {
         create: 'name', update: 'name', move: 'parent', reorder: 'direction', member_move: 'target',
+        alternative_save: 'alternative',
     };
     findAll<HTMLButtonElement>('[data-set-action]').forEach(button => {
         button.addEventListener('click', () => {
@@ -217,6 +268,14 @@ export function connectCollectionSets(root: HTMLElement) {
                 find<HTMLInputElement>('[name=name]').value = '';
                 find<HTMLTextAreaElement>('[name=notes]').value = '';
             }
+            if (action === 'alternative_save') {
+                const current = button.dataset.alternativeJson
+                    ? JSON.parse(button.dataset.alternativeJson) as { name: string; options: { label: string; memberIds: number[] }[] }
+                    : { name: '', options: [{ label: '', memberIds: [] }, { label: '', memberIds: [] }] };
+                find<HTMLInputElement>('[name=alternativeName]').value = current.name;
+                optionList?.replaceChildren();
+                current.options.forEach(addOption);
+            }
             picker.hidden = action !== 'member_add';
             selectedGame = undefined;
             gameStatus.textContent = '';
@@ -225,20 +284,30 @@ export function connectCollectionSets(root: HTMLElement) {
             find('[data-game-search-empty]').hidden = true;
             message.hidden = true;
             notice.hidden = true;
-            confirm.hidden = action !== 'archive' && action !== 'member_remove';
+            confirm.hidden = action !== 'archive' && action !== 'member_remove' && action !== 'alternative_delete';
             confirm.textContent = action === 'archive'
                 ? t('要封存這個套組嗎？直屬成員會隨套組封存。', 'Archive this set and its direct members?')
+                : action === 'alternative_delete'
+                ? t('要刪除這個替代組嗎？成員會留在套組裡，改依各自的必要或選購計算。',
+                    'Delete this alternative? Its members stay in the set and count by their own required or optional role.')
                 : t('要從此套組移除這個成員嗎？只會移除套組關係，不會刪除收藏、副本或採購紀錄。',
                     'Remove this member from the set? Only the set link is removed; the collection, its copies and purchases stay.');
             save.textContent = confirm.hidden ? t('儲存', 'Save') : t('確認', 'Confirm');
             save.disabled = action === 'member_add';
-            find('[data-set-dialog-title]').textContent = button.textContent?.trim() ?? '';
+            find('[data-set-dialog-title]').textContent = action === 'alternative_save'
+                ? (button.dataset.alternative ? t('編輯替代組', 'Edit alternative') : t('新增替代組', 'Add alternative'))
+                : button.textContent?.trim() ?? '';
             dialog.showModal();
         });
     });
     form.addEventListener('submit', event => {
         event.preventDefault();
-        if (!save.disabled) void run(() => submit(active));
+        if (save.disabled) return;
+        if (active?.dataset.setAction === 'alternative_save' && !alternativeValid()) {
+            showError(new SetRequestError({ code: 'INVALID_ALTERNATIVE' }), message);
+            return;
+        }
+        void run(() => submit(active));
     });
     find('[data-set-cancel]').addEventListener('click', () => { if (!busy) dialog.close(); });
     dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });

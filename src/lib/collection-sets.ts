@@ -26,6 +26,15 @@ const componentPhotoUrl = (value: string | null) => {
 const identityKey = (member: Identity) => member.bgg_id !== null
     ? 'BGG:' + member.bgg_id : 'NotBGG:' + String(member.notbgg_seq).padStart(6, '0');
 
+/** SET-S4 (0035): one row per option member; options without members never exist (the API requires 1+). */
+type AlternativeRow = {
+    alternative_id: number; set_id: number; name: string; alternative_order: number;
+    option_id: number; label: string; option_order: number; member_id: number | null;
+};
+export type AlternativeOption = { id: number; label: string; memberIds: number[]; have: number; total: number };
+/** `met` is the first satisfied option; `nearest` is the option a "missing" view should follow (SET-Q433). */
+export type Alternative = { id: number; name: string; options: AlternativeOption[]; met: number | null; nearest: number };
+
 /** One allocation reachable from one member; the same allocation may appear under several members. */
 type CostRow = { member_id: number; allocation_id: number; currency_code: string; allocated_minor: number; allocation_method: string };
 /** Amounts are minor units per currency; `estimated` is the weighted (proportional) share of `amount`. */
@@ -60,7 +69,7 @@ const visibleMembers = `v2_collection_sets s JOIN v2_collection_set_members m ON
         OR (?1 AND s.archived_at IS NOT NULL AND m.archived_with_set = 1)`;
 
 export async function readCollectionSets(db: D1Database, { archived }: { archived: boolean }) {
-    const [sets, members, costs] = await db.batch([
+    const [sets, members, costs, alternatives] = await db.batch([
         db.prepare(`SELECT * FROM v2_collection_sets
             WHERE ? OR archived_at IS NULL ORDER BY sort_order, id`).bind(+archived),
         db.prepare(`WITH visible AS (
@@ -122,8 +131,19 @@ export async function readCollectionSets(db: D1Database, { archived }: { archive
         SELECT r.member_id, r.allocation_id, p.currency_code, r.allocated_minor, r.allocation_method
         FROM reached r CROSS JOIN v2_purchase_orders p ON p.id = r.purchase_order_id
         WHERE p.status IN ('paid','partially_received','completed')`).bind(+archived),
+        // SET-S4: active alternatives of the sets read above, with options and option members, in one query.
+        db.prepare(`SELECT a.id AS alternative_id, a.set_id, a.name, a.sort_order AS alternative_order,
+                o.id AS option_id, o.label, o.sort_order AS option_order, om.member_id
+            FROM v2_collection_sets s
+            JOIN v2_collection_set_alternatives a ON a.set_id = s.id AND a.archived_at IS NULL
+            JOIN v2_collection_set_alternative_options o ON o.alternative_id = a.id
+            LEFT JOIN v2_collection_set_option_members om ON om.option_id = o.id
+            WHERE ? OR s.archived_at IS NULL
+            ORDER BY a.set_id, a.sort_order, a.id, o.sort_order, o.id, om.member_id`).bind(+archived),
     ]);
-    if (!sets.success || !members.success || !costs.success) throw new Error('Collection set read failed');
+    if (!sets.success || !members.success || !costs.success || !alternatives.success) {
+        throw new Error('Collection set read failed');
+    }
     const costsByMember = Map.groupBy(costs.results as CostRow[], row => row.member_id);
     const catalog = new Map(getGames().filter(game => game.bgg).map(game => [game.bggId, game]));
     const decorated = (members.results as MemberData[]).map(member => {
@@ -142,34 +162,62 @@ export async function readCollectionSets(db: D1Database, { archived }: { archive
             cover: catalogCover ?? photoCover, cover_is_component_photo: photoCover !== null };
     });
     const rows = sets.results as SetRow[];
-    const counts = (items: typeof decorated) => {
+    const memberById = new Map(decorated.map(member => [member.id, member]));
+    // SET-Q413/Q420 apply to options too: an option member counts only when owned now.
+    const ownedMember = (id: number) => memberById.get(id)?.status === 'owned';
+    const alternativesBySet = new Map<number, Alternative[]>();
+    for (const [, group] of Map.groupBy(alternatives.results as AlternativeRow[], row => row.alternative_id)) {
+        const options = [...Map.groupBy(group, row => row.option_id)].map(([id, optionRows]) => {
+            const memberIds = optionRows.flatMap(row => row.member_id === null ? [] : [row.member_id]);
+            const have = memberIds.filter(ownedMember).length;
+            return { id, label: optionRows[0].label, memberIds, have, total: memberIds.length };
+        });
+        // SET-Q428: satisfied when every member of any one option is owned (an empty option never is).
+        const met = options.find(option => option.total > 0 && option.have === option.total)?.id ?? null;
+        // SET-Q433: otherwise follow the option with the highest owned share, then the fewest missing,
+        // then the first in order; this keeps the "missing" filter stable and short.
+        const nearest = met ?? options.reduce((best, option) => {
+            const share = (o: AlternativeOption) => o.total ? o.have / o.total : 0;
+            return share(option) > share(best) || (share(option) === share(best)
+                && option.total - option.have < best.total - best.have) ? option : best;
+        }).id;
+        const { set_id, name } = group[0];
+        alternativesBySet.set(set_id, [...alternativesBySet.get(set_id) ?? [], { id: group[0].alternative_id, name, options, met, nearest }]);
+    }
+    const counts = (items: typeof decorated, scopedAlternatives: Alternative[]) => {
+        // SET-Q432: members used by an alternative count only through it, whatever their S3 role.
+        const inAlternative = new Set(scopedAlternatives.flatMap(alternative => alternative.options
+            .flatMap(option => option.memberIds.flatMap(id => memberById.get(id)?.identity ?? []))));
         const identities = (filter: (member: (typeof decorated)[number]) => boolean) =>
             new Set(items.filter(filter).map(member => member.identity));
         const owned = identities(member => member.status === 'owned');
         // The API keeps an identity in one active set (SET-Q378), but the tables allow more: an identity
         // counts as required when any of its rows in scope is required, so it is never counted twice.
-        const required = identities(member => member.role === 'required');
-        const optional = [...identities(() => true)].filter(identity => !required.has(identity));
+        const required = identities(member => member.role === 'required' && !inAlternative.has(member.identity));
+        const optional = [...identities(member => !inAlternative.has(member.identity))].filter(identity => !required.has(identity));
         // SET-Q413/Q420: completion counts only members owned now; preordered, wishlist, sold and given
         // away are still missing. SET-Q414: optional members are counted apart and never affect completion.
-        const requiredOwned = [...required].filter(identity => owned.has(identity)).length;
+        // SET-Q431: each alternative is one required unit, satisfied or not.
+        const alternativesMet = scopedAlternatives.filter(alternative => alternative.met !== null).length;
+        const requiredUnits = required.size + scopedAlternatives.length;
+        const requiredOwned = [...required].filter(identity => owned.has(identity)).length + alternativesMet;
         return {
             total: identities(() => true).size,
             owned: owned.size,
             preordered: identities(member => member.status === 'preordered').size,
             wishlist: identities(member => member.status === 'wishlist').size,
-            required: required.size, requiredOwned,
+            required: requiredUnits, requiredOwned,
             optional: optional.length, optionalOwned: optional.filter(identity => owned.has(identity)).length,
-            // SET-Q415: a set without required members is never complete.
-            complete: required.size > 0 && requiredOwned === required.size,
+            alternatives: scopedAlternatives.length, alternativesMet,
+            // SET-Q415: a set without required units is never complete.
+            complete: requiredUnits > 0 && requiredOwned === requiredUnits,
         };
     };
     const bySet = Map.groupBy(decorated, member => member.set_id);
     const byParent = Map.groupBy(rows, row => row.parent_set_id);
-    const subtree = (row: SetRow): typeof decorated => [
-        ...(bySet.get(row.id) ?? []),
-        ...(byParent.get(row.id) ?? []).filter(child => !!child.archived_at === !!row.archived_at).flatMap(subtree),
-    ];
+    const subtreeSets = (row: SetRow): SetRow[] => [row,
+        ...(byParent.get(row.id) ?? []).filter(child => !!child.archived_at === !!row.archived_at).flatMap(subtreeSets)];
+    const subtree = (row: SetRow): typeof decorated => subtreeSets(row).flatMap(set => bySet.get(set.id) ?? []);
     const spending = (items: typeof decorated) => ({
         costs: sumCosts(items.flatMap(member => costsByMember.get(member.id) ?? [])),
         // SET-Q404: only members already bought (owned or preordered) can be missing a cost.
@@ -178,8 +226,20 @@ export async function readCollectionSets(db: D1Database, { archived }: { archive
     });
     return rows.map(row => {
         const direct = bySet.get(row.id) ?? [], all = subtree(row);
+        const own = alternativesBySet.get(row.id) ?? [];
+        const used = new Set(own.flatMap(alternative => alternative.options.flatMap(option => option.memberIds)));
+        // SET-Q433: "missing required" = required members outside alternatives that are not owned, plus
+        // the unowned members of the nearest option of each unsatisfied alternative.
+        const missing = new Set([
+            ...direct.filter(member => member.role === 'required' && !used.has(member.id) && member.status !== 'owned').map(member => member.id),
+            ...own.filter(alternative => alternative.met === null).flatMap(alternative => alternative.options
+                .find(option => option.id === alternative.nearest)!.memberIds.filter(id => !ownedMember(id))),
+        ]);
         return {
-            ...row, members: direct, direct: counts(direct), subtree: counts(all),
+            ...row, members: direct.map(member => ({ ...member, missing_required: missing.has(member.id) })),
+            alternatives: own,
+            direct: counts(direct, own),
+            subtree: counts(all, subtreeSets(row).flatMap(set => alternativesBySet.get(set.id) ?? [])),
             directSpending: spending(direct), subtreeSpending: spending(all),
         };
     });
@@ -243,16 +303,42 @@ export async function loadCollectionSetPaths(db: D1Database, collectionId: numbe
 }
 
 type Result = { id: number; revision: number; targetId?: number; targetRevision?: number;
-    memberId?: number; role?: MemberRole; replayed?: boolean };
+    memberId?: number; role?: MemberRole; alternative?: AlternativeChange; replayed?: boolean };
+/** Recorded in the 'update' event (SET-Q434): the new id is not known before the batch runs, so a create has none. */
+type AlternativeChange = { id: number | null; op: 'create' | 'update' | 'delete'; name?: string;
+    options?: { label: string; memberIds: number[] }[] };
 type Direction = 'up' | 'down';
 type WriteAction = 'create' | 'update' | 'move' | 'reorder' | 'archive' | 'restore' |
-    'member_add' | 'member_remove' | 'member_reorder' | 'member_move' | 'member_role';
+    'member_add' | 'member_remove' | 'member_reorder' | 'member_move' | 'member_role' |
+    'alternative_save' | 'alternative_delete';
 const actionFields: Record<WriteAction, string[]> = {
     create: ['name', 'notes', 'parentSetId'], update: ['name', 'notes'], move: ['parentSetId'],
     reorder: ['direction'], archive: [], restore: [], member_add: ['bggId', 'notbggSeq'],
     member_remove: ['memberId'], member_reorder: ['memberId', 'direction'],
     member_move: ['memberId', 'targetId', 'targetRevision'], member_role: ['memberId', 'role'],
+    alternative_save: ['alternativeId', 'name', 'options'], alternative_delete: ['alternativeId'],
 };
+/** Work-order SET-S4-20261210-01 §10.3 C.7 limits; the migration enforces the name and label lengths too. */
+const ALTERNATIVE_OPTIONS = { min: 2, max: 6 }, OPTION_MEMBERS = { min: 1, max: 30 };
+function alternativeOptions(value: unknown) {
+    if (!Array.isArray(value) || value.length < ALTERNATIVE_OPTIONS.min || value.length > ALTERNATIVE_OPTIONS.max) {
+        throw new HttpError(400, 'INVALID_ALTERNATIVE');
+    }
+    const options = value.map(option => {
+        if (!option || typeof option !== 'object' || Array.isArray(option)
+            || Object.keys(option).some(field => field !== 'label' && field !== 'memberIds')) throw new HttpError(400, 'INVALID_ALTERNATIVE');
+        const { label, memberIds } = option as { label: unknown; memberIds: unknown };
+        if (!Array.isArray(memberIds) || memberIds.length < OPTION_MEMBERS.min || memberIds.length > OPTION_MEMBERS.max) {
+            throw new HttpError(400, 'INVALID_ALTERNATIVE');
+        }
+        const ids = memberIds.map(memberId => positive(memberId));
+        if (new Set(ids).size !== ids.length) throw new HttpError(400, 'INVALID_ALTERNATIVE');
+        return { label: inputText(label, 20, true)!, memberIds: ids };
+    });
+    // SET-Q437 labels are free text, but two options of one alternative cannot share one.
+    if (new Set(options.map(option => option.label)).size !== options.length) throw new HttpError(400, 'INVALID_ALTERNATIVE');
+    return options;
+}
 export class SetMemberElsewhere extends HttpError {
     constructor(public set: { id: number; name: string }) { super(409, 'SET_MEMBER_ELSEWHERE'); }
 }
@@ -364,7 +450,51 @@ export async function writeCollectionSet(db: D1Database, id: number | null, acto
             const row = await readSet(id!, revision);
             const setId = row.id;
             if (row.archived_at ? action !== 'restore' : action === 'restore') throw new HttpError(409, 'SET_ARCHIVED');
-            if (action === 'update') {
+            if (action === 'alternative_save' || action === 'alternative_delete') {
+                const alternativeId = action === 'alternative_save' && body.alternativeId == null ? null : positive(body.alternativeId);
+                if (alternativeId !== null && !await prepared(`SELECT id FROM v2_collection_set_alternatives
+                    WHERE id = ? AND set_id = ? AND archived_at IS NULL`, alternativeId, setId).first()) {
+                    throw new HttpError(404, 'ALTERNATIVE_NOT_FOUND');
+                }
+                if (action === 'alternative_delete') {
+                    result.alternative = { id: alternativeId, op: 'delete' };
+                    bump(setId, revision);
+                    event(setId, revision + 1, requestKey, 'update');
+                    append('UPDATE v2_collection_set_alternatives SET archived_at = CURRENT_TIMESTAMP WHERE id = ?', alternativeId);
+                } else {
+                    const name = inputText(body.name, 40, true)!, options = alternativeOptions(body.options);
+                    // SET-Q429: only active direct members of this set; the insert trigger repeats it in the batch.
+                    const active = new Set((await prepared(`SELECT id FROM v2_collection_set_members
+                        WHERE set_id = ? AND archived_at IS NULL`, setId).all<{ id: number }>()).results.map(member => member.id));
+                    if (options.some(option => option.memberIds.some(memberId => !active.has(memberId)))) {
+                        throw new HttpError(409, 'SET_MEMBER_INVALID');
+                    }
+                    result.alternative = { id: alternativeId, op: alternativeId === null ? 'create' : 'update', name, options };
+                    bump(setId, revision);
+                    event(setId, revision + 1, requestKey, 'update');
+                    // Both tables use AUTOINCREMENT and a batch runs alone, so max(id) is the row just inserted.
+                    const alternativeRef = alternativeId === null ? '(SELECT max(id) FROM v2_collection_set_alternatives)' : '?';
+                    const alternativeValue = alternativeId === null ? [] : [alternativeId];
+                    if (alternativeId === null) {
+                        append(`INSERT INTO v2_collection_set_alternatives(set_id, name, sort_order) VALUES (?, ?,
+                            (SELECT coalesce(max(sort_order), 0) + 1 FROM v2_collection_set_alternatives WHERE set_id = ?))`, setId, name, setId);
+                    } else {
+                        // Options are settings: editing replaces them, and the event keeps the new content.
+                        append('UPDATE v2_collection_set_alternatives SET name = ? WHERE id = ?', name, alternativeId);
+                        append(`DELETE FROM v2_collection_set_option_members WHERE option_id IN (
+                            SELECT id FROM v2_collection_set_alternative_options WHERE alternative_id = ?)`, alternativeId);
+                        append('DELETE FROM v2_collection_set_alternative_options WHERE alternative_id = ?', alternativeId);
+                    }
+                    options.forEach((option, index) => {
+                        append(`INSERT INTO v2_collection_set_alternative_options(alternative_id, label, sort_order)
+                            VALUES (${alternativeRef}, ?, ?)`, ...alternativeValue, option.label, index);
+                        for (const memberId of option.memberIds) {
+                            append(`INSERT INTO v2_collection_set_option_members(option_id, member_id)
+                                VALUES ((SELECT max(id) FROM v2_collection_set_alternative_options), ?)`, memberId);
+                        }
+                    });
+                }
+            } else if (action === 'update') {
                 bump(setId, revision, ', name = ?, notes = ?', [
                     inputText(body.name, 80, true), inputText(body.notes, 2000, false),
                 ]);
@@ -414,6 +544,14 @@ export async function writeCollectionSet(db: D1Database, id: number | null, acto
                     member = await prepared(`SELECT * FROM v2_collection_set_members WHERE id = ? AND set_id = ?
                         AND archived_at IS NULL`, positive(body.memberId), setId).first<MemberRow>();
                     if (!member) throw new HttpError(404, 'SET_MEMBER_NOT_FOUND');
+                }
+                // SET-Q436: a member used by an active alternative must leave it first; 0035's trigger repeats this.
+                if ((action === 'member_remove' || action === 'member_move') && await prepared(`SELECT 1
+                    FROM v2_collection_set_option_members om
+                    JOIN v2_collection_set_alternative_options o ON o.id = om.option_id
+                    JOIN v2_collection_set_alternatives a ON a.id = o.alternative_id
+                    WHERE om.member_id = ? AND a.archived_at IS NULL LIMIT 1`, member!.id).first()) {
+                    throw new HttpError(409, 'SET_MEMBER_IN_ALTERNATIVE');
                 }
                 if (action === 'member_role') {
                     // Like SET_ORDER_BOUNDARY: a no-op change is refused rather than recorded as an empty event.
@@ -474,7 +612,7 @@ export async function writeCollectionSet(db: D1Database, id: number | null, acto
             const elsewhere = await conflictQuery.first<{ id: number; name: string }>();
             if (elsewhere) throw new SetMemberElsewhere(elsewhere);
         }
-        const code = message.match(/\b(SET_CYCLE|SET_DEPTH|SET_PARENT_ARCHIVED|SET_HAS_CHILDREN|SET_ARCHIVED|SET_MEMBER_INVALID|SET_MEMBER_ELSEWHERE|REVISION_CONFLICT)\b/)?.[1];
+        const code = message.match(/\b(SET_CYCLE|SET_DEPTH|SET_PARENT_ARCHIVED|SET_HAS_CHILDREN|SET_ARCHIVED|SET_MEMBER_INVALID|SET_MEMBER_ELSEWHERE|SET_MEMBER_IN_ALTERNATIVE|ALTERNATIVE_IMMUTABLE|REVISION_CONFLICT)\b/)?.[1];
         if (error instanceof HttpError) throw error;
         if (code) throw new HttpError(409, code);
         if (/UNIQUE constraint failed: v2_collection_set_members\./.test(message)) throw new HttpError(409, 'SET_MEMBER_DUPLICATE');

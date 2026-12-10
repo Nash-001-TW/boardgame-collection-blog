@@ -100,6 +100,21 @@ for (const game of games) {
         bggId: game.id, name: game.name, gameType: game.type,
     }));
 }
+// SET-S4-20261210-01: four printings for the alternatives block, kept apart from `games` so earlier checks are unchanged.
+const s4Games = [
+    { id: 931011, name: '舊版大盒 · Old deluxe' }, { id: 931012, name: '舊版神話包 · Old pack' },
+    { id: 931013, name: '新版調查員 · New investigators' }, { id: 931014, name: '新版劇本 · New campaign' },
+];
+for (const [index, game] of s4Games.entries()) {
+    sqlite.prepare(`INSERT INTO bgg_games(bgg_id, name, last_success_at, cache_json) VALUES (?, ?, '2026-12-10', ?)`)
+        .run(game.id, game.name, JSON.stringify({ bggId: game.id, name: game.name, gameType: 'boardgameexpansion' }));
+    sqlite.prepare('INSERT INTO v2_games(id,bgg_id,primary_name) VALUES(?,?,?)').run(20 + index, game.id, game.name);
+    sqlite.prepare(`INSERT INTO v2_collection_items(id,game_id,display_name,acquisition_status) VALUES(?,?,?,'wishlist')`)
+        .run(20 + index, 20 + index, game.name);
+    sqlite.prepare('INSERT INTO v2_collection_management(collection_item_id) VALUES(?)').run(20 + index);
+}
+const s4Own = (...ids) => sqlite.exec(`UPDATE v2_collection_items SET acquisition_status =
+    CASE WHEN game_id - 20 IN (${ids.join(',') || -1}) THEN 'owned' ELSE 'wishlist' END WHERE id BETWEEN 20 AND 23`);
 sqlite.exec(`INSERT INTO v2_games(id,bgg_id,primary_name) VALUES(10,931001,'Owned'),(11,931003,'Preorder'),(12,931002,'Expansion');
     INSERT INTO v2_collection_items(id,game_id,display_name,acquisition_status) VALUES
         (10,10,'Owned','owned'),(11,11,'預購中文名稱','preordered'),(12,12,'Expansion','owned');
@@ -558,6 +573,138 @@ try {
     await navigate(page + '?set=' + root);
     assert.deepEqual((await s3State()).tags.map(([, role]) => role), ['required', 'required']);
     console.log('PASS S3 roles, completion, complete badge, missing filter and screenshots');
+
+    // SET-S4-20261210-01 (版面 A, SET-Q438): alternatives in the long-named empty set, removed again afterwards.
+    await viewport(1440);
+    await navigate(page + '?set=' + longSet);
+    assert.match(await evaluate(() => document.querySelector('[data-set-alternatives]')?.innerText ?? 'none'), /^none$/);
+    for (const game of s4Games) await add(game.id);
+    assert.match(await evaluate(() => document.querySelector('[data-set-alternatives]').innerText), /沒有替代組/);
+    const fillAlternative = (name, options) => evaluate((name, options) => {
+        const dialog = document.querySelector('[data-set-dialog]');
+        dialog.querySelector('[name=alternativeName]').value = name;
+        const rows = () => [...dialog.querySelectorAll('[data-option]')];
+        while (rows().length < options.length) dialog.querySelector('[data-option-add]').click();
+        rows().forEach((row, index) => {
+            row.querySelector('[name=optionLabel]').value = options[index].label;
+            row.querySelectorAll('[data-option-member]').forEach(box => {
+                box.checked = options[index].members.some(member => box.parentElement.textContent.includes(member));
+            });
+        });
+    }, name, options);
+    const newAlternative = '[data-set-action="alternative_save"]:not([data-alternative])';
+    await click(newAlternative);
+    assert.deepEqual(await evaluate(() => [...document.querySelectorAll('[data-set-dialog] [data-option]')].map(row =>
+        [row.querySelector('legend').textContent, row.querySelector('[data-option-remove]').disabled])), [['方案 1', true], ['方案 2', true]]);
+    // The client checks the rules before sending: an option without members is refused in the dialog.
+    await fillAlternative('劇本', [{ label: '舊版', members: ['Old deluxe', 'Old pack'] }, { label: '新版', members: [] }]);
+    await click('[data-set-save]');
+    assert.match(await evaluate(() => document.querySelector('[data-set-dialog-message]:not([hidden])')?.textContent ?? ''), /至少 1 名成員/);
+    await fillAlternative('劇本', [{ label: '舊版', members: ['Old deluxe', 'Old pack'] }, { label: '新版', members: ['New campaign'] }]);
+    await commit('create alternative 劇本');
+    await click(newAlternative);
+    await fillAlternative('玩家卡', [{ label: '舊版', members: ['Old deluxe', 'Old pack'] }, { label: '新版', members: ['New investigators'] }]);
+    await commit('create alternative 玩家卡');
+    const s4State = () => evaluate(() => {
+        const text = element => element?.innerText.replace(/\s+/g, ' ').trim() ?? null;
+        return {
+            required: text(document.querySelector('[data-stat="required"]')),
+            note: text(document.querySelector('[data-set-alternatives-note]')),
+            completion: text(document.querySelector('[data-set-completion]')),
+            badge: text(document.querySelector('[data-set-complete]')),
+            alternatives: [...document.querySelectorAll('.set-alt')].map(row => [text(row.querySelector('.set-alt-head')),
+                [...row.querySelectorAll('.set-alt-chip')].map(chip => [chip.textContent.trim(), !!chip.dataset.met, !!chip.dataset.nearest])]),
+            tags: [...document.querySelectorAll('[data-member-status]')].map(row => [...row.querySelectorAll('.set-alt-tag, .set-optional-tag')]
+                .filter(tag => tag.getClientRects().length > 0).map(tag => tag.textContent.trim())),
+            disabled: [...document.querySelectorAll('[data-member-status]')].map(row => ['member_role', 'member_move', 'member_remove']
+                .map(action => row.querySelector('[data-set-action="' + action + '"]').disabled)),
+            tree: text(document.querySelector('.set-desktop .set-tree-entry small')),
+            scrollbar: document.documentElement.scrollWidth,
+        };
+    });
+    const oldTags = ['劇本・舊版', '玩家卡・舊版'];
+    const s4Expect = {
+        mixed: { required: '必要項目已收藏 1 / 2', note: '含 2 個替代組，每組算 1 項', completion: '完成度（必要項目） 50%', badge: null, tree: '1/2',
+            alternatives: [['劇本 未滿足', [['舊版 1/2', false, true], ['新版 0/1', false, false]]],
+                ['玩家卡 已滿足：新版', [['舊版 1/2', false, false], ['✓ 新版 1/1', true, false]]]] },
+        complete: { required: '必要項目已收藏 2 / 2', completion: '完成度（必要項目） 100%', badge: '完整', tree: '✓2/2',
+            alternatives: [['劇本 已滿足：舊版', [['✓ 舊版 2/2', true, false], ['新版 0/1', false, false]]],
+                ['玩家卡 已滿足：舊版', [['✓ 舊版 2/2', true, false], ['新版 1/1', false, false]]]] },
+    };
+    const s4Check = async state => {
+        for (const width of [1440, 375]) {
+            await viewport(width);
+            for (const lang of ['zh-TW', 'en']) {
+                await navigate(page + '?' + (lang === 'en' ? 'lang=en&' : '') + 'set=' + longSet);
+                const actual = await s4State();
+                if (lang === 'zh-TW') for (const [key, value] of Object.entries(s4Expect[state])) assert.deepEqual(actual[key], value, state + ' ' + width + ' ' + key);
+                else {
+                    assert.equal(actual.note, 'Includes 2 alternatives, each counted as 1');
+                    assert.match(actual.alternatives[0][0], state === 'mixed' ? /^劇本 Not satisfied$/ : /^劇本 Satisfied: 舊版$/);
+                }
+                // Q430/Q432: alternative members show every "alternative・option" tag and no optional tag.
+                assert.deepEqual(actual.tags, [oldTags, oldTags, ['玩家卡・新版'], ['劇本・新版']]);
+                // Q432/Q436: role, move and remove are unavailable for alternative members.
+                assert.ok(actual.disabled.every(row => row.every(Boolean)), JSON.stringify(actual.disabled));
+                assert.ok(actual.scrollbar <= width, 'S4 horizontal overflow at ' + width + ': ' + actual.scrollbar);
+                await evaluate(() => { document.querySelector('.set-alt-detail').open = true; });
+                const { cssContentSize } = await cdp('Page.getLayoutMetrics');
+                const { data } = await cdp('Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: true,
+                    clip: { x: 0, y: 0, width, height: Math.ceil(cssContentSize.height), scale: 1 } });
+                await writeFile(join(output, 'set-s4-' + state + '-' + width + '-' + lang + '.png'), Buffer.from(data, 'base64'));
+            }
+        }
+        await viewport(1440);
+    };
+    // Mixed: new investigators and the old deluxe box; the campaign follows the old printing (1/2 > 0/1).
+    s4Own(2, 0);
+    await s4Check('mixed');
+    await navigate(page + '?set=' + longSet);
+    await control('[data-member-filter]', 'missing_required', 'change');
+    assert.deepEqual(await evaluate(() => [...document.querySelectorAll('[data-member-status]:not([hidden]) .set-member-name strong, [data-member-status]:not([hidden]) .set-member-name a')]
+        .map(name => name.textContent.trim())), ['舊版神話包 · Old pack']);
+    // The disabled menu entries explain why (Q436).
+    await evaluate(() => { document.querySelector('[data-member-status] .set-menu').open = true; });
+    assert.deepEqual(await evaluate(() => [...document.querySelector('[data-member-status] .set-menu').querySelectorAll('button small')].map(note => note.textContent)),
+        ['屬於替代組，角色不適用', '請先從替代組方案移除', '請先從替代組方案移除']);
+    s4Own(0, 1, 2);
+    await s4Check('complete');
+
+    // Editing prefills the dialog; a new label replaces the old option.
+    await navigate(page + '?set=' + longSet);
+    await click('.set-alt [data-set-action="alternative_save"]');
+    assert.deepEqual(await evaluate(() => ({
+        name: document.querySelector('[name=alternativeName]').value,
+        options: [...document.querySelectorAll('[data-set-dialog] [data-option]')].map(row => [row.querySelector('[name=optionLabel]').value,
+            [...row.querySelectorAll('[data-option-member]:checked')].map(box => box.parentElement.textContent.trim())]),
+    })), { name: '劇本', options: [['舊版', ['舊版大盒 · Old deluxe', '舊版神話包 · Old pack']], ['新版', ['新版劇本 · New campaign']]] });
+    assert.equal(await evaluate(() => document.querySelector('[data-set-dialog-title]').textContent), '編輯替代組');
+    for (const width of [1440, 375]) {
+        await viewport(width);
+        assert.ok(await evaluate(() => document.documentElement.scrollWidth) <= width);
+        const { data } = await cdp('Page.captureScreenshot', { format: 'png', fromSurface: true });
+        await writeFile(join(output, 'set-s4-dialog-' + width + '-zh-TW.png'), Buffer.from(data, 'base64'));
+    }
+    await viewport(1440);
+    await fillAlternative('劇本', [{ label: '初版', members: ['Old deluxe', 'Old pack'] }, { label: '新版', members: ['New campaign'] }]);
+    await commit('edit alternative');
+    assert.deepEqual((await s4State()).alternatives[0], ['劇本 已滿足：初版', [['✓ 初版 2/2', true, false], ['新版 0/1', false, false]]]);
+
+    // Deleting returns the members to plain required members; then remove everything for the later checks.
+    for (const expected of [1, 0]) {
+        await click('.set-alt [data-set-action="alternative_delete"]');
+        assert.match(await evaluate(() => document.querySelector('[data-confirmation]').textContent), /要刪除這個替代組嗎/);
+        await commit('delete alternative');
+        assert.equal(await evaluate(() => document.querySelectorAll('.set-alt').length), expected);
+    }
+    const plain = await s4State();
+    assert.deepEqual([plain.required, plain.note, plain.tags], ['必要項目已收藏 3 / 4', null, [[], [], [], []]]);
+    for (const _ of s4Games) {
+        await action('member_remove');
+        await commit('S4 cleanup');
+    }
+    assert.equal(await evaluate(() => document.querySelector('[data-set-alternatives]')), null);
+    console.log('PASS S4 alternatives, units, nearest option, tags, disabled actions, edit, delete and screenshots');
 
     // S2-04: the preorder (collection 11) is a direct member of the root set.
     for (const [width, lang] of [[1440, 'zh-TW'], [375, 'en']]) {

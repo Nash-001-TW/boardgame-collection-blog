@@ -693,3 +693,8 @@ node --import tsx --test tests/public-site-data.test.ts tests/public-site-sqlite
 - **2026-12-10（Asia/Taipei）**：0034 A2 通過：官方 Export 1 次（`D:/CodexHome/private-0034-backup-cb0857173a83/`，2,340,581 bytes，SHA-256 `495dbe0b…6900`，資料夾限本人），還原後與 A1 相同；交易中套用 19／19 通過（只多 `role` 欄、其他定義與資料雜湊不變、外鍵 0、完整性 ok、重複套用被拒）；寫入 0。見 S3 規劃 §12.2。
 - **2026-12-10（Asia/Taipei）**：0034 已正式套用（A3，台北 10:22，寫入 1 次，`changed_db: true`）並對帳通過（A4：ledger 34、`role` 欄位存在、4 名成員皆 `required`、其他計數與 A1 相同、外鍵 0；網站 200／302 正常）。流量仍是 `49c446c5`；S3 程式尚未合併、推送、部署。見 S3 規劃 §12.3～§12.4。
 - **2026-12-10（Asia/Taipei）**：S3 合併推送 `main`（`560ac48`，10:24:59），Workers Builds 部署 `170b7b5a`（10:26，100%）。內建瀏覽器正式驗收通過（套組 #1：必要 4/4、100%、「✓ 完整」、目錄 ✓4/4、篩選空狀態、英文、1280／375 無溢出；只讀）。見 S3 規劃 §13。
+- **2026-12-10（Asia/Taipei）**：S4 版本替代規劃已起草（候選）：[docs/collection-sets-s4-plan-20261210.md](docs/collection-sets-s4-plan-20261210.md)，SET-Q428～Q437 待決；建議「替代組」模型（每組多選一方案、成員可屬多組以支援新舊版混用），需候選 Migration 0035（只新增表）。只靜態閱讀，沒有讀正式 D1、沒有改程式。
+- **2026-12-10（Asia/Taipei）**：SET-Q428～Q437 使用者「全部照建議」，已採納並記入 DECISION_LOG（替代組模型；Q436 擋下移除或移動方案成員）。下一步：S4 版面比較頁。
+- **2026-12-10（Asia/Taipei）**：S4 版面比較頁完成：[docs/UI/SET-S4-layout-options.html](docs/UI/SET-S4-layout-options.html)（A 獨立替代組區塊／B 併入摘要＋對話框），見 S4 規劃 §9；待使用者選定。
+- **2026-12-10（Asia/Taipei）**：S4 版面選 A（SET-Q438，已採納）。工作命令 `SET-S4-20261210-01` 已起草於 S4 規劃 §10（候選，待授權本機實作）：候選 Migration 0035（三張新表與觸發器，Q436 以觸發器擋下移除／移動方案成員）、`alternative_save`／`alternative_delete` 動作、完成度以單位計。
+- **2026-12-10（Asia/Taipei）**：`SET-S4-20261210-01` 本機實作完成（使用者「授權本機實作」）：新增候選 Migration 0035（SHA-256 `01d09b26…54da15`）、替代組讀寫與畫面、測試。Node 全量 852／853（唯一失敗為既有 Miniflare `ECONNRESET`，單獨重跑可過）、`astro check` 0 錯誤、套組／詳細頁／relink／側欄瀏覽器腳本全部通過；套組頁讀取 12,941 列。未提交、未推送、正式 D1 未動。見 S4 規劃 §11，截圖在 `docs/SET-S4-screenshots/`。

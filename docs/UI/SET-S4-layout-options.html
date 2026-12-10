@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="zh-TW">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>收藏套組 S4 版面比較</title>
+<style>
+  :root { --app:#fdf4e7; --surface:#fffbf5; --sunken:#f7dfc2; --soft:#eadacd; --strong:#d9c3a5; --ink:#2b1914; --body:#4a3b33; --muted:#725e50; --purple:#674080; --purple-soft:#ede4f2; --ok:#276e44; --ok-soft:#e8f3e3; --warn:#945407; --warn-soft:#fef2dd; --wish:#8a2f5b; --wish-soft:#fcebf2; --wood-soft:#f3e3cf; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--app); color:var(--body); font:400 15px/1.6 "Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif; overflow-wrap:anywhere; }
+  .tools { position:sticky; top:0; z-index:5; display:flex; flex-wrap:wrap; gap:8px 20px; align-items:center; padding:10px 16px; background:#fff; border-bottom:2px solid var(--strong); }
+  .tools fieldset { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; border:0; margin:0; padding:0; min-width:0; }
+  .tools legend { float:left; font-weight:700; margin-right:8px; padding:0; }
+  .tools label { display:inline-flex; gap:4px; align-items:center; min-height:36px; }
+  main { max-width:900px; margin:0 auto; padding:24px 16px 80px; }
+  body[data-width=mobile] main { max-width:375px; padding:16px 12px 80px; outline:2px dashed var(--strong); }
+  h1 { margin:0 0 4px; color:var(--ink); font-size:28px; line-height:1.3; }
+  h2 { margin:0; color:var(--ink); font-size:20px; line-height:1.4; }
+  h3 { margin:0; color:var(--ink); font-size:16px; }
+  .lead { margin:0 0 16px; color:var(--muted); }
+  button, .btn { min-height:44px; padding:8px 12px; border:1px solid transparent; border-radius:10px; background:transparent; color:var(--purple); font:inherit; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:6px; }
+  .small { min-height:36px; padding:4px 10px; font-size:14px; }
+  .outline { border-color:var(--strong); background:#fff; }
+  .primary { background:var(--purple); color:#fff; }
+  .card { border:1px solid var(--strong); border-radius:14px; background:var(--surface); padding:16px; }
+  .stack { display:grid; gap:16px; }
+  .muted { color:var(--muted); font-size:13px; }
+  .tag { display:inline-block; padding:1px 8px; border-radius:6px; font-size:13px; white-space:nowrap; }
+  .st-owned { background:var(--ok-soft); color:var(--ok); }
+  .st-none { background:var(--sunken); color:var(--muted); }
+  .opt { background:var(--purple-soft); color:var(--purple); font-size:12px; padding:0 6px; border-radius:6px; white-space:nowrap; }
+  .alt { background:var(--wood-soft); color:var(--body); font-size:12px; padding:0 6px; border-radius:6px; white-space:nowrap; }
+  .done { display:inline-flex; align-items:center; gap:4px; padding:2px 10px; border-radius:999px; background:var(--ok); color:#fff; font-size:13px; font-weight:700; white-space:nowrap; }
+  .done.soft { background:var(--ok-soft); color:var(--ok); padding:0 8px; }
+  progress { width:100%; height:6px; appearance:none; border:0; border-radius:3px; background:var(--soft); overflow:hidden; display:block; }
+  progress::-webkit-progress-bar { background:var(--soft); }
+  progress::-webkit-progress-value { background:var(--purple); }
+  progress.full::-webkit-progress-value { background:var(--ok); }
+  [hidden] { display:none !important; }
+  a { color:var(--purple); }
+  .s4 { outline:2px dashed #b48ad0; outline-offset:2px; border-radius:6px; }
+  body.nomark .s4 { outline:0; }
+  .crumb { color:var(--muted); font-size:13px; }
+  .title { display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; margin:2px 0 6px; }
+  .meta { color:var(--muted); font-size:14px; margin:0 0 10px; }
+  .tiles { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+  .tile { padding:10px 12px; border-radius:10px; }
+  .tile span { display:block; font-size:14px; word-break:keep-all; }
+  .tile strong { font-size:22px; font-variant-numeric:tabular-nums; }
+  .t-req { background:var(--ok-soft); color:var(--ok); }
+  .t-pre { background:var(--warn-soft); color:var(--warn); }
+  .t-wish { background:var(--wish-soft); color:var(--wish); }
+  .line { margin:8px 0 0; font-size:14px; color:var(--muted); }
+  .line strong { color:var(--purple); white-space:nowrap; }
+  .prog { display:flex; justify-content:space-between; gap:8px; margin:10px 0 4px; font-size:14px; }
+  .prog strong { color:var(--ink); }
+  .head { display:flex; flex-wrap:wrap; gap:8px; justify-content:space-between; align-items:center; margin-bottom:10px; }
+  select { min-height:44px; padding:4px 8px; border:1px solid var(--strong); border-radius:8px; font:inherit; background:#fff; }
+  /* 替代組 */
+  .group { border:1px solid var(--soft); border-radius:10px; background:#fff; padding:10px 12px; }
+  .group + .group { margin-top:10px; }
+  .g-head { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; justify-content:space-between; }
+  .g-name { font-weight:700; color:var(--ink); }
+  .g-opts { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+  .chip { display:inline-flex; gap:4px; align-items:center; padding:2px 10px; border-radius:999px; background:var(--sunken); font-size:13px; white-space:nowrap; }
+  .chip.met { background:var(--ok-soft); color:var(--ok); font-weight:700; }
+  .chip.near { box-shadow:inset 0 0 0 1px var(--warn); }
+  .g-detail > summary { list-style:none; cursor:pointer; color:var(--purple); font-size:14px; margin-top:6px; min-height:36px; display:flex; align-items:center; }
+  .g-detail > summary::-webkit-details-marker { display:none; }
+  .g-cols { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr)); gap:8px; margin-top:4px; }
+  .g-col { background:var(--app); border-radius:8px; padding:8px 10px; font-size:14px; }
+  .g-col h4 { margin:0 0 4px; font-size:14px; color:var(--ink); display:flex; justify-content:space-between; gap:6px; }
+  .g-col li { display:flex; justify-content:space-between; gap:6px; padding:2px 0; }
+  ul { margin:0; padding:0; list-style:none; }
+  /* B：摘要內的替代組列 */
+  .sum-groups { margin-top:10px; border-top:1px solid var(--soft); padding-top:8px; display:grid; gap:4px; }
+  .sum-row { display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center; font-size:14px; }
+  .sum-row .g-name { min-width:4.5em; }
+  /* 成員表 */
+  .row { display:grid; grid-template-columns:minmax(0,1fr) 150px 84px 44px; gap:6px 10px; align-items:center; padding:8px 0; border-top:1px solid var(--soft); }
+  .row.hd { background:var(--sunken); border-top:0; border-radius:8px; padding:6px 8px; font-size:13px; font-weight:700; color:var(--ink); }
+  .row .ty { display:flex; flex-wrap:wrap; gap:4px; align-items:center; font-size:14px; }
+  .row small { display:block; color:var(--muted); font-size:12px; }
+  body[data-width=mobile] .row { grid-template-columns:minmax(0,1fr) auto 44px; }
+  body[data-width=mobile] .row.hd { display:none; }
+  body[data-width=mobile] .row .ty { grid-column:1 / -1; grid-row:2; }
+  .menu { position:relative; }
+  .menu > summary { list-style:none; min-width:44px; min-height:44px; display:flex; align-items:center; justify-content:center; color:var(--muted); cursor:pointer; }
+  .menu > summary::-webkit-details-marker { display:none; }
+  .menu ul { position:absolute; right:0; top:44px; z-index:3; min-width:200px; padding:4px; background:#fff; border:1px solid var(--strong); border-radius:10px; box-shadow:0 6px 16px rgb(58 40 25 / .14); }
+  .menu li { padding:10px 12px; border-radius:6px; color:var(--purple); font-weight:700; font-size:14px; }
+  .menu li.off { color:var(--muted); font-weight:400; }
+  .menu li.off small { display:block; font-size:12px; }
+  /* 對話框示意 */
+  .dlg { border:1px solid var(--strong); border-radius:12px; background:var(--surface); padding:16px; max-width:32rem; }
+  .dlg label { display:block; font-size:14px; margin:8px 0 4px; color:var(--ink); }
+  .dlg input[type=text] { width:100%; min-height:44px; border:1px solid var(--strong); border-radius:8px; padding:6px 10px; font:inherit; background:#fff; }
+  .optbox { border:1px solid var(--soft); border-radius:10px; padding:8px 10px; margin-top:8px; background:#fff; }
+  .checks { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr)); gap:2px 10px; margin-top:6px; font-size:14px; }
+  .checks label { display:flex; gap:6px; align-items:center; margin:0; min-height:36px; font-weight:400; }
+  .acts { display:flex; justify-content:flex-end; gap:8px; margin-top:12px; }
+  .note { margin-top:24px; padding:12px 16px; border-radius:10px; background:var(--purple-soft); color:var(--ink); font-size:14px; }
+  .note ul { margin:6px 0 0; padding-left:20px; list-style:disc; }
+</style>
+</head>
+<body data-layout="A" data-width="desktop">
+<div class="tools">
+  <fieldset><legend>版面</legend>
+    <label><input type="radio" name="layout" value="A" checked> A 獨立「替代組」區塊</label>
+    <label><input type="radio" name="layout" value="B"> B 併入摘要＋管理對話框</label>
+  </fieldset>
+  <fieldset><legend>範例</legend>
+    <label><input type="radio" name="case" value="mixed" checked> 混用未完成</label>
+    <label><input type="radio" name="case" value="old"> 舊版全套</label>
+    <label><input type="radio" name="case" value="new"> 新版全套</label>
+  </fieldset>
+  <fieldset><legend>寬度</legend>
+    <label><input type="radio" name="width" value="desktop" checked> 桌面</label>
+    <label><input type="radio" name="width" value="mobile"> 手機 375</label>
+  </fieldset>
+  <label><input type="checkbox" id="mark" checked> 虛線標出 S4 變動</label>
+</div>
+<main>
+  <h1>收藏套組 S4 版面比較</h1>
+  <p class="lead">替代組：每組任一方案收齊即滿足，同一成員可屬於多組（SET-Q428～Q437 已採納）。名稱與內容是示意資料；套組目錄、採購花費與 S3 相同，這裡省略。</p>
+  <div class="stack" id="page"></div>
+  <h2 style="margin-top:32px">建立／編輯替代組（兩案共用）</h2>
+  <p class="muted" style="margin:4px 0 8px">名稱與方案標籤自由輸入（Q437）；至少 2 個方案、每個方案至少 1 名直屬成員（Q429）；同一成員可勾在不同替代組（Q430）。</p>
+  <div class="dlg s4">
+    <h3>編輯替代組</h3>
+    <label for="gname">替代組名稱</label><input id="gname" type="text" value="劇本">
+    <div class="optbox"><label>方案 1 標籤</label><input type="text" value="舊版">
+      <div class="checks" id="checks-old"></div></div>
+    <div class="optbox"><label>方案 2 標籤</label><input type="text" value="新版">
+      <div class="checks" id="checks-new"></div></div>
+    <button class="small">＋ 方案</button>
+    <div class="acts"><button class="outline">取消</button><button class="primary">儲存</button></div>
+  </div>
+  <div class="note" id="note"></div>
+</main>
+<script>
+const M = [
+  { id:'deluxe', n:'敦威治遺產：大型擴充（舊版）', ty:'擴充' },
+  ...[1,2,3,4,5,6].map(i => ({ id:'pack'+i, n:'神話包 ' + i + '（舊版）', ty:'擴充' })),
+  { id:'inv', n:'敦威治遺產：調查員擴充（新版）', ty:'擴充' },
+  { id:'camp', n:'敦威治遺產：劇本擴充（新版）', ty:'擴充' },
+  { id:'solo', n:'獨立劇本：狂歡節之惡', ty:'擴充', role:'required' },
+  { id:'sleeve', n:'官方卡套', ty:'配件', role:'optional' },
+];
+const OLD = ['deluxe','pack1','pack2','pack3','pack4','pack5','pack6'];
+const GROUPS = [
+  { name:'玩家卡', options:[{ label:'舊版', members:OLD }, { label:'新版', members:['inv'] }] },
+  { name:'劇本', options:[{ label:'舊版', members:OLD }, { label:'新版', members:['camp'] }] },
+];
+const OWNED = {
+  mixed: ['inv','pack1','pack2','pack3','solo'],
+  old: [...OLD, 'solo'],
+  new: ['inv','camp','solo','sleeve'],
+};
+const inGroup = id => GROUPS.flatMap((g,gi) => g.options.flatMap(o => o.members.includes(id) ? [g.name + '・' + o.label] : []));
+function evaluate(owned) {
+  const has = id => owned.includes(id);
+  const groups = GROUPS.map(g => {
+    const opts = g.options.map(o => ({ ...o, have:o.members.filter(has).length, total:o.members.length }));
+    const met = opts.find(o => o.have === o.total);
+    // Q433: the option closest to completion (highest share owned, then fewest missing).
+    const near = met ?? [...opts].sort((a,b) => b.have/b.total - a.have/a.total || (a.total-a.have) - (b.total-b.have))[0];
+    return { ...g, opts, met, near };
+  });
+  const plain = M.filter(m => m.role === 'required' && !inGroup(m.id).length);
+  const units = plain.length + groups.length;
+  const done = plain.filter(m => has(m.id)).length + groups.filter(g => g.met).length;
+  const optional = M.filter(m => m.role === 'optional' && !inGroup(m.id).length);
+  const missing = new Set([...plain.filter(m => !has(m.id)).map(m => m.id),
+    ...groups.filter(g => !g.met).flatMap(g => g.near.members.filter(id => !has(id)))]);
+  return { groups, units, done, complete: units > 0 && done === units,
+    optional: [optional.filter(m => has(m.id)).length, optional.length], missing };
+}
+const chips = g => g.opts.map(o => `<span class="chip ${o === g.met ? 'met' : ''} ${!g.met && o === g.near ? 'near' : ''}">${o === g.met ? '✓ ' : ''}${o.label} ${o.have}/${o.total}</span>`).join('');
+function render() {
+  const lay = document.querySelector('[name=layout]:checked').value;
+  const owned = OWNED[document.querySelector('[name=case]:checked').value];
+  const r = evaluate(owned), has = id => owned.includes(id);
+  const pct = (r.done / r.units * 100).toFixed(1).replace('.0','') + '%';
+  const sumGroups = lay === 'B' ? `<div class="sum-groups s4">${r.groups.map(g => `<div class="sum-row"><span class="g-name">${g.name}</span>${g.met ? `<span class="done soft">✓ ${g.met.label}</span>` : chips(g)}</div>`).join('')}
+      <button class="small outline" style="justify-self:start;margin-top:4px">管理替代組（${r.groups.length}）</button></div>` : '';
+  const summary = `<section class="card"><div class="crumb">收藏套組 / 詭鎮奇談卡牌版 / 敦威治遺產</div>
+    <div class="title"><h2>敦威治遺產</h2>${r.complete ? '<span class="done">✓ 完整</span>' : ''}<span style="flex:1"></span><button class="small">編輯</button><button class="small" aria-label="更多">⋯</button></div>
+    <p class="meta">第 2 層・0 個子套組・${M.length} 個直屬成員</p>
+    <div class="tiles"><div class="tile t-req s4"><span>必要項目<wbr>已收藏</span><strong>${r.done} / ${r.units}</strong></div>
+      <div class="tile t-pre"><span>預購中</span><strong>0</strong></div><div class="tile t-wish"><span>願望清單</span><strong>0</strong></div></div>
+    <p class="line s4">含 ${r.groups.length} 個替代組，每組算 1 項・選購項目：已收藏 <strong>${r.optional[0]} / ${r.optional[1]}</strong>（不計入完成度）</p>
+    <div class="prog"><span>完成度（必要項目）</span><strong>${pct}</strong></div><progress class="${r.complete ? 'full' : ''}" value="${r.done}" max="${r.units}"></progress>
+    ${sumGroups}</section>`;
+  const block = lay === 'A' ? `<section class="card s4"><div class="head"><h3>替代組（${r.groups.length}）</h3><button class="small">＋ 替代組</button></div>
+    ${r.groups.map((g, i) => `<div class="group"><div class="g-head"><span class="g-name">${g.name}</span>
+        <span>${g.met ? `<span class="done soft">✓ 已滿足：${g.met.label}</span>` : '<span class="tag st-none">未滿足</span>'}</span></div>
+      <div class="g-opts">${chips(g)}</div>
+      <details class="g-detail"${i === 1 ? ' open' : ''}><summary>查看各方案成員・編輯</summary>
+        <div class="g-cols">${g.opts.map(o => `<div class="g-col"><h4><span>${o.label}</span><span class="muted">${o.have}/${o.total}</span></h4>
+          <ul>${o.members.map(id => `<li><span>${M.find(m => m.id === id).n.replace(/（.版）/,'')}</span><span class="tag ${has(id) ? 'st-owned' : 'st-none'}">${has(id) ? '已收藏' : '未收藏'}</span></li>`).join('')}</ul></div>`).join('')}</div>
+        <div style="display:flex;gap:6px;margin-top:6px"><button class="small">編輯</button><button class="small" style="color:#9b2c2c">刪除替代組</button></div>
+      </details></div>`).join('')}</section>` : '';
+  const filter = `<select data-filter><option value="">全部收藏狀態</option><option value="missing">還缺的必要項目</option><option>已收藏</option><option>未收藏</option></select>`;
+  const rows = M.map((m, i) => {
+    const tags = inGroup(m.id);
+    const tagHtml = tags.length ? tags.map(t => `<span class="alt s4">${t}</span>`).join('') : m.role === 'optional' ? '<span class="opt">選購</span>' : '';
+    const menu = i === 0 ? `<details class="menu" open><summary aria-label="成員操作">⋯</summary><ul><li>上移</li><li>下移</li>
+        <li class="off s4">設為選購<small>屬於替代組，角色不適用</small></li><li class="off s4">移到其他套組<small>請先從替代組方案移除</small></li><li class="off s4" style="color:#9b2c2c">從套組移除<small>請先從替代組方案移除</small></li></ul></details>`
+      : `<details class="menu"><summary aria-label="成員操作">⋯</summary></details>`;
+    return `<div class="row" data-id="${m.id}"><span><a href="#">${m.n}</a><small>BGG:0000${i + 1}</small></span>
+      <span class="ty">${m.ty} ${tagHtml}</span><span><span class="tag ${has(m.id) ? 'st-owned' : 'st-none'}">${has(m.id) ? '已收藏' : '未收藏'}</span></span>${menu}</div>`;
+  }).join('');
+  const members = `<section class="card"><div class="head"><h3>直屬成員（${M.length}）</h3><span style="display:flex;gap:6px;flex-wrap:wrap">${filter}<button class="small">＋ 成員</button></span></div>
+    <div class="row hd"><span>桌遊名稱</span><span>類型</span><span>狀態</span><span>操作</span></div>${rows}
+    <p class="muted" data-empty hidden>沒有還缺的必要項目。</p></section>`;
+  document.getElementById('page').innerHTML = summary + block + members;
+  const sel = document.querySelector('[data-filter]');
+  sel.addEventListener('change', () => {
+    let shown = 0;
+    document.querySelectorAll('.row[data-id]').forEach(row => { const ok = sel.value !== 'missing' || r.missing.has(row.dataset.id); row.hidden = !ok; if (ok) shown++; });
+    document.querySelector('[data-empty]').hidden = shown > 0;
+  });
+  const checks = which => M.filter(m => !m.role).map(m => `<label><input type="checkbox" ${GROUPS[1].options[which].members.includes(m.id) ? 'checked' : ''}> ${m.n}</label>`).join('');
+  document.getElementById('checks-old').innerHTML = checks(0);
+  document.getElementById('checks-new').innerHTML = checks(1);
+  document.getElementById('note').innerHTML = (lay === 'A'
+    ? `<strong>A 獨立「替代組」區塊</strong>：在直屬成員之前新增一張卡片。<ul>
+       <li>每組一張小卡：名稱、是否已滿足、各方案進度（最接近完成的方案加框，「還缺」篩選以它為準，Q433）。</li>
+       <li>展開可看各方案成員與收藏狀態，並在這裡編輯或刪除替代組（範例展開「劇本」）。</li>
+       <li>資訊完整、操作就在旁邊；畫面比 S3 多一整張卡片。</li></ul>`
+    : `<strong>B 併入摘要＋管理對話框</strong>：不新增卡片。<ul>
+       <li>摘要區完成度下方每組一行：已滿足顯示「✓ 方案」，未滿足列出各方案進度。</li>
+       <li>「管理替代組」按鈕開對話框，在裡面看成員、新增、編輯、刪除。</li>
+       <li>頁面較短；要看方案成員必須打開對話框。</li></ul>`)
+    + `<p style="margin:8px 0 0">兩案共用：「必要項目已收藏」改以單位計（每個替代組算 1，Q431）；成員類型旁標示所屬「替代組・方案」，可有多個（Q430），不再顯示「選購」標籤（Q432）；「⋯」選單中角色、移到其他套組、從套組移除停用並說明原因（Q432、Q436，範例展開第一列）。</p>`;
+}
+function apply() {
+  document.body.dataset.layout = document.querySelector('[name=layout]:checked').value;
+  document.body.dataset.width = document.querySelector('[name=width]:checked').value;
+  document.body.classList.toggle('nomark', !document.getElementById('mark').checked);
+  render();
+}
+document.querySelectorAll('.tools input').forEach(i => i.addEventListener('change', apply)); apply();
+</script>
+</body>
+</html>

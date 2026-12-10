@@ -113,9 +113,9 @@ test('S05 derives status, linked ID and count and deduplicates a subtree', async
         const [root, child] = await readCollectionSets(db, { archived: false });
         // 0034 makes existing members required, so completion equals the former owned/total figures.
         assert.deepEqual(root.subtree, { total: 4, owned: 1, preordered: 1, wishlist: 1,
-            required: 4, requiredOwned: 1, optional: 0, optionalOwned: 0, complete: false });
+            required: 4, requiredOwned: 1, optional: 0, optionalOwned: 0, alternatives: 0, alternativesMet: 0, complete: false });
         assert.deepEqual(root.direct, { total: 1, owned: 1, preordered: 0, wishlist: 0,
-            required: 1, requiredOwned: 1, optional: 0, optionalOwned: 0, complete: true });
+            required: 1, requiredOwned: 1, optional: 0, optionalOwned: 0, alternatives: 0, alternativesMet: 0, complete: true });
         assert.deepEqual(child.members.map(row => row.role), ['required', 'required', 'required', 'required']);
         assert.deepEqual(child.members.map(row => [row.status, row.collection_count, row.collection_id]), [
             ['owned', 2, 1], ['preordered', 1, 10], ['wishlist', 1, 11], ['not_owned', 0, null],
@@ -157,14 +157,14 @@ test('S3-02 completion counts required members owned now; optional apart; both s
         const [root, child, optionalOnly] = await readCollectionSets(db, { archived: false });
         // Q413/Q420: preordered, wishlist, sold and given away are all still missing.
         assert.deepEqual(root.direct, { total: 3, owned: 2, preordered: 1, wishlist: 0,
-            required: 2, requiredOwned: 1, optional: 1, optionalOwned: 1, complete: false });
+            required: 2, requiredOwned: 1, optional: 1, optionalOwned: 1, alternatives: 0, alternativesMet: 0, complete: false });
         assert.deepEqual(child.direct, { total: 5, owned: 1, preordered: 0, wishlist: 1,
-            required: 4, requiredOwned: 1, optional: 1, optionalOwned: 0, complete: false });
+            required: 4, requiredOwned: 1, optional: 1, optionalOwned: 0, alternatives: 0, alternativesMet: 0, complete: false });
         assert.deepEqual(root.subtree, { total: 7, owned: 2, preordered: 1, wishlist: 1,
-            required: 6, requiredOwned: 2, optional: 1, optionalOwned: 0, complete: false });
+            required: 6, requiredOwned: 2, optional: 1, optionalOwned: 0, alternatives: 0, alternativesMet: 0, complete: false });
         // Q415: no required members means no completion and never complete, even when everything is owned.
         assert.deepEqual(optionalOnly.subtree, { total: 1, owned: 1, preordered: 0, wishlist: 0,
-            required: 0, requiredOwned: 0, optional: 1, optionalOwned: 1, complete: false });
+            required: 0, requiredOwned: 0, optional: 1, optionalOwned: 1, alternatives: 0, alternativesMet: 0, complete: false });
         sqlite.exec(`UPDATE v2_collection_items SET acquisition_status = 'owned' WHERE id IN (10,11,12,13)`);
         const [doneRoot, doneChild] = await readCollectionSets(db, { archived: false });
         // The optional 910015 has no collection: it is still missing, yet both sets are complete.
@@ -224,6 +224,183 @@ test('S3-03/04 member_role: revision, update event, replay, conflicts, errors; m
         await write(other.id, 2, 'member_remove', { memberId: moved.id });
         await write(other.id, 3, 'member_add', { bggId });
         assert.deepEqual((await members(other.id)).map(member => member.role), ['required']);
+        for (const row of await rows()) {
+            assert.equal(sqlite.prepare('SELECT count(*) AS n FROM v2_collection_set_events WHERE set_id = ?').get(row.id)?.n, row.revision);
+        }
+    } finally { sqlite.close(); }
+});
+
+test('S4-02/03 alternatives: one unit each, any option satisfies, mixing, nearest option, missing filter, subtree', async () => {
+    const { db, sqlite } = await sleeveWorkflowFixture();
+    try {
+        // Members 1–3 are the old printing (both alternatives), 4 the new player cards, 5 the new campaign,
+        // 6 a plain required member, 7 an optional one; set 2 is a child with one required member (8).
+        sqlite.exec(`INSERT INTO v2_collection_sets(id,parent_set_id,depth,name) VALUES(1,NULL,1,'Cycle'),(2,1,2,'Child');
+            INSERT INTO v2_games(id,bgg_id,primary_name) SELECT 900+i, 940000+i, 'Game '||i FROM
+              (WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<8) SELECT i FROM n);
+            INSERT INTO v2_collection_items(id,game_id,display_name,acquisition_status,record_scope)
+              SELECT 900+i, 900+i, 'Item '||i, 'wishlist', 'production' FROM
+              (WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<8) SELECT i FROM n);
+            INSERT INTO v2_collection_management(collection_item_id) SELECT id FROM v2_collection_items WHERE id > 900;
+            INSERT INTO v2_collection_set_members(id,set_id,bgg_id,role,sort_order) VALUES
+              (101,1,940001,'optional',1),(102,1,940002,'required',2),(103,1,940003,'required',3),(104,1,940004,'required',4),
+              (105,1,940005,'required',5),(106,1,940006,'required',6),(107,1,940007,'optional',7),(108,2,940008,'required',1);
+            INSERT INTO v2_collection_set_alternatives(id,set_id,name,sort_order) VALUES(1,1,'Player cards',1),(2,1,'Campaign',2);
+            INSERT INTO v2_collection_set_alternative_options(id,alternative_id,label,sort_order) VALUES
+              (1,1,'Old',0),(2,1,'New',1),(3,2,'Old',0),(4,2,'New',1);
+            INSERT INTO v2_collection_set_option_members(option_id,member_id) VALUES
+              (1,101),(1,102),(1,103),(2,104),(3,101),(3,102),(3,103),(4,105);`);
+        const own = (...members: number[]) => sqlite.exec(`UPDATE v2_collection_items SET acquisition_status =
+            CASE WHEN id - 800 IN (${members.join(',') || 0}) THEN 'owned' ELSE 'wishlist' END WHERE id > 900`);
+        const read = async () => {
+            const [cycle, child] = await readCollectionSets(db, { archived: false });
+            const units = (c: typeof cycle.direct) => [c.required, c.requiredOwned, c.optional, c.optionalOwned, c.alternatives, c.alternativesMet, c.complete];
+            return { cycle, child, direct: units(cycle.direct), subtree: units(cycle.subtree),
+                missing: cycle.members.filter(member => member.missing_required).map(member => member.id),
+                alternatives: cycle.alternatives.map(a => [a.name, a.met, a.nearest, a.options.map(o => `${o.label} ${o.have}/${o.total}`)]) };
+        };
+
+        // Nothing owned. Q431: 1 plain required (106) + 2 alternatives = 3 units. Q432: 101's optional role is ignored.
+        // Q433: equal shares (0) pick the option with the fewest missing, so both follow the new printing.
+        let state = await read();
+        assert.deepEqual(state.direct, [3, 0, 1, 0, 2, 0, false]);
+        assert.deepEqual(state.alternatives, [['Player cards', null, 2, ['Old 0/3', 'New 0/1']], ['Campaign', null, 4, ['Old 0/3', 'New 0/1']]]);
+        assert.deepEqual(state.missing, [104, 105, 106]);
+        // Subtree adds the child's required member: 4 units.
+        assert.deepEqual(state.subtree, [4, 0, 1, 0, 2, 0, false]);
+        assert.deepEqual(state.child.alternatives, []);
+
+        // Mixed: new player cards + one old pack + the plain member. The campaign follows the old printing (1/3 > 0/1).
+        own(104, 101, 106);
+        state = await read();
+        assert.deepEqual(state.direct, [3, 2, 1, 0, 2, 1, false]);
+        assert.deepEqual(state.alternatives, [['Player cards', 2, 2, ['Old 1/3', 'New 1/1']], ['Campaign', null, 3, ['Old 1/3', 'New 0/1']]]);
+        assert.deepEqual(state.missing, [102, 103]);
+
+        // The whole old printing satisfies both alternatives (Q430); the optional 107 never matters (Q414).
+        own(101, 102, 103, 106);
+        state = await read();
+        assert.deepEqual(state.direct, [3, 3, 1, 0, 2, 2, true]);
+        assert.deepEqual(state.missing, []);
+        assert.equal(state.subtree.at(-1), false, 'the child member is still missing');
+        own(101, 102, 103, 106, 108);
+        assert.equal((await read()).subtree.at(-1), true);
+
+        // The whole new printing too; preordered still counts as missing (Q413).
+        own(104, 105, 106, 108);
+        assert.deepEqual((await read()).direct, [3, 3, 1, 0, 2, 2, true]);
+        sqlite.exec(`UPDATE v2_collection_items SET acquisition_status = 'preordered' WHERE id = 905`);
+        state = await read();
+        assert.deepEqual(state.direct, [3, 2, 1, 0, 2, 1, false]);
+        assert.deepEqual(state.missing, [105]);
+
+        // A deleted alternative stops counting; its members are plain members again with their S3 roles.
+        sqlite.exec(`UPDATE v2_collection_set_alternatives SET archived_at = 'deleted' WHERE id = 2`);
+        state = await read();
+        // 105 (preordered) and 106 required plus the remaining unit (satisfied by 104); 107 optional.
+        assert.deepEqual(state.direct, [3, 2, 1, 0, 1, 1, false]);
+        assert.deepEqual(state.alternatives.map(a => a[0]), ['Player cards']);
+        sqlite.exec(`UPDATE v2_collection_set_alternatives SET archived_at = 'deleted' WHERE id = 1`);
+        // Without alternatives the S3 result returns exactly.
+        // 102–106 required (104 and 106 owned), 101 and 107 optional.
+        assert.deepEqual((await read()).direct, [5, 2, 2, 0, 0, 0, false]);
+    } finally { sqlite.close(); }
+});
+
+test('S4-04/05 alternative_save and alternative_delete: validation, revision, update event, replay, member guard, archive', async () => {
+    const { db, sqlite } = await sleeveWorkflowFixture();
+    try {
+        const ids = [910201, 910202, 910203, 910204, 910205];
+        for (const id of ids) sqlite.prepare("INSERT INTO bgg_games(bgg_id,name,last_success_at,cache_json) VALUES(?,'S4','2026-12-10',?)").run(id, cache(id));
+        const write = (id: number | null, revision: number, action: string, fields = {}, key: string = crypto.randomUUID()) =>
+            writeCollectionSet(db, id, 'fixture', key, { action, revision, ...fields });
+        const set = await write(null, 0, 'create', { name: 'Cycle' });
+        const other = await write(null, 0, 'create', { name: 'Other' });
+        for (const [index, bggId] of ids.slice(0, 4).entries()) await write(set.id, index + 1, 'member_add', { bggId });
+        await write(other.id, 1, 'member_add', { bggId: ids[4] });
+        const rows = () => readCollectionSets(db, { archived: true });
+        const data = async (setId = set.id) => (await rows()).find(row => row.id === setId)!;
+        const [m1, m2, m3, m4] = (await data()).members.map(member => member.id);
+        const [foreign] = (await data(other.id)).members.map(member => member.id);
+        const options = [{ label: 'Old', memberIds: [m1, m2] }, { label: 'New', memberIds: [m3] }];
+        const save = (revision: number, fields: Record<string, unknown>, key?: string) => write(set.id, revision, 'alternative_save', fields, key);
+
+        // Validation (400) and membership (409) errors leave no event.
+        for (const invalid of [[options[0]], Array(7).fill(0).map((_, i) => ({ label: 'L' + i, memberIds: [m1] })),
+            [options[0], { label: 'Old', memberIds: [m3] }], [options[0], { label: 'New', memberIds: [] }],
+            [options[0], { label: 'New', memberIds: [m3, m3] }], [options[0], { label: 'New', memberIds: [m3], extra: 1 }],
+            [options[0], { label: 'New', memberIds: Array(31).fill(0).map((_, i) => i + 1) }], 'options']) {
+            await assert.rejects(save(5, { name: 'Cards', options: invalid }), code('INVALID_ALTERNATIVE', 400));
+        }
+        await assert.rejects(save(5, { name: '  ', options }), code('INVALID_TEXT', 400));
+        await assert.rejects(save(5, { name: 'x'.repeat(41), options }), code('INVALID_TEXT', 400));
+        await assert.rejects(save(5, { name: 'Cards', options: [options[0], { label: 'x'.repeat(21), memberIds: [m3] }] }), code('INVALID_TEXT', 400));
+        await assert.rejects(save(5, { name: 'Cards', options: [options[0], { label: 'New', memberIds: [foreign] }] }), code('SET_MEMBER_INVALID'));
+        await assert.rejects(save(5, { name: 'Cards', options, alternativeId: 999 }), code('ALTERNATIVE_NOT_FOUND', 404));
+        await assert.rejects(save(4, { name: 'Cards', options }), code('REVISION_CONFLICT'));
+        await assert.rejects(save(5, { name: 'Cards', options, memberId: m1 }), code('UNKNOWN_FIELD', 400));
+        assert.equal(sqlite.prepare('SELECT count(*) AS n FROM v2_collection_set_events WHERE set_id = ?').get(set.id)?.n, 5);
+
+        // Create: Q434 records the existing 'update' operation with the content in result_json.
+        const created = { id: set.id, revision: 6, alternative: { id: null, op: 'create', name: 'Cards', options } };
+        assert.deepEqual(await save(5, { name: ' Cards ', options }, 'alt-create'), created);
+        assert.deepEqual(await save(5, { name: ' Cards ', options }, 'alt-create'), { ...created, replayed: true });
+        await assert.rejects(save(5, { name: 'Other', options }, 'alt-create'), code('IDEMPOTENCY_CONFLICT'));
+        const event = sqlite.prepare('SELECT operation, result_json FROM v2_collection_set_events WHERE set_id = ? AND revision = 6')
+            .get(set.id) as { operation: string; result_json: string };
+        assert.deepEqual([event.operation, JSON.parse(event.result_json)], ['update', created]);
+        let [alternative] = (await data()).alternatives;
+        assert.deepEqual([alternative.name, alternative.options.map(o => [o.label, o.memberIds])], ['Cards', [['Old', [m1, m2]], ['New', [m3]]]]);
+
+        // A second alternative may reuse members (Q430).
+        await save(6, { name: 'Campaign', options: [{ label: 'Old', memberIds: [m1, m2] }, { label: 'New', memberIds: [m4] }] });
+        assert.deepEqual((await data()).alternatives.map(a => a.name), ['Cards', 'Campaign']);
+
+        // Update replaces the options and keeps the alternative id.
+        const changed = [{ label: 'First', memberIds: [m1] }, { label: 'Revised', memberIds: [m2, m3] }, { label: 'Third', memberIds: [m4] }];
+        assert.deepEqual(await save(7, { alternativeId: alternative.id, name: 'Player cards', options: changed }),
+            { id: set.id, revision: 8, alternative: { id: alternative.id, op: 'update', name: 'Player cards', options: changed } });
+        [alternative] = (await data()).alternatives;
+        assert.deepEqual([alternative.name, alternative.options.map(o => [o.label, o.memberIds])],
+            ['Player cards', changed.map(o => [o.label, o.memberIds])]);
+        assert.equal(sqlite.prepare('SELECT count(*) AS n FROM v2_collection_set_alternative_options').get()?.n, 5);
+
+        // Q436: removing or moving an option member is refused; others are free.
+        await assert.rejects(write(set.id, 8, 'member_remove', { memberId: m1 }), code('SET_MEMBER_IN_ALTERNATIVE'));
+        await assert.rejects(write(set.id, 8, 'member_move', { memberId: m4, targetId: other.id, targetRevision: 2 }), code('SET_MEMBER_IN_ALTERNATIVE'));
+        // The trigger repeats the guard inside the batch when the pre-check is bypassed by a concurrent save.
+        const batch = db.batch.bind(db);
+        const [extraOption] = sqlite.prepare('SELECT id FROM v2_collection_set_alternative_options ORDER BY id DESC LIMIT 1').all() as { id: number }[];
+        sqlite.exec(`INSERT INTO bgg_games(bgg_id,name,last_success_at,cache_json) VALUES(910206,'S4','2026-12-10','${cache(910206)}')`);
+        await write(set.id, 8, 'member_add', { bggId: 910206 });
+        const [, , , , m5] = (await data()).members.map(member => member.id);
+        db.batch = <T>(statements: D1PreparedStatement[]) => {
+            sqlite.prepare('INSERT INTO v2_collection_set_option_members(option_id, member_id) VALUES (?, ?)').run(extraOption.id, m5);
+            return batch<T>(statements);
+        };
+        try { await assert.rejects(write(set.id, 9, 'member_remove', { memberId: m5 }), code('SET_MEMBER_IN_ALTERNATIVE')); }
+        finally { db.batch = batch; }
+        sqlite.prepare('DELETE FROM v2_collection_set_option_members WHERE member_id = ?').run(m5);
+        await write(set.id, 9, 'member_remove', { memberId: m5 });
+
+        // Delete marks the alternative; the members it held are free again.
+        const campaign = (await data()).alternatives[1];
+        assert.deepEqual(await write(set.id, 10, 'alternative_delete', { alternativeId: campaign.id }),
+            { id: set.id, revision: 11, alternative: { id: campaign.id, op: 'delete' } });
+        await assert.rejects(write(set.id, 11, 'alternative_delete', { alternativeId: campaign.id }), code('ALTERNATIVE_NOT_FOUND', 404));
+        await assert.rejects(write(other.id, 2, 'alternative_delete', { alternativeId: alternative.id }), code('ALTERNATIVE_NOT_FOUND', 404));
+        await assert.rejects(write(set.id, 11, 'alternative_delete', {}), code('INVALID_ID', 400));
+        assert.deepEqual((await data()).alternatives.map(a => a.id), [alternative.id]);
+        assert.equal(sqlite.prepare('SELECT archived_at IS NOT NULL AS gone FROM v2_collection_set_alternatives WHERE id = ?').get(campaign.id)?.gone, 1);
+
+        // Archiving the set takes the option members with it; restore brings the alternative back unchanged.
+        await write(set.id, 11, 'archive');
+        await assert.rejects(save(12, { name: 'Late', options }), code('SET_ARCHIVED'));
+        const archived = await data();
+        assert.deepEqual(archived.alternatives.map(a => a.options.map(o => o.memberIds)), [changed.map(o => o.memberIds)]);
+        await write(set.id, 12, 'restore');
+        assert.deepEqual((await data()).alternatives, archived.alternatives);
+        await assert.rejects(write(set.id, 13, 'member_remove', { memberId: m2 }), code('SET_MEMBER_IN_ALTERNATIVE'));
         for (const row of await rows()) {
             assert.equal(sqlite.prepare('SELECT count(*) AS n FROM v2_collection_set_events WHERE set_id = ?').get(row.id)?.n, row.revision);
         }
@@ -366,6 +543,14 @@ test('S06 API Access, same origin, conflicts, and a redacted 503', async () => {
             { success: false, error: { code: 'INVALID_ACTION' } });
         assert.deepEqual(await (await handleCollectionSetsRequest(request(requestBase + '/1/members', token, undefined, 'POST', roleBody), bindings)).json(),
             { success: false, error: { code: 'INVALID_ACTION' } });
+        // S4: alternative actions are accepted on the set PATCH only.
+        const alternativeBody = { action: 'alternative_delete', revision: 1, alternativeId: 1 };
+        assert.deepEqual(await (await handleCollectionSetsRequest(request(requestBase + '/1/members', token, undefined, 'PATCH', alternativeBody), bindings)).json(),
+            { success: false, error: { code: 'INVALID_ACTION' } });
+        const alternativeRequest = request(requestBase + '/1', token, undefined, 'PATCH', alternativeBody);
+        alternativeRequest.headers.set('Idempotency-Key', 'api-alternative');
+        assert.deepEqual(await (await handleCollectionSetsRequest(alternativeRequest, bindings)).json(),
+            { success: false, error: { code: 'ALTERNATIVE_NOT_FOUND' } });
         const roleRequest = request(requestBase + '/1/members', token, undefined, 'PATCH', roleBody);
         roleRequest.headers.set('Idempotency-Key', 'api-role');
         assert.deepEqual(await (await handleCollectionSetsRequest(roleRequest, bindings)).json(),
@@ -404,6 +589,12 @@ test('S09/S2-06 measures the actual GET for 50 sets, 500 members, 300 collection
                 SELECT 1+(i-1)%60,i,100,'manual' FROM n`),
             db.prepare(`${range(300)} INSERT INTO v2_purchase_allocations(purchase_order_id,owned_copy_id,allocated_minor,allocation_method)
                 SELECT 1+(i-1)%60,i,50,'weighted' FROM n`),
+            // SET-S4: one alternative per set, two options of three direct members each (300 option members).
+            db.prepare(`${range(50)} INSERT INTO v2_collection_set_alternatives(id,set_id,name) SELECT i,i,'Alternative '||i FROM n`),
+            db.prepare(`${range(100)} INSERT INTO v2_collection_set_alternative_options(id,alternative_id,label,sort_order)
+                SELECT i,(i+1)/2,'Option '||i,i FROM n`),
+            db.prepare(`${range(300)} INSERT INTO v2_collection_set_option_members(option_id,member_id)
+                SELECT (i+2)/3, ((i+2)/3-1)/2*10 + ((i+2)/3-1)%2*3 + (i-1)%3 + 1 FROM n`),
         ]);
         const counts: number[] = [];
         const measured = {
@@ -421,7 +612,10 @@ test('S09/S2-06 measures the actual GET for 50 sets, 500 members, 300 collection
         assert.equal(data.length, 50);
         assert.equal(data.reduce((sum, row) => sum + row.direct.total, 0), 500);
         assert.equal(data.reduce((sum, row) => sum + row.direct.owned, 0), 300);
-        assert.equal(counts.length, 3);
+        // SET-S4: one more statement in the same batch for alternatives, options and option members.
+        assert.equal(counts.length, 4);
+        assert.equal(data.reduce((sum, row) => sum + row.alternatives.length, 0), 50);
+        assert.equal(data.reduce((sum, row) => sum + row.direct.required, 0), 50 * (10 - 6) + 50);
         assert.deepEqual(data.reduce((sum, row) => sum + (row.directSpending.costs[0]?.amount ?? 0), 0), 300 * 150);
         assert.ok(counts.every(Number.isSafeInteger));
         const total = counts.reduce((sum, count) => sum + count, 0);
