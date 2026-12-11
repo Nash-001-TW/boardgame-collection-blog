@@ -58,6 +58,8 @@ function connect(root: HTMLElement) {
 
   function errorMessage(code: string, relation: boolean) {
     switch (code) {
+      case 'INVALID_BGG_IGNORE': return t('請填寫忽略原因（最多 500 字）。', 'Enter a reason to ignore (max 500 characters).');
+      case 'BGG_IGNORE_STATE_CHANGED': return t('這筆的同步狀態已變更，請重新整理後再試。', 'The sync state changed. Refresh and try again.');
       case 'BGG_SYNC_BUSY': return t('另一同步正在執行或冷卻中，請稍後重試。', 'A sync is active or cooling down. Retry shortly.');
       case 'BGG_AUTH_UNAVAILABLE': return t('伺服器尚未設定 BGG 認證。', 'BGG server authentication is not configured.');
       case 'RELATION_GAME_BLOCKED': return t('遊戲層不可建立。','The game relation is blocked.');
@@ -115,7 +117,9 @@ function connect(root: HTMLElement) {
       const message = result.data?.results?.map(item =>
         'BGG ' + item.bggId + ' · ' + (item.status === 'success' ? t('成功', 'Succeeded') : t('失敗', 'Failed')) +
         (item.code ? ' · ' + item.code : '')).join(' / ') ??
-        (body.action === 'add-game' ? t('已補建遊戲關聯','Game relation added.') :
+        (body.action === 'ignore' ? t('已註記忽略。', 'Marked as ignored.') :
+          body.action === 'unignore' ? t('已取消忽略。', 'No longer ignored.') :
+          body.action === 'add-game' ? t('已補建遊戲關聯','Game relation added.') :
           body.action === 'save-with-game' ? (result.data?.game?.state === 'existing'
             ? t('已建立收藏組合；遊戲關聯原本就存在','Collection combination created. The game relation already existed.')
             : t('已建立收藏組合與遊戲關聯','Collection combination and game relation created.')) :
@@ -420,6 +424,10 @@ function connect(root: HTMLElement) {
     event.preventDefault();
     const data = new FormData(form);
     const action = form.dataset.bggAction;
+    if (action === 'ignore') {
+      void send({action: 'ignore', bggId: Number(form.dataset.bggId), reason: String(data.get('reason') ?? '')}, 'ignore:' + form.dataset.bggId);
+      return;
+    }
     if (action === 'sync') {
       void send({action: 'sync', ids: String(data.get('ids')).split(',').map(value => Number(value.trim()))}, 'sync');
       return;
@@ -448,9 +456,11 @@ function connect(root: HTMLElement) {
     if (!(element instanceof Element)) return;
     const opener = element.closest<HTMLElement>('[data-relation-open]');
     const single = element.closest<HTMLElement>('[data-sync-id]');
+    const unignore = element.closest<HTMLElement>('[data-bgg-unignore]');
     const suggestion = element.closest<HTMLElement>('[data-suggestion-target]');
     const refresh = element.closest<HTMLButtonElement>('[data-cross-refresh]');
-    if (opener) openDialog(opener);
+    if (unignore) void send({action: 'unignore', bggId: Number(unignore.dataset.bggUnignore)}, 'unignore:' + unignore.dataset.bggUnignore);
+    else if (opener) openDialog(opener);
     else if (refresh?.form && !busy) {
       const error = refresh.form.querySelector<HTMLElement>('[data-relation-error]')!;
       error.hidden = true;

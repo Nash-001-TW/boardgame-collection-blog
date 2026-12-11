@@ -147,11 +147,12 @@ export async function readAdminDashboardSummary(db: D1Database | undefined) {
                     ON m.target_id = g.id AND m.target_table = 'v2_games' AND m.legacy_table = 'bgg_games') AS bgg,
                    (SELECT COUNT(*) FROM notbgg_games) AS notbgg`)),
         // Match the BGG failed filter, which treats an interrupted sync as currently failed.
+        // BGG-IGNORE (amends UI-D6): failures an admin marked as ignored are not counted.
         readSection('bgg-sync', db, db => counts<{ failed: number }>(db, `
             SELECT COUNT(*) AS failed FROM bgg_games
-            WHERE sync_status = 'failed' OR (sync_status = 'syncing' AND NOT EXISTS (
+            WHERE ignored_at IS NULL AND (sync_status = 'failed' OR (sync_status = 'syncing' AND NOT EXISTS (
                 SELECT 1 FROM v2_bgg_sync_gate WHERE owner = bgg_games.sync_owner AND lease_until >= unixepoch('now') * 1000
-            ))`)),
+            )))`)),
         readSection('purchases', db, readPurchases),
     ]);
     return { collection, sleeves, sources, sync, purchases };

@@ -355,3 +355,4 @@
 | 2026-12-10 | RB-AUTH | #50 授權本機實作 `RB-20261210-01`（[規劃 §5](docs/home-read-budget-plan-20261210.md)）；不含 Migration、正式資料讀寫、提交、推送、部署 | 使用者 | Claude Code 對話「授權本機實作」 | 已授權 |
 | 2026-12-10 | RB-COMMIT | #50 使用者確認 `RB-20261210-01` 截圖（docs/RB-screenshots/），授權在 main 本機提交；不含推送、部署 | 使用者 | Claude Code 對話「截圖可以，提交」 | 已授權 |
 | 2026-12-10 | RB-DEPLOY | #50 授權推送 main（自動部署）`RB-20261210-01`、內建瀏覽器驗收，並依 RB-Q458 對正式 D1 唯讀量測首頁一次（約 25 句） | 使用者 | Claude Code 對話「推送並量測」 | 已授權 |
+| 2026-12-11 | BGG-IGNORE | BGG 同步失敗可由管理者註記「忽略」（必填原因，記錄時間與人；可取消；之後同步成功自動解除，重試失敗維持忽略）。同步紀錄（狀態、錯誤碼、嘗試時間）照舊保留。**修改** UI-D6：首頁「BGG 同步失敗」不計已忽略的筆數；BGG 同步頁「同步失敗／中斷」篩選也排除，另增「已忽略的失敗」篩選。需 Migration `0036_bgg_sync_ignore.sql`（`bgg_games` 加 `ignored_at`、`ignored_by`、`ignored_reason`） | 使用者 | Claude Code 對話「照建議做」（起因：BGG 241734 為同遊戲其他版本，同步失敗 BGG_XML_INVALID） | 已採納 |

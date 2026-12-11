@@ -553,7 +553,7 @@ test('D21 legacy sync input, exact SQL and bindings, result and conflict',async 
   {sql:`UPDATE v2_bgg_sync_gate SET owner=?,lease_until=unixepoch('now')*1000+120000
  WHERE id=1 AND lease_until<unixepoch('now')*1000 AND next_allowed<=unixepoch('now')*1000 RETURNING id`,args:[owner]},
   started(900001),
-  {sql:`UPDATE bgg_games SET name=?,game_type=?,is_expansion=?,cache_json=?,last_success_at=CURRENT_TIMESTAMP,last_error_code=NULL,sync_status='success',updated_at=CURRENT_TIMESTAMP
+  {sql:`UPDATE bgg_games SET name=?,game_type=?,is_expansion=?,cache_json=?,last_success_at=CURRENT_TIMESTAMP,last_error_code=NULL,sync_status='success',ignored_at=NULL,ignored_by=NULL,ignored_reason=NULL,updated_at=CURRENT_TIMESTAMP
     WHERE bgg_id=? AND EXISTS(SELECT 1 FROM v2_bgg_sync_gate WHERE owner=? AND lease_until>=unixepoch('now')*1000) RETURNING bgg_id`,
    args:[game.name,game.gameType,Number(game.isExpansion),JSON.stringify(game),900001,owner]},
   started(900002),

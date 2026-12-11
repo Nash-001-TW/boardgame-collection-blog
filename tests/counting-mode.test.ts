@@ -156,7 +156,9 @@ test('B05 API validation, revision conflict, archive rejection and mode changes'
 });
 
 test('B06 type-changing relink and successful BGG sync preserve counting mode', async t => {
- const {db,writer}=fixture(t);
+ const {sqlite,db,writer}=fixture(t);
+ // A successful sync also clears the BGG-IGNORE mark, so it needs the 0036 columns.
+ sqlite.exec(readFileSync('migrations/0036_bgg_sync_ignore.sql','utf8'));
  const {collectionId}=await writer.create(bgg(0),data,{...context,idempotencyKey:'relink-create'});
  await writer.relink(collectionId,bgg(1),{...context,idempotencyKey:'relink-mode',revision:1,
   renameToGame:false,confirmTypeChange:true});

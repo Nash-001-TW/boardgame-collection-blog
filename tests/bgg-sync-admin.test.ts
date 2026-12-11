@@ -65,6 +65,24 @@ test('BGG mock synchronization and separate relation graphs',async t=>{
   assert.equal((await handleBggAdminRequest(req({action:'sync',ids:[900004]},'cooldown-sync-001'),bindings,dependencies)).status,409);
   f.sqlite.exec("UPDATE bgg_games SET sync_status='syncing',sync_owner='expired' WHERE bgg_id=900001");const list=await readBggSync(f.db,new URLSearchParams({q:'900001'}));assert.equal(list.rows[0].last_error_code,'BGG_INTERRUPTED');
  });
+ await t.test('BGG-IGNORE marks a failed sync ignored with a reason, filters it, and a success clears it',async()=>{
+  f.sqlite.exec("UPDATE bgg_games SET sync_status='failed',sync_owner=NULL,last_error_code='BGG_XML_INVALID' WHERE bgg_id=900001");
+  const ignored=()=>f.sqlite.prepare('SELECT ignored_at,ignored_by,ignored_reason,sync_status,last_error_code FROM bgg_games WHERE bgg_id=900001').get()!;
+  for(const body of [{action:'ignore',bggId:900001},{action:'ignore',bggId:900001,reason:'  '},{action:'ignore',bggId:900001,reason:'x'.repeat(501)},{action:'ignore',bggId:900001,reason:'ok',extra:1},{action:'unignore',bggId:900001,reason:'x'},{action:'ignore',bggId:0,reason:'ok'}])
+   assert.equal((await send(body)).status,400);
+  assert.equal((await send({action:'ignore',bggId:900002,reason:'Not failed'})).status,409);
+  assert.equal((await send({action:'ignore',bggId:900001,reason:' Other version '})).status,201);
+  assert.equal((await send({action:'ignore',bggId:900001,reason:'Other version'})).status,200);
+  const row=ignored();assert.ok(row.ignored_at);assert.ok(row.ignored_by);assert.equal(row.ignored_reason,'Other version');
+  assert.equal(row.sync_status,'failed');assert.equal(row.last_error_code,'BGG_XML_INVALID');
+  const ids=async(state:string)=>(await readBggSync(f.db,new URLSearchParams({state,q:'900001'}))).rows.map(r=>Number(r.bgg_id));
+  assert.ok(!(await ids('failed')).includes(900001));assert.ok((await ids('ignored')).includes(900001));assert.ok((await ids('all')).includes(900001));
+  assert.equal((await send({action:'unignore',bggId:900001})).status,201);assert.equal(ignored().ignored_at,null);
+  assert.equal((await send({action:'unignore',bggId:900001})).status,200);assert.ok((await ids('failed')).includes(900001));
+  assert.equal((await send({action:'ignore',bggId:900001,reason:'Other version'})).status,201);
+  mode='success';assert.equal((await send({action:'sync',ids:[900001]})).status,201);
+  const after=ignored();assert.equal(after.ignored_at,null);assert.equal(after.ignored_reason,null);assert.equal(after.sync_status,'success');
+ });
  let relationId=0;
  await t.test('game relations create/edit, role direction, symmetry duplicates and pending status',async()=>{
   assert.equal((await send(relation('game',401,402))).status,400);assert.equal((await send(relation('game',401,401,'other'))).status,400);assert.equal((await send(relation('game',401,999,'other'))).status,400);

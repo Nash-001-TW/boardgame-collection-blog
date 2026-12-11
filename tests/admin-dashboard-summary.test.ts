@@ -97,6 +97,11 @@ test('BGG counts current failures regardless of date and matches the interrupted
             (6,'Recovered','success',NULL,'OLD_FAILURE');
     `);
     assert.deepEqual({ ...(await readAdminDashboardSummary(fixture.db)).sync }, { failed: 2 });
+    // BGG-IGNORE (amends UI-D6): failures marked as ignored, failed or interrupted, are not counted.
+    fixture.sqlite.exec(`INSERT INTO bgg_games(bgg_id,name,sync_status,last_error_code,ignored_at,ignored_by,ignored_reason)
+        VALUES (7,'Ignored','failed','BGG_XML_INVALID','2026-12-11','admin','Other version');
+        UPDATE bgg_games SET ignored_at='2026-12-11',ignored_by='admin',ignored_reason='Other version' WHERE bgg_id=4;`);
+    assert.deepEqual({ ...(await readAdminDashboardSummary(fixture.db)).sync }, { failed: 1 });
 });
 
 test('R10 separates currency, archive, statuses and positive balances, preserving valid zero allocations', async t => {
