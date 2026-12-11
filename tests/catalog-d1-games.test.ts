@@ -134,6 +134,15 @@ test('synced BGG catalog in disposable D1 with all migrations', async t => {
             action: 'primary', linkId: confirmed.link!.id, primarySource: 'bgg' }, 'fixture')).link?.primary_source, 'bgg');
     });
 
+    await t.test('raw BGG entities in synced names are decoded for admin search and matched by typed apostrophes', async () => {
+        const rawId = 980999;
+        await insert(rawId, cache(rawId, 'Entity fixture: Widow&#039;s Walk &amp; Co', 'boardgameexpansion'));
+        const expected = [{ ref: ref(rawId), name: "Entity fixture: Widow's Walk & Co", type: 'boardgameexpansion', synced: true }];
+        assert.deepEqual(await catalog.search("widow's walk & co"), expected);
+        assert.deepEqual(await catalog.search('BGG:' + rawId), expected);
+        await db.prepare('DELETE FROM bgg_games WHERE bgg_id=?').bind(rawId).run();
+    });
+
     await t.test('D1 catalog read failures return 503 through existing API handlers', async () => {
         const auth = await accessFixture();
         try {

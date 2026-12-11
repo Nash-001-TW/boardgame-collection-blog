@@ -3,6 +3,7 @@ import {parseBggGameXml} from './bgg-parser';
 import {XMLValidator} from 'fast-xml-parser';
 import {HttpError} from './notbgg-admin-api';
 import {getGames} from './games';
+import {decodeGameName} from './game-name';
 
 export function bggId(value:unknown):number{if(typeof value!=='number'||!Number.isSafeInteger(value)||value<1||value>2_147_483_647)throw new HttpError(400,'INVALID_BGG_ID');return value;}
 async function hash(value:unknown){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value))))].map(n=>n.toString(16).padStart(2,'0')).join('');}
@@ -64,9 +65,9 @@ export async function readBggSync(db:D1Database,params:URLSearchParams){
  last_attempt_at,last_success_at,CASE WHEN sync_status='syncing' AND NOT EXISTS(SELECT 1 FROM v2_bgg_sync_gate WHERE owner=bgg_games.sync_owner AND lease_until>=unixepoch('now')*1000) THEN 'BGG_INTERRUPTED' ELSE last_error_code END last_error_code FROM bgg_games`).all<Record<string,unknown>>();
  if(!result.success)throw new HttpError(503,'DATABASE_UNAVAILABLE');
  const staticGames=getGames();
- const evidence=(game:ReturnType<typeof parseBggGameXml>|undefined)=>game?(['expansions','implementations','compilations']as const).flatMap(kind=>(game[kind]??[]).filter(link=>Number.isSafeInteger(link.id)&&link.id>0).map(link=>({id:link.id,name:link.name,kind,inbound:link.inbound??null}))):[];
- const rows=new Map<number,Record<string,unknown>>(result.results.map(r=>{const{cache_json,...safe}=r;let game;try{game=cache_json?JSON.parse(String(cache_json)):staticGames.find(g=>g.bggId===r.bgg_id)?.bgg;}catch{throw new HttpError(503,'DATABASE_UNAVAILABLE');}return [Number(r.bgg_id),{...safe,evidence:evidence(game)}];}));
- for(const game of staticGames)if(game.bgg&&!rows.has(game.bggId))rows.set(game.bggId,{bgg_id:game.bggId,name:game.bgg.name,sync_status:'unknown',last_success_at:null,last_attempt_at:null,last_error_code:null,evidence:evidence(game.bgg)});
+ const evidence=(game:ReturnType<typeof parseBggGameXml>|undefined)=>game?(['expansions','implementations','compilations']as const).flatMap(kind=>(game[kind]??[]).filter(link=>Number.isSafeInteger(link.id)&&link.id>0).map(link=>({id:link.id,name:decodeGameName(String(link.name??'')),kind,inbound:link.inbound??null}))):[];
+ const rows=new Map<number,Record<string,unknown>>(result.results.map(r=>{const{cache_json,...safe}=r;let game;try{game=cache_json?JSON.parse(String(cache_json)):staticGames.find(g=>g.bggId===r.bgg_id)?.bgg;}catch{throw new HttpError(503,'DATABASE_UNAVAILABLE');}return [Number(r.bgg_id),{...safe,name:decodeGameName(String(r.name??'')),evidence:evidence(game)}];}));
+ for(const game of staticGames)if(game.bgg&&!rows.has(game.bggId))rows.set(game.bggId,{bgg_id:game.bggId,name:decodeGameName(game.bgg.name),sync_status:'unknown',last_success_at:null,last_attempt_at:null,last_error_code:null,evidence:evidence(game.bgg)});
  const filtered=[...rows.values()].filter(row=>Number(row.bgg_id)>after&&(state==='all'||row.sync_status===state)&&(String(row.bgg_id)===q||String(row.name).toLowerCase().includes(q.toLowerCase()))).sort((a,b)=>Number(a.bgg_id)-Number(b.bgg_id));
  return {rows:filtered.slice(0,20),nextCursor:filtered.length>20?Number(filtered[19].bgg_id):null};
 }

@@ -33,12 +33,18 @@ export async function readSyncedBggGame(db: D1Database, id: number) {
     return row ? gameFromCache(row) : null;
 }
 
+// BGG names are stored raw (e.g. "Widow&#039;s Walk") and decoded only for display, so a typed
+// apostrophe must also match the common single-pass entities. &amp; goes last to keep one pass.
+const decodedNameSql = `replace(replace(replace(replace(replace(lower(json_extract(cache_json, '$.name')),
+    '&#039;', ''''), '&quot;', '"'), '&lt;', '<'), '&gt;', '>'), '&amp;', '&')`;
+
 export async function searchSyncedBggGames(db: D1Database, keyword: string) {
     const { results } = await readCache(() => db.prepare(`SELECT bgg_id, cache_json FROM bgg_games
         WHERE CASE WHEN ${eligibleCache} THEN
             ? = 'bgg:' || bgg_id OR ? = '#' || bgg_id
             OR instr(lower(json_extract(cache_json, '$.name')), ?) > 0
+            OR instr(${decodedNameSql}, ?) > 0
         ELSE 0 END
-        ORDER BY bgg_id LIMIT 20`).bind(keyword, keyword, keyword).all<CacheRow>());
+        ORDER BY bgg_id LIMIT 20`).bind(keyword, keyword, keyword, keyword).all<CacheRow>());
     return results.map(gameFromCache);
 }
