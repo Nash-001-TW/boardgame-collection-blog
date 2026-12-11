@@ -24,10 +24,19 @@ export async function endpoints(db:D1Database,domain:unknown,source:number,targe
  const a=result.results.find(r=>r.id===source),b=result.results.find(r=>r.id===target);
  if(!a||!b||a.archived_at||b.archived_at||a.game_archived||b.game_archived||domain==='game'&&[a,b].some(r=>!r.bgg_id&&!r.seq)||domain==='collection'&&a.record_scope!==b.record_scope)throw new HttpError(400,'INVALID_RELATION_REFERENCE');
  const type=(r:Record<string,unknown>)=>domain==='collection'&&r.item_type!=='unknown'?String(r.item_type):r.notbgg_type==='boardgameaccessory'?'accessory':effectiveType(r);
- return {a,b,sourceType:type(a),targetType:type(b)};
+ return {a,b,sourceType:type(a),targetType:type(b),targetBundleIsBase:domain==='collection'&&bundleIsBase(b)};
 }
-export function isRelationDirectionAllowed(type:string,sourceType:string,targetType:string){
- return !(['requires_base','expansion_of'].includes(type)&&(sourceType!=='expansion'||!['base','standalone'].includes(targetType))
+// REL-BUNDLE-BASE (2026-12-11): a bundle collection whose BGG game is a base game (boardgame), e.g. a deluxe
+// box that contains the base game, may be the target of expansion → required base. The synced D1 cache wins,
+// then the static BGG data; anything else (NotBGG, unknown or non-boardgame types) stays blocked.
+function bundleIsBase(r:Record<string,unknown>){
+ if(r.item_type!=='bundle'||typeof r.bgg_id!=='number')return false;
+ let gameType:unknown;
+ try{gameType=r.cache_json?JSON.parse(String(r.cache_json))?.gameType:undefined;}catch{gameType=undefined;}
+ return (gameType??getGames().find(g=>g.bggId===r.bgg_id)?.bgg?.gameType)==='boardgame';
+}
+export function isRelationDirectionAllowed(type:string,sourceType:string,targetType:string,targetBundleIsBase=false){
+ return !(['requires_base','expansion_of'].includes(type)&&(sourceType!=='expansion'||!(['base','standalone'].includes(targetType)||targetType==='bundle'&&targetBundleIsBase))
    ||type==='accessory_for'&&(sourceType!=='accessory'||!['base','standalone','expansion'].includes(targetType))
    ||['compilation_of','bundle_contains'].includes(type)&&sourceType!=='bundle');
 }
@@ -35,8 +44,8 @@ export function relationEndpointCondition(domain:unknown,source:number,target:nu
   // Pin endpoint identity/type/scope snapshots inside the mutation as well as validating server-side.
   const guard=domain==='game'?`EXISTS(SELECT 1 FROM v2_games s JOIN v2_games t ON t.id=? LEFT JOIN notbgg_games sn ON sn.game_id=s.id LEFT JOIN notbgg_games tn ON tn.game_id=t.id WHERE s.id=? AND s.game_type=? AND t.game_type=? AND sn.archived_at IS NULL AND tn.archived_at IS NULL
    AND s.bgg_id IS ? AND t.bgg_id IS ? AND (SELECT cache_json FROM bgg_games WHERE bgg_id=s.bgg_id) IS ? AND (SELECT cache_json FROM bgg_games WHERE bgg_id=t.bgg_id) IS ?)`
-   :`EXISTS(SELECT 1 FROM v2_collection_items s JOIN v2_collection_items t ON t.id=? LEFT JOIN v2_collection_management sm ON sm.collection_item_id=s.id LEFT JOIN v2_collection_management tm ON tm.collection_item_id=t.id WHERE s.id=? AND s.record_scope=t.record_scope AND s.item_type=? AND t.item_type=? AND sm.archived_at IS NULL AND tm.archived_at IS NULL)`;
-  const proof=[target,source,domain==='game'?pair.a.game_type:pair.a.item_type,domain==='game'?pair.b.game_type:pair.b.item_type,...(domain==='game'?[pair.a.bgg_id??null,pair.b.bgg_id??null,pair.a.cache_json??null,pair.b.cache_json??null]:[])];
+   :`EXISTS(SELECT 1 FROM v2_collection_items s JOIN v2_collection_items t ON t.id=? LEFT JOIN v2_collection_management sm ON sm.collection_item_id=s.id LEFT JOIN v2_collection_management tm ON tm.collection_item_id=t.id WHERE s.id=? AND s.record_scope=t.record_scope AND s.item_type=? AND t.item_type=? AND sm.archived_at IS NULL AND tm.archived_at IS NULL${pair.targetBundleIsBase?' AND t.game_id IS ?':''})`;
+  const proof=[target,source,domain==='game'?pair.a.game_type:pair.a.item_type,domain==='game'?pair.b.game_type:pair.b.item_type,...(domain==='game'?[pair.a.bgg_id??null,pair.b.bgg_id??null,pair.a.cache_json??null,pair.b.cache_json??null]:pair.targetBundleIsBase?[pair.b.game_id??null]:[])];
  return {guard,proof};
 }
 export function relationInsert(db:D1Database,game:boolean,values:unknown[],guard:string,duplicate:string,proof:unknown[],dup:unknown[]){
@@ -61,7 +70,7 @@ export async function writeRelation(db:D1Database,actor:string,key:string|null,b
    const alias=await db.prepare(`SELECT 1 FROM notbgg_bgg_links WHERE status='linked' AND ((seq=? AND candidate_bgg_id=?) OR (seq=? AND candidate_bgg_id=?))`).bind(pair.a.seq??-1,pair.b.bgg_id??-1,pair.b.seq??-1,pair.a.bgg_id??-1).first();
    if(alias)throw new HttpError(400,'INVALID_RELATION_REFERENCE');
   }
-  if(!isRelationDirectionAllowed(type,pair.sourceType,pair.targetType))throw new HttpError(400,'RELATION_DIRECTION_UNVERIFIED');
+  if(!isRelationDirectionAllowed(type,pair.sourceType,pair.targetType,pair.targetBundleIsBase))throw new HttpError(400,'RELATION_DIRECTION_UNVERIFIED');
   const {guard,proof}=relationEndpointCondition(body.domain,source,target,pair);
   const duplicate=`NOT EXISTS(SELECT 1 FROM ${m.table} r WHERE r.id<>? AND r.archived_at IS NULL AND r.relation_type=?
    ${body.domain==='game'?"AND r.relation_source='manual'":''} AND ((r.${m.source}=? AND r.${m.target}=?) OR (?=1 AND r.${m.source}=? AND r.${m.target}=?)))

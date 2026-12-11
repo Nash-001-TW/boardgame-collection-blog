@@ -83,6 +83,19 @@ test('BGG mock synchronization and separate relation graphs',async t=>{
   mode='success';assert.equal((await send({action:'sync',ids:[900001]})).status,201);
   const after=ignored();assert.equal(after.ignored_at,null);assert.equal(after.ignored_reason,null);assert.equal(after.sync_status,'success');
  });
+ await t.test('REL-BUNDLE-BASE allows expansion → bundle only when the bundle BGG game is a base game',async()=>{
+  // 900003 (bundle collection 403) was synced above as a BGG boardgame.
+  const created=await send(relation('collection',402,403,'expansion_of'));assert.equal(created.status,201);
+  f.sqlite.exec("DELETE FROM v2_collection_relations WHERE source_item_id=402 AND target_item_id=403");
+  f.sqlite.exec("INSERT INTO v2_collection_items(id,display_name,item_type) VALUES(407,'Bundle without game','bundle')");
+  assert.equal((await send(relation('collection',402,407,'requires_base'))).status,400);
+  const cache=String(f.sqlite.prepare('SELECT cache_json FROM bgg_games WHERE bgg_id=900003').get()!.cache_json);
+  f.sqlite.prepare('UPDATE bgg_games SET cache_json=? WHERE bgg_id=900003').run(JSON.stringify({...JSON.parse(cache),gameType:'boardgameexpansion'}));
+  assert.equal((await send(relation('collection',402,403,'requires_base'))).status,400);
+  assert.equal((await send(relation('collection',404,403,'accessory_for'))).status,400,'only expansion relations are relaxed');
+  f.sqlite.prepare('UPDATE bgg_games SET cache_json=? WHERE bgg_id=900003').run(cache);
+  f.sqlite.exec("DELETE FROM v2_collection_items WHERE id=407");
+ });
  let relationId=0;
  await t.test('game relations create/edit, role direction, symmetry duplicates and pending status',async()=>{
   assert.equal((await send(relation('game',401,402))).status,400);assert.equal((await send(relation('game',401,401,'other'))).status,400);assert.equal((await send(relation('game',401,999,'other'))).status,400);

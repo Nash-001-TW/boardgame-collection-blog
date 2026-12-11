@@ -63,7 +63,7 @@ export function relationDirectionHint(type: string, lang: Lang) {
   switch (type) {
     case 'requires_base':
     case 'expansion_of':
-      return en ? 'Expansion → base or standalone game.' : '擴充 → 本體或獨立遊戲。';
+      return en ? 'Expansion → base or standalone game, or a bundle whose BGG game is a base game.' : '擴充 → 本體或獨立遊戲，或 BGG 為主遊戲的套組。';
     case 'accessory_for':
       return en ? 'Accessory → base, standalone game, or expansion.' : '配件 → 本體、獨立遊戲或擴充。';
     case 'compilation_of':

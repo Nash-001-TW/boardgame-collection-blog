@@ -18,6 +18,7 @@ test('endpoints keeps its type judgment when BGG cache JSON is malformed', async
         b,
         sourceType: 'unknown',
         targetType: 'base',
+        targetBundleIsBase: false,
     });
     assert.equal(warn.mock.callCount(), 1);
     assert.deepEqual(warn.mock.calls[0].arguments, ['BGG cache_json unreadable', a.bgg_id]);

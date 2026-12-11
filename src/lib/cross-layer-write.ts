@@ -133,7 +133,7 @@ export async function writeCrossLayerRelation(db:D1Database,actor:string,key:str
   });
   if(collection){
    assertPreview(collection.a.game_id,collection.b.game_id);
-   if(!isRelationDirectionAllowed(type,collection.sourceType,collection.targetType))
+   if(!isRelationDirectionAllowed(type,collection.sourceType,collection.targetType,collection.targetBundleIsBase))
     throw new HttpError(400,'RELATION_DIRECTION_UNVERIFIED');
   }else if(collectionSource.record_scope!==collectionTarget.record_scope||collectionSource.archived_at!==null||collectionTarget.archived_at!==null){
    throw new HttpError(400,'INVALID_RELATION_REFERENCE');

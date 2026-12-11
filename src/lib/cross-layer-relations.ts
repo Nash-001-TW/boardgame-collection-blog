@@ -204,7 +204,7 @@ export async function readCrossLayerRelations(db: D1Database, games: Game[], dat
    if (!existing && !reason) {
     try {
      const pair = await endpoints(db,'collection',from.id,to.id);
-     if (from.id === to.id || !isRelationDirectionAllowed(type,pair.sourceType,pair.targetType)) reason = 'direction';
+     if (from.id === to.id || !isRelationDirectionAllowed(type,pair.sourceType,pair.targetType,pair.targetBundleIsBase)) reason = 'direction';
     } catch (error) {
      reason = error instanceof HttpError && error.status === 400 ? 'direction' : 'read_failed';
      if (reason === 'read_failed') {

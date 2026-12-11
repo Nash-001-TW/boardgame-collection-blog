@@ -10,7 +10,7 @@ const game = domain === 'game';
   <h2 id="relation-rules-title">{t('規則說明', 'Relation rules')}</h2>
   {domain === null ? <p>{t('每次最多 3 筆、並行 1 筆、請求間隔至少 2 秒，每筆最多 2 次嘗試。失敗可重試，並保留上次成功快取。靜態 JSON 無同步時間時不推估。同步不修改個人收藏資料。', 'Sync up to 3 IDs at a time, one at a time, at least 2 seconds apart, with up to 2 attempts per ID. Failed updates can be retried and preserve the last successful cache. Missing timestamps for static JSON remain unknown. Sync leaves personal collection data unchanged.')}</p> : <ul>
     <li>{t('遊戲關聯與收藏組合互相獨立。建立關聯不會新增副本、採購或組件。', 'Game relations and collection combinations are independent. Adding a relation does not create copies, purchases, or components.')}</li>
-    <li>{t('擴充與必要主遊戲的來源必須是擴充、目標必須是本體或獨立遊戲。配件關聯的來源必須是配件、目標必須是本體、獨立遊戲或擴充。', 'Expansion and required-base relations point from an expansion to a base or standalone game. Accessory relations point from an accessory to a base, standalone game, or expansion.')}</li>
+    <li>{t('擴充與必要主遊戲的來源必須是擴充、目標必須是本體或獨立遊戲；收藏組合的目標也可以是套組，但它對應的 BGG 遊戲須為主遊戲（例如內含主遊戲的豪華版）。配件關聯的來源必須是配件、目標必須是本體、獨立遊戲或擴充。', 'Expansion and required-base relations point from an expansion to a base or standalone game. In collection combinations the target may also be a bundle whose BGG game is a base game (such as a deluxe box with the base game). Accessory relations point from an accessory to a base, standalone game, or expansion.')}</li>
     <li>{game ? t('合輯關聯的來源必須是合輯。', 'Compilation relations start at a compilation.') : t('組合包關聯的來源必須是套組。', 'Bundle relations start at a bundle.')}</li>
     <li>{t('依賴類禁止循環。獨立遊戲相關、同系列、可整合遊玩允許循環。', 'Dependency relations cannot form cycles. Standalone-related, same-series, and integration relations may form cycles.')}</li>
     {game ? <>
