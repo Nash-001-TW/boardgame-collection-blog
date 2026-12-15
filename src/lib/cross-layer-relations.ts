@@ -234,7 +234,9 @@ export async function readRelationCycle(db:D1Database,domain:'game'|'collection'
 export interface CrossLayerSuggestion {target: number; name: string; type: string; confirmation: Check['confirmation']}
 
 export async function collectionRelationPage(data: Awaited<ReturnType<typeof readCrossLayerCollections>>,
- cross: Awaited<ReturnType<typeof readCrossLayerRelations>>, filter: number, state: string, after: number) {
+ cross: Awaited<ReturnType<typeof readCrossLayerRelations>>, filter: number, state: string, after: number,
+ // Collection items whose name matched the page's text search; null when no text was searched.
+ textMatches: ReadonlySet<number> | null = null) {
  const production = new Set(data.collections.filter(row => row.archived_at === null && row.record_scope === 'production').map(row => row.id));
  const checks = new Map<number,Check>();
  const counts = {all:0,linked:0,addable:0,blocked:0};
@@ -250,6 +252,7 @@ export async function collectionRelationPage(data: Awaited<ReturnType<typeof rea
     if (result.state === 'linked' || result.state === 'addable' || result.state === 'blocked') counts[result.state]++;
    }
    if (row.id <= after || filter && row.source_item_id !== filter && row.target_item_id !== filter || state !== 'all' && result.state !== state) continue;
+   if (textMatches && !textMatches.has(row.source_item_id) && !textMatches.has(row.target_item_id)) continue;
    rows.push(row);
    checks.set(row.id,result);
   }

@@ -11,13 +11,14 @@ interface Props {
   source: number;
   target: number;
   filter: number;
+  searchText?: string;
   lang: 'en' | 'zh-TW';
   collectionPage?: Awaited<ReturnType<typeof collectionRelationPage>>;
   gameState: string;
   reverse: Awaited<ReturnType<Awaited<ReturnType<typeof readCrossLayerRelations>>['reverse']>>[];
   suggestions?: Record<number,CrossLayerSuggestion[]> | null;
 }
-const {domain, choices, rows, source, target, filter, lang, collectionPage, gameState, reverse, suggestions} = Astro.props;
+const {domain, choices, rows, source, target, filter, searchText = '', lang, collectionPage, gameState, reverse, suggestions} = Astro.props;
 const game = domain === 'game';
 const filters = ['all','linked','addable','blocked'] as const;
 const stateLink = (value: string) => {
@@ -69,7 +70,8 @@ const shortTypes: Record<string, string> = {
   <input name="domain" type="hidden" value={domain}/>
   <input name="lang" type="hidden" value={lang}/>
   {!game && <input name="gameState" type="hidden" value={gameState}/>}
-  <RelationPicker name="source" label={t('來源或目標', 'Source or target')} choices={choices} game={game} lang={lang} value={filter} compact filter/>
+  <RelationPicker name="source" label={t('來源或目標', 'Source or target')} choices={choices} game={game} lang={lang} value={filter} compact filter
+    searchName={game ? undefined : 'q'} searchValue={game ? undefined : searchText}/>
   <button type="button" class="admin-button relation-filter-toggle" aria-expanded="false" aria-controls="relation-game-filter" data-relation-filter-toggle>{t('篩選', 'Filter')}</button>
   <button class="admin-button relation-filter-apply" name={game ? "origin" : undefined} value={game ? selectedOrigin : undefined}>{t('套用', 'Apply')}</button>
   {collectionPage && <div class="collection-state-filter" role="group" aria-label={t('遊戲關聯狀態','Game relation status')}>

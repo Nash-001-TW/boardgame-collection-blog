@@ -28,6 +28,16 @@ test('XREL-C cross-layer acceptance with disposable SQLite',async t=>{
    ['linked',['bgg','manual'],'confirmed'],['addable',[],null],['addable',[],null],
   ]);
  });
+ await t.test('C01b text matches keep combinations touching a matched item on either end',async()=>{
+  const {data,cross}=await load();
+  const all=await collectionRelationPage(data,cross,0,'all',0);
+  const id=all.rows[0].target_item_id;
+  const page=await collectionRelationPage(data,cross,0,'all',0,new Set([id]));
+  assert.ok(page.rows.length>0);
+  assert.ok(page.rows.every(row=>row.source_item_id===id||row.target_item_id===id));
+  assert.equal((await collectionRelationPage(data,cross,0,'all',0,new Set())).rows.length,0);
+  assert.deepEqual(page.counts,all.counts);
+ });
  await t.test('C02 bundle does not map',async()=>{
   assert.equal((await (await load()).cross.assess(263,262,'bundle_contains')).state,'not_applicable');
  });
@@ -154,6 +164,12 @@ test('XREL-C cross-layer acceptance with disposable SQLite',async t=>{
    const listing=await preview(new Request(path+'collection&source=262&gameState=addable',{headers}));
    assert.equal(listing.status,200);
    assert.deepEqual((await listing.text()).match(/data-cross-state="[^"]+"/g),['data-cross-state="addable"','data-cross-state="addable"']);
+   // Text search is submitted as q, filters on the server and stays in the box.
+   const searched=await (await preview(new Request(path+'collection&q=%23262&gameState=addable',{headers}))).text();
+   assert.equal(searched.match(/data-cross-state="addable"/g)?.length,2);
+   assert.match(searched,/<input[^>]*data-relation-search[^>]*name="q"[^>]*value="#262"/);
+   const none=await (await preview(new Request(path+'collection&q=no-such-game',{headers}))).text();
+   assert.match(none,/data-relation-empty/);
    const game=await preview(new Request(path+'game&origin=all&source=231',{headers}));
    const link=(await game.text()).match(/href="([^"]*relationTarget=262[^"]*)"/)?.[1]?.replaceAll('&amp;','&');
    assert.ok(link);
