@@ -38,7 +38,8 @@ const children = rows.filter(row => row.parent_set_id === parent && !row.archive
   .set-tree-entry { display: flex; gap: .2rem; align-items: center; }
   .set-tree-entry button { flex: none; min-block-size: 44px; min-inline-size: 44px; padding: 0; }
   /* SET-Q410 R1-02: the arrow only expands or collapses; the name switches the set. */
-  .set-tree-spacer { flex: none; inline-size: 1.5rem; }
+  /* Same width as the 44px toggle button so leaf and branch rows at one level line up. */
+  .set-tree-spacer { flex: none; inline-size: 44px; }
   /* Qualified so the admin theme's underlined links do not win on specificity. */
   .set-tree-entry a { min-block-size: 44px; min-inline-size: 0; flex: 1; display: flex; align-items: center;
     gap: .4rem; padding: .35rem .5rem; border-radius: .4rem; overflow-wrap: anywhere; color: var(--ink-body); text-decoration: none; }
