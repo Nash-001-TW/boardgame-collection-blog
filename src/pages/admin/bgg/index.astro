@@ -6,7 +6,7 @@ import RelationRules from '../../../components/admin/RelationRules.astro';
 import RelationManager from '../../../components/admin/RelationManager.astro';
 import {readBggSync} from '../../../lib/bgg-sync-admin';
 import {readManualGameRelationPage,readRelationAdmin} from '../../../lib/relation-admin';
-import {gameDisplayName, relationChoiceLabel, relationChoiceTypeLabel} from '../../../lib/relation-labels';
+import {gameDisplayName, relationChoiceMatches, relationSearchTerms} from '../../../lib/relation-labels';
 import {relationPageContext} from '../../../lib/relation-page-context';
 import {collectionRelationPage, readCrossLayerCollections, readCrossLayerRelations} from '../../../lib/cross-layer-relations';
 export const prerender=false;
@@ -15,8 +15,8 @@ const {lang,title,breadcrumb,domain}=context;
 const params=Astro.url.searchParams,t=(zh:string,en:string)=>lang==='en'?en:zh;
 const relations=domain!==null;
 const filterId=Number(params.get('source')||0);
-// Only the collection combinations page filters by text; the game page keeps its API-backed filter.
-const searchText=domain==='collection'?(params.get('q')??'').trim().slice(0,100):'';
+// Both relation pages filter by text: collection combinations here, game relations in readRelationAdmin.
+const searchText=relations?(params.get('q')??'').trim().slice(0,100):'';
 const requestedState=params.get('gameState')??'all';
 const gameState=['linked','addable','blocked'].includes(requestedState)?requestedState:'all';
 let cache:Awaited<ReturnType<typeof readBggSync>>|undefined,edges:Awaited<ReturnType<typeof readRelationAdmin>>|undefined,error='';
@@ -28,7 +28,8 @@ let manualPage={page:1,previous:0};
 try{
  if(relations){
   edges=await readRelationAdmin(env.DB,params);
-  if(domain==='game'&&after&&!('total' in edges))manualPage=await readManualGameRelationPage(env.DB,after,Number(params.get('source')||0));
+  if(domain==='game'&&after&&!('total' in edges))manualPage=await readManualGameRelationPage(env.DB,after,Number(params.get('source')||0),
+   relationChoiceMatches(edges.identities,relationSearchTerms(searchText),true,lang));
   const data=await readCrossLayerCollections(env.DB);
   cross=await readCrossLayerRelations(env.DB,edges.identities.map(row=>({
    id:Number(row.id),bgg_id:Number(row.bgg_id)||null,seq:Number(row.seq)||null,displayName:gameDisplayName(row,lang).name,
@@ -41,11 +42,7 @@ try{
     return Response.json(await cross.assess(source,target,type),{headers:{'Cache-Control':'no-store'}});
    }
    // Text search matches the same label the picker shows, so results agree with the filtered dropdown.
-   const terms=searchText.toLocaleLowerCase().split(/\s+/).filter(Boolean);
-   const textMatches=terms.length?new Set(edges.collections.filter(choice=>{
-    const label=(relationChoiceLabel(choice,false,lang)+' · '+relationChoiceTypeLabel(choice,lang)).toLocaleLowerCase();
-    return terms.every(term=>label.includes(term));
-   }).map(choice=>Number(choice.id))):null;
+   const textMatches=relationChoiceMatches(edges.collections,relationSearchTerms(searchText),false,lang);
    collectionPage=await collectionRelationPage(data,cross,filterId,gameState,after,textMatches);
   }else reverse=await Promise.all(edges.rows.map(cross.reverse));
  }else cache=await readBggSync(env.DB,params);

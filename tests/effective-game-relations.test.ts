@@ -179,3 +179,19 @@ test('B-UI: totals are offset-only and manual page numbers support sparse IDs',a
   assert.equal('total' in result ? result.total : undefined,expected);
  }
 });
+
+test('B-Q: q keeps game relations touching a game whose name matches, in every origin',async t=>{
+ const f=await fixture(t);
+ const {identities}=await f.admin();
+ const name=String(identities.find(row=>Number(row.id)===231)?.primary_name);
+ const touches=(row:Record<string,unknown>)=>[row.source_game_id,row.target_game_id].includes(231);
+ for(const origin of ['manual','bgg','all']){
+  const q=new URLSearchParams({origin,q:name.toLocaleUpperCase()});
+  const {rows}=await f.admin(q.toString());
+  assert.ok(rows.length>0,origin);
+  assert.ok(rows.every(touches),origin);
+  const none=await f.admin(new URLSearchParams({origin,q:'no-such-game'}).toString());
+  assert.equal(none.rows.length,0,origin);
+ }
+ assert.deepEqual(await readManualGameRelationPage(f.db,999,0,new Set()),{page:1,previous:0});
+});

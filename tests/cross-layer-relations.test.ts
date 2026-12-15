@@ -170,6 +170,9 @@ test('XREL-C cross-layer acceptance with disposable SQLite',async t=>{
    assert.match(searched,/<input[^>]*data-relation-search[^>]*name="q"[^>]*value="#262"/);
    const none=await (await preview(new Request(path+'collection&q=no-such-game',{headers}))).text();
    assert.match(none,/data-relation-empty/);
+   const gameSearch=await (await preview(new Request(path+'game&origin=all&q=no-such-game',{headers}))).text();
+   assert.match(gameSearch,/<input[^>]*data-relation-search[^>]*name="q"[^>]*value="no-such-game"/);
+   assert.match(gameSearch,/data-relation-empty/);
    const game=await preview(new Request(path+'game&origin=all&source=231',{headers}));
    const link=(await game.text()).match(/href="([^"]*relationTarget=262[^"]*)"/)?.[1]?.replaceAll('&amp;','&');
    assert.ok(link);

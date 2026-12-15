@@ -58,6 +58,28 @@ export function relationChoiceTypeLabel(choice: Record<string, unknown>, lang: L
   return (Object.hasOwn(labels, type) ? labels[type] : labels.unknown)[lang === 'en' ? 1 : 0];
 }
 
+/** Admin relation text search: lower-cased words, at most 100 characters of input; empty means no search. */
+export function relationSearchTerms(text: string | null | undefined) {
+  return (text ?? '').trim().slice(0, 100).toLocaleLowerCase().split(/\s+/).filter(Boolean);
+}
+
+export function relationTextMatches(terms: readonly string[], text: string) {
+  const value = text.toLocaleLowerCase();
+  return terms.every(term => value.includes(term));
+}
+
+/**
+ * IDs of choices matching every term, or null without terms. Matches the label the picker shows,
+ * plus BGG and local game names so either language finds a game.
+ */
+export function relationChoiceMatches(choices: Record<string, unknown>[], terms: readonly string[], game: boolean, lang: Lang) {
+  if (!terms.length) return null;
+  return new Set(choices.filter(choice => relationTextMatches(terms, [
+    relationChoiceLabel(choice, game, lang), relationChoiceTypeLabel(choice, lang),
+    ...(game ? [choice.primary_name, choice.collection_name] : []),
+  ].map(value => String(value ?? '')).join(' '))).map(choice => Number(choice.id)));
+}
+
 export function relationDirectionHint(type: string, lang: Lang) {
   const en = lang === 'en';
   switch (type) {

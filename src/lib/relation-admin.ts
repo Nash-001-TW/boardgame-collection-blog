@@ -1,6 +1,7 @@
 import {HttpError} from './notbgg-admin-api';
 import {getGames} from './games';
 import {formatNotBggId} from './game-identity';
+import {relationChoiceMatches,relationSearchTerms,relationTextMatches} from './relation-labels';
 import {publicIdentityIndex} from './identity-resolution';
 import {bggGameRelations,effectiveGameRelations,readBggRelationCaches,readRelationCaches,readStoredGameRelations,type GameRelationEdge} from './effective-game-relations';
 export const gameRelationTypes=['requires_base','expansion_of','standalone_related','same_series','integrates_with','compilation_of','accessory_for','other'] as const;
@@ -89,9 +90,16 @@ export async function readRelationAdmin(db:D1Database,params:URLSearchParams){
  // Collection combinations use their existing read contract and ignore origin.
  const origin=domain==='game'?params.get('origin')??'manual':'manual';
  if(!['all','bgg','manual'].includes(origin))throw new HttpError(400,'INVALID_RELATION');
- const result=origin==='manual'?await db.prepare(`SELECT * FROM ${m.table} WHERE id>? AND (?=0 OR ${m.source}=? OR ${m.target}=?) ORDER BY id LIMIT 21`).bind(after,source,source,source).all<Record<string,unknown>>():null;
+ // Optional q: game relations touching a game whose name matches every word. Collection pages filter on their own.
+ const terms=domain==='game'?relationSearchTerms(params.get('q')):[];
  const identities=await db.prepare(`SELECT g.id,g.primary_name,g.bgg_id,g.game_type,n.seq,(SELECT c.display_name FROM v2_collection_items c LEFT JOIN v2_collection_management cm ON cm.collection_item_id=c.id WHERE c.game_id=g.id AND c.record_scope='production' AND cm.archived_at IS NULL ORDER BY c.id LIMIT 1) collection_name FROM v2_games g LEFT JOIN notbgg_games n ON n.game_id=g.id WHERE n.archived_at IS NULL AND (g.bgg_id IS NOT NULL OR n.seq IS NOT NULL) ORDER BY g.id`).all<{id:number;primary_name:string;bgg_id:number|null;game_type:string;seq:number|null;collection_name:string|null}>();
  const collections=await db.prepare(`SELECT c.id,c.display_name,c.item_type,c.record_scope FROM v2_collection_items c LEFT JOIN v2_collection_management m ON m.collection_item_id=c.id WHERE m.archived_at IS NULL ORDER BY c.id`).all<Record<string,unknown>>();
+ if(!identities.success)throw new HttpError(503,'DATABASE_UNAVAILABLE');
+ const matches=relationChoiceMatches(identities.results,terms,true,params.get('lang')==='en'?'en':'zh-TW');
+ const matchJson=matches?JSON.stringify([...matches]):null;
+ const result=origin==='manual'?await db.prepare(`SELECT * FROM ${m.table} WHERE id>? AND (?=0 OR ${m.source}=? OR ${m.target}=?)
+  AND (? IS NULL OR ${m.source} IN (SELECT value FROM json_each(?)) OR ${m.target} IN (SELECT value FROM json_each(?))) ORDER BY id LIMIT 21`)
+  .bind(after,source,source,source,matchJson,matchJson,matchJson).all<Record<string,unknown>>():null;
  if((result&&!result.success)||!identities.success||!collections.success)throw new HttpError(503,'DATABASE_UNAVAILABLE');
  const options:{identities:Record<string,unknown>[];collections:Record<string,unknown>[]}=
   {identities:identities.results,collections:collections.results};
@@ -105,7 +113,12 @@ export async function readRelationAdmin(db:D1Database,params:URLSearchParams){
  const selectedBgg=selected?.bgg_id??(selected?.seq?aliases.byNotBgg.get(formatNotBggId(selected.seq))?.bggId:undefined);
  const bgg=bggGameRelations(readRelationCaches(cacheRows,new Map(),typeRows),typeRows)
   .filter(link=>(localByBgg.has(link.sourceBggId)||localByBgg.has(link.targetBggId))&&
-   (!source||link.sourceBggId===selectedBgg||link.targetBggId===selectedBgg))
+   (!source||link.sourceBggId===selectedBgg||link.targetBggId===selectedBgg)&&
+   // An external endpoint has no local game, so its BGG name is searched instead.
+   (!matches||[[link.sourceBggId,link.sourceName],[link.targetBggId,link.targetName]].some(([bggId,name])=>{
+    const local=localByBgg.get(Number(bggId));
+    return local?matches.has(local.id):relationTextMatches(terms,String(name??''));
+   })))
   // External sources have no local ID. Their BGG ID breaks ties within the requested sort key.
   .sort((a,b)=>(localByBgg.get(a.sourceBggId)?.id??0)-(localByBgg.get(b.sourceBggId)?.id??0)||
    a.targetBggId-b.targetBggId||a.kind.localeCompare(b.kind)||a.sourceBggId-b.sourceBggId);
@@ -118,6 +131,7 @@ export async function readRelationAdmin(db:D1Database,params:URLSearchParams){
   const stored=row.manual??row.site;
   if(stored){
    if(!row.bgg&&source&&stored.source_game_id!==source&&stored.target_game_id!==source)continue;
+   if(!row.bgg&&matches&&!matches.has(Number(stored.source_game_id))&&!matches.has(Number(stored.target_game_id)))continue;
    rows.push({...stored,relation_source:row.manual?'manual':'notbgg',sources:row.sources});
    continue;
   }
@@ -133,9 +147,12 @@ export async function readRelationAdmin(db:D1Database,params:URLSearchParams){
 }
 
 // The page can navigate backwards without extending the manual API response.
-export async function readManualGameRelationPage(db:D1Database, after:number, source:number) {
- const predicate = 'id<=? AND (?=0 OR source_game_id=? OR target_game_id=?)';
- const args = [after,source,source,source];
+export async function readManualGameRelationPage(db:D1Database, after:number, source:number, matches:ReadonlySet<number>|null=null) {
+ // Same filters as the manual listing in readRelationAdmin, so page numbers agree with it.
+ const matchJson = matches ? JSON.stringify([...matches]) : null;
+ const predicate = `id<=? AND (?=0 OR source_game_id=? OR target_game_id=?)
+  AND (? IS NULL OR source_game_id IN (SELECT value FROM json_each(?)) OR target_game_id IN (SELECT value FROM json_each(?)))`;
+ const args = [after,source,source,source,matchJson,matchJson,matchJson];
  const result = await db.prepare(`SELECT COUNT(*) AS count,
   (SELECT id FROM v2_game_relations WHERE ${predicate} ORDER BY id DESC LIMIT 1 OFFSET 20) AS previous
   FROM v2_game_relations WHERE ${predicate}`).bind(...args,...args).first<{count:number;previous:number|null}>();

@@ -71,7 +71,7 @@ const shortTypes: Record<string, string> = {
   <input name="lang" type="hidden" value={lang}/>
   {!game && <input name="gameState" type="hidden" value={gameState}/>}
   <RelationPicker name="source" label={t('來源或目標', 'Source or target')} choices={choices} game={game} lang={lang} value={filter} compact filter
-    searchName={game ? undefined : 'q'} searchValue={game ? undefined : searchText}/>
+    searchName="q" searchValue={searchText}/>
   <button type="button" class="admin-button relation-filter-toggle" aria-expanded="false" aria-controls="relation-game-filter" data-relation-filter-toggle>{t('篩選', 'Filter')}</button>
   <button class="admin-button relation-filter-apply" name={game ? "origin" : undefined} value={game ? selectedOrigin : undefined}>{t('套用', 'Apply')}</button>
   {collectionPage && <div class="collection-state-filter" role="group" aria-label={t('遊戲關聯狀態','Game relation status')}>
