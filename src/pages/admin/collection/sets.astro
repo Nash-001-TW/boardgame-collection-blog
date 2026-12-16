@@ -345,6 +345,7 @@ const navigation = { ...(selected ? { set: String(selected.id) } : {}), ...(arch
   .set-pending-games[hidden] { display: none; }
   .set-pending-games :global(li) { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .35rem .5rem; border: 1px solid var(--admin-border); border-radius: 8px; }
   .set-pending-games :global(li span) { overflow-wrap: anywhere; }
+  .set-pending-games :global(li button) { flex-shrink: 0; white-space: nowrap; }
   .sets-page .member-menu { min-block-size: 36px; min-inline-size: 36px; justify-content: center; padding-inline: .35rem; }
   .sets-page summary { cursor: pointer; }
   .sets-page .set-actions select { width: auto; }
