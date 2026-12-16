@@ -83,7 +83,8 @@ const navigation = { ...(selected ? { set: String(selected.id) } : {}), ...(arch
 ---
 <AdminLayout lang={lang} title={title} languageParams={navigation}>
   <main id="editor-content" class="sets-page" data-collection-sets data-lang={lang}
-    data-id={selected?.id} data-revision={selected?.revision}>
+    data-id={selected?.id} data-revision={selected?.revision}
+    data-member-identities={JSON.stringify([...new Set(selected?.members.map(member => member.identity) ?? [])])}>
     <header class="set-heading set-page-head">
       <h1>{title}</h1>
       {rows && <div class="set-actions">
@@ -284,7 +285,8 @@ const navigation = { ...(selected ? { set: String(selected.id) } : {}), ...(arch
     </section>}
     {rows && <dialog data-set-dialog aria-labelledby="set-dialog-title">
       <h2 id="set-dialog-title" data-set-dialog-title>{title}</h2>
-      <div data-picker-wrap hidden><GamePicker lang={lang}/><p data-selected-game role="status"></p></div>
+      <div data-picker-wrap hidden><GamePicker lang={lang}/><p data-selected-game role="status"></p>
+        <ul class="set-pending-games" data-pending-games aria-label={t('待加入的成員', 'Members to add')} hidden></ul></div>
       <p data-set-dialog-message role="alert" hidden></p>
       <form data-set-form>
         <fieldset data-fields="name" hidden><label>{t('套組名稱', 'Set name')}<input name="name" maxlength="80" required value={selected?.name}/></label>
@@ -339,6 +341,10 @@ const navigation = { ...(selected ? { set: String(selected.id) } : {}), ...(arch
   .set-heading, .set-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
   .set-heading { justify-content: space-between; }
   .sets-page :is(button, select, input, summary, .admin-kit-button) { min-block-size: 44px; max-inline-size: 100%; }
+  .set-pending-games { list-style: none; margin: .5rem 0 0; padding: 0; display: grid; gap: .4rem; }
+  .set-pending-games[hidden] { display: none; }
+  .set-pending-games :global(li) { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .35rem .5rem; border: 1px solid var(--admin-border); border-radius: 8px; }
+  .set-pending-games :global(li span) { overflow-wrap: anywhere; }
   .sets-page .member-menu { min-block-size: 36px; min-inline-size: 36px; justify-content: center; padding-inline: .35rem; }
   .sets-page summary { cursor: pointer; }
   .sets-page .set-actions select { width: auto; }

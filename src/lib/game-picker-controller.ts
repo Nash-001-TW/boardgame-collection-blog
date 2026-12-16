@@ -1,13 +1,15 @@
 import { deserializeGameRef, gameCatalogKey, type GameRef } from './game-identity';
 import { adminGameTypeLabel, adminStatusLabel } from './admin-labels';
 
-export function initializeGamePicker(root:HTMLElement,{en,scope,api,run,message,onInput,onSelect,setConfirmation,onOverride,onExisting,existingLabel}:{
+export function initializeGamePicker(root:HTMLElement,{en,scope,api,run,message,onInput,onSelect,setConfirmation,onOverride,onExisting,existingLabel,exclude}:{
  en:boolean;scope:string;
  api:(url:string,method?:string,body?:unknown,key?:string|null,timeoutMs?:number)=>Promise<any>;
  run:(action:()=>Promise<void>)=>Promise<void>;message:(text:string)=>void;onInput:()=>void;
  onSelect:(row:{ref:GameRef;name:string;type?:string})=>void;setConfirmation:(required:boolean)=>void;onOverride:()=>void;
  /** A page that can use an existing record itself handles the link instead of leaving the form. */
  onExisting?:(item:{id:number;display_name:string})=>void;existingLabel?:string;
+ /** A page that picks several games leaves out the ones it already has; a picked result then leaves the list. */
+ exclude?:(ref:GameRef)=>boolean;
 }){
  const t=(zh:string,english:string)=>en?english:zh;
  const find=<T=HTMLElement>(selector:string)=>root.querySelector(selector) as T|null;
@@ -30,7 +32,8 @@ export function initializeGamePicker(root:HTMLElement,{en,scope,api,run,message,
   empty.hidden = true;
   list.replaceChildren();
   const rows: {ref: GameRef; name: string; type: string; synced?: true}[] = await api(path('/search')+'&q='+encodeURIComponent(q));
-  for (const row of rows) {
+  const shown = exclude ? rows.filter(row => !exclude(row.ref)) : rows;
+  for (const row of shown) {
    const button = node('button', `${row.name} · ${adminGameTypeLabel(row.type,en)} · ${gameCatalogKey(row.ref)}`) as HTMLButtonElement;
    button.type = 'button';
    if (row.synced) {
@@ -39,7 +42,7 @@ export function initializeGamePicker(root:HTMLElement,{en,scope,api,run,message,
     button.appendChild(document.createTextNode(' '));
     button.appendChild(badge);
    }
-   button.onclick = () => void run(()=>selectGame(row));
+   button.onclick = () => void run(async()=>{await selectGame(row);if(exclude)button.remove();});
    list.appendChild(button);
   }
   empty.hidden = rows.length !== 0;

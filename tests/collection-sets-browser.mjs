@@ -336,8 +336,35 @@ try {
     await click('[data-set-cancel]');
     console.log('PASS add-member dialog picker layout');
     await add(games[0].id);
-    await add(games[1].id);
-    await add(games[2].id);
+    // Several games in one dialog: each pick joins the pending list, a wrong pick can be removed,
+    // and games already in the set or already picked leave the search results.
+    await action('member_add');
+    const pick = async id => {
+        await control('[data-picker-form] [name=q]', 'BGG:' + id);
+        await click('[data-picker-form] button');
+        await until(() => evaluate(() => document.querySelectorAll('[data-game-results] button').length === 1), 'game search ' + id);
+        await click('[data-game-results] button');
+        await until(() => evaluate(() => !document.querySelector('[data-set-save]').disabled
+            && document.querySelectorAll('[data-game-results] button').length === 0), 'picked ' + id);
+    };
+    for (const id of [games[1].id, s4Games[0].id, games[2].id]) await pick(id);
+    const pendingNames = () => evaluate(() => Array.from(document.querySelectorAll('[data-pending-games] li span'), span => span.textContent));
+    assert.equal((await pendingNames()).length, 3);
+    assert.equal(await evaluate(() => document.querySelector('[data-set-save]').textContent), '加入 3 個');
+    for (const id of [games[0].id, games[1].id]) {
+        await control('[data-picker-form] [name=q]', 'BGG:' + id);
+        await click('[data-picker-form] button');
+        // The save button comes back once the search has finished.
+        await until(() => evaluate(() => !document.querySelector('[data-set-save]').disabled), 'search done ' + id);
+        assert.equal(await evaluate(() => document.querySelector('[data-set-dialog-message]:not([hidden])')), null);
+        assert.equal(await evaluate(() => document.querySelectorAll('[data-game-results] button').length), 0, 'excluded ' + id);
+    }
+    await evaluate(() => Array.from(document.querySelectorAll('[data-pending-games] li'))
+        .find(item => item.textContent.includes('BGG:931011')).querySelector('button').click());
+    assert.deepEqual((await pendingNames()).map(name => name.split(' · ').at(-1)), ['BGG:931002', 'BGG:931003']);
+    await commit('add two members at once');
+    assert.equal(await evaluate(() => document.querySelectorAll('[data-member-status]').length), 3);
+    console.log('PASS add several members at once, remove a wrong pick and hide existing members');
     await action('member_move');
     await control('[name=targetId]', leaf);
     await commit('atomic member move');

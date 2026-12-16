@@ -76,12 +76,16 @@ export function connectCollectionSets(root: HTMLElement) {
     if (!dialog) return;
     const form = find<HTMLFormElement>('[data-set-form]');
     const picker = find('[data-picker-wrap]');
-    const gameStatus = find('[data-selected-game]');
+    const pendingList = find<HTMLUListElement>('[data-pending-games]');
+    const pendingStatus = find('[data-selected-game]');
     const save = find<HTMLButtonElement>('[data-set-save]');
     const confirm = find('[data-confirmation]');
     const message = find('[data-set-dialog-message]');
     let active: HTMLButtonElement;
-    let selectedGame: GameRef | undefined;
+    // 「＋ 成員」: every picked game joins a pending list that can be trimmed before saving all of them.
+    let pending: { ref: GameRef; name: string }[] = [];
+    let addedAny = false;
+    const memberIdentities = new Set<string>(JSON.parse(root.dataset.memberIdentities ?? '[]') as string[]);
     let busy = false;
     const retries = new Map<string, string>();
 
@@ -142,20 +146,47 @@ export function connectCollectionSets(root: HTMLElement) {
             showError(error, dialog!.open ? message : notice);
         } finally {
             busy = false;
-            save.disabled = active?.dataset.setAction === 'member_add' && !selectedGame;
+            save.disabled = active?.dataset.setAction === 'member_add' && !pending.length;
         }
     }
+    const renderPending = () => {
+        pendingList.replaceChildren(...pending.map(game => {
+            const item = document.createElement('li');
+            const label = document.createElement('span');
+            label.textContent = game.name + ' · ' + gameCatalogKey(game.ref);
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'admin-kit-button';
+            remove.dataset.variant = 'danger';
+            remove.textContent = t('刪除', 'Remove');
+            remove.setAttribute('aria-label', t('刪除 ', 'Remove ') + game.name);
+            remove.addEventListener('click', () => {
+                if (busy) return;
+                pending = pending.filter(entry => entry !== game);
+                renderPending();
+            });
+            item.appendChild(label);
+            item.appendChild(remove);
+            return item;
+        }));
+        pendingList.hidden = !pending.length;
+        pendingStatus.textContent = pending.length ? t(`待加入 ${pending.length} 個`, `${pending.length} to add`) : '';
+        if (active?.dataset.setAction === 'member_add') {
+            save.disabled = busy || !pending.length;
+            save.textContent = pending.length ? t(`加入 ${pending.length} 個`, `Add ${pending.length}`) : t('儲存', 'Save');
+        }
+    };
     initializeGamePicker(picker, {
         en, scope: 'production', api, run,
         message: () => {},
-        onInput: () => {
-            selectedGame = undefined;
-            gameStatus.textContent = '';
-            save.disabled = true;
-        },
+        onInput: () => {},
+        // Games already in this set or already picked are left out of the results.
+        exclude: ref => memberIdentities.has(gameCatalogKey(ref))
+            || pending.some(game => gameCatalogKey(game.ref) === gameCatalogKey(ref)),
         onSelect: row => {
-            selectedGame = row.ref;
-            gameStatus.textContent = row.name + ' · ' + gameCatalogKey(row.ref);
+            const key = gameCatalogKey(row.ref);
+            if (!pending.some(game => gameCatalogKey(game.ref) === key)) pending.push({ ref: row.ref, name: row.name });
+            renderPending();
         },
         setConfirmation: () => {}, onOverride: () => {},
     });
@@ -225,9 +256,10 @@ export function connectCollectionSets(root: HTMLElement) {
             body.targetId = Number(option.value);
             body.targetRevision = Number(option.dataset.revision);
         }
-        if (action === 'member_add' && selectedGame) {
-            if (selectedGame.source === 'bgg') body.bggId = selectedGame.bggId;
-            else body.notbggSeq = Number(selectedGame.notBggId.slice('NotBGG:'.length));
+        if (action === 'member_add' && pending.length) {
+            const game = pending[0].ref;
+            if (game.source === 'bgg') body.bggId = game.bggId;
+            else body.notbggSeq = Number(game.notBggId.slice('NotBGG:'.length));
         }
         return {
             body, url: '/api/admin/collection-sets' + (action === 'create' ? '' : '/' + id)
@@ -235,7 +267,26 @@ export function connectCollectionSets(root: HTMLElement) {
             method: action === 'create' || action === 'member_add' ? 'POST' : 'PATCH',
         };
     }
+    async function send(request: Command) {
+        const signature = JSON.stringify([request.url, request.body]);
+        const key = retries.get(signature) ?? crypto.randomUUID();
+        retries.set(signature, key);
+        return await api(request.url, request.method, request.body, key) as { id: number; revision: number };
+    }
+    // Each add bumps the set revision, so the games go one at a time with the revision the last add returned.
+    // A failure stops the run: the games already added leave the list and the rest stay for another try.
+    async function submitMembers(button: HTMLButtonElement) {
+        while (pending.length) {
+            const result = await send(command(button));
+            root.dataset.revision = String(result.revision);
+            addedAny = true;
+            pending.shift();
+            renderPending();
+        }
+        location.assign(pageUrl(Number(root.dataset.id)).href);
+    }
     async function submit(button: HTMLButtonElement) {
+        if (button.dataset.setAction === 'member_add') return submitMembers(button);
         const request = command(button);
         const signature = JSON.stringify([request.url, request.body]);
         const key = retries.get(signature) ?? crypto.randomUUID();
@@ -277,8 +328,9 @@ export function connectCollectionSets(root: HTMLElement) {
                 current.options.forEach(addOption);
             }
             picker.hidden = action !== 'member_add';
-            selectedGame = undefined;
-            gameStatus.textContent = '';
+            pending = [];
+            addedAny = false;
+            renderPending();
             find<HTMLInputElement>('[data-picker-form] [name=q]').value = '';
             find('[data-game-results]').replaceChildren();
             find('[data-game-search-empty]').hidden = true;
@@ -311,4 +363,6 @@ export function connectCollectionSets(root: HTMLElement) {
     });
     find('[data-set-cancel]').addEventListener('click', () => { if (!busy) dialog.close(); });
     dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+    // Some games may have been added before a failure: show them once the dialog closes.
+    dialog.addEventListener('close', () => { if (addedAny) location.assign(pageUrl(Number(root.dataset.id)).href); });
 }
