@@ -118,6 +118,11 @@ const overview=data?.copies.map(c=>{
     </summary>
     <p class="requirement-info">{r.component_definition_id===null?t('未指派','Unassigned'):'#'+String(r.component_definition_id)+' '+String(component?.component_name??'')+' · '+(eligible?t('已確認實體卡牌','Confirmed physical card'):t('歷史／待確認引用（不可套用）','Legacy / unverified reference (cannot apply)'))}{r.notes&&<> · <span data-requirement-notes>{t('說明：','Notes: ')}{String(r.notes)}</span></>}</p>
     {locked?<p>{t('已有套用紀錄，需求已鎖定。','Requirement locked by recorded applications.')}</p>:!complete&&<details><summary>{t('編輯需求','Edit requirement')}</summary><SleeveRequirementForm data={data!} row={r} collectionId={collectionId} lang={lang}/></details>}
+    {/* Kept outside the edit form: a zero-sheet requirement counts as complete and has no edit form, but can still be deleted. */}
+    {!locked&&!r.migrated&&<form data-workflow-action="requirement-delete" class="requirement-delete" data-description={`#${r.id} · ${componentName} · ${quantity} ${t('張','sleeves')}`}>
+     <input name="id" type="hidden" value={String(r.id)}/><input name="revision" type="hidden" value={String(r.assignment_revision)}/><input name="collectionId" type="hidden" value={collectionId}/>
+     <button class="admin-kit-button" data-variant="danger">{t('刪除需求','Delete requirement')}</button>
+    </form>}
     {copies.map(({c,rows,used,legacy,count,progress})=>{
      const reasons=sleeveApplyReasons(products,legacy,eligible,count,c,used,quantity);
      const canApply=reasons.length===0;

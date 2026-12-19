@@ -74,13 +74,17 @@ async function writeRequirementsBatch(db:D1Database,secret:unknown,actor:string,
  return {ids:await readIds(),replayed:result.replayed};
 }
 
+// Migrated requirements are the target of V1 history mappings, so deleting them would leave dangling records.
+const migratedRequirement=(id:string)=>`EXISTS(SELECT 1 FROM v2_legacy_id_map WHERE target_table='v2_sleeve_requirements' AND target_id=${id})`;
+
 export async function writeSleeveWorkflow(db:D1Database,secret:unknown,actor:string,key:string|null,body:Record<string,unknown>){
  const action=body.action;
  if(action==='requirements-batch'){
   if(!key||!/^[A-Za-z0-9_-]{8,128}$/.test(key))throw new HttpError(400,'INVALID_IDEMPOTENCY_KEY');
   return writeRequirementsBatch(db,secret,actor,key,body);
  }
- const keys=action==='requirement'?['action','id','revision','collectionId','copyId','componentId','sizeId','quantity','notes']
+ const keys=action==='requirement-delete'?['action','id','revision','collectionId','confirmed']
+ :action==='requirement'?['action','id','revision','collectionId','copyId','componentId','sizeId','quantity','notes']
  :action==='apply'?['action','id','revision','copyId','productId','productRevision','lastTransactionId','lastApplicationId','quantity','date','confirmed','notPreviouslyRecorded']:[];
  if(!keys.length||Object.keys(body).some(k=>!keys.includes(k)))throw new HttpError(400,'INVALID_SLEEVE_INPUT');
  if(!key||!/^[A-Za-z0-9_-]{8,128}$/.test(key))throw new HttpError(400,'INVALID_IDEMPOTENCY_KEY');
@@ -88,7 +92,21 @@ export async function writeSleeveWorkflow(db:D1Database,secret:unknown,actor:str
  const hash=await digest(JSON.stringify(Object.fromEntries(Object.entries(body).sort(([a],[b])=>a.localeCompare(b)))));
  const replay=async()=>{const row=await db.prepare('SELECT request_hash,result_id FROM v2_sleeve_workflow_commands WHERE request_key=?').bind(requestKey).first<{request_hash:string;result_id:number}>();if(!row)return null;if(row.request_hash!==hash)throw new HttpError(409,'IDEMPOTENCY_CONFLICT');return {id:row.result_id,replayed:true};};
  const previous=await replay();if(previous)return previous;
- const id=sleeveInteger(body.id),revision=sleeveInteger(body.revision);
+ const id=sleeveInteger(body.id,action==='requirement-delete'?1:0),revision=sleeveInteger(body.revision);
+ if(action==='requirement-delete'){
+  if(body.confirmed!==true)throw new HttpError(400,'SLEEVE_CONFIRMATION_REQUIRED');
+  const collection=sleeveInteger(body.collectionId,1);
+  // The 0020 delete trigger and the foreign key reject requirements with recorded applications.
+  return commitSleeveCommand(db,[
+   db.prepare(`DELETE FROM v2_sleeve_requirements WHERE id=? AND collection_item_id=? AND assignment_revision=?
+    AND NOT ${migratedRequirement('v2_sleeve_requirements.id')}
+    AND EXISTS(SELECT 1 FROM v2_collection_items c LEFT JOIN v2_collection_management m ON m.collection_item_id=c.id
+     WHERE c.id=v2_sleeve_requirements.collection_item_id AND m.archived_at IS NULL) RETURNING id`).bind(id,collection,revision),
+   // A guarded DELETE may match nothing. The NOT NULL constraint then rolls back the command record.
+   db.prepare(`INSERT INTO v2_sleeve_workflow_commands(request_key,request_hash,actor,result_id)
+    VALUES(?,?,?,CASE WHEN changes()=1 THEN ? ELSE NULL END)`).bind(requestKey,hash,actor,id),
+  ],replay,/constraint|SLEEVE_REQUIREMENT_IN_USE/i,'SLEEVE_WORKFLOW_STATE_CHANGED');
+ }
  let definitionId:number|null=null;
  let requirement: {component_definition_id:number|null;collection_item_id:number}|null=null;
  if(action==='requirement')definitionId=body.componentId===null?null:sleeveInteger(body.componentId,1);
@@ -159,7 +177,7 @@ export async function readSleeveWorkflow(db:D1Database,collectionId:number,secre
  const collection=await db.prepare(`SELECT c.id,c.display_name FROM v2_collection_items c LEFT JOIN v2_collection_management m ON m.collection_item_id=c.id WHERE c.id=? AND m.archived_at IS NULL`).bind(collectionId).first();
  if(!collection)throw new HttpError(404,'COLLECTION_UNAVAILABLE');
  const queries=[
-  ['requirements',`SELECT r.*,s.width_tenth_mm,s.height_tenth_mm FROM v2_sleeve_requirements r JOIN v2_sleeve_sizes s ON s.id=r.size_id WHERE r.collection_item_id=? ORDER BY r.id`],
+  ['requirements',`SELECT r.*,s.width_tenth_mm,s.height_tenth_mm,${migratedRequirement('r.id')} AS migrated FROM v2_sleeve_requirements r JOIN v2_sleeve_sizes s ON s.id=r.size_id WHERE r.collection_item_id=? ORDER BY r.id`],
   ['copies','SELECT id,copy_label,inventory_status,seal_status FROM v2_owned_copies WHERE collection_item_id=? ORDER BY id'],
   ['components','SELECT id,component_name,expected_quantity FROM v2_component_definitions WHERE collection_item_id=? ORDER BY id'],
   ['applications',`SELECT a.id,a.requirement_id,a.owned_copy_id,a.quantity_sheets,a.applied_at,p.product_name,p.brand FROM v2_sleeve_applications a JOIN v2_owned_copies c ON c.id=a.owned_copy_id JOIN v2_sleeve_inventory_transactions t ON t.id=a.inventory_transaction_id JOIN v2_sleeve_products p ON p.id=t.product_id WHERE c.collection_item_id=? ORDER BY a.id`],

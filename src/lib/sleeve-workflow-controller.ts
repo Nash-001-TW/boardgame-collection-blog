@@ -135,8 +135,14 @@ if(root){
    const option=(form.querySelector('[name=productId]') as unknown as HTMLSelectElement).selectedOptions[0];
    body.productRevision=Number(option?.dataset.revision);body.lastTransactionId=Number(option?.dataset.last);body.confirmed=true;body.notPreviouslyRecorded=data.has('notPreviouslyRecorded');
   }
+  const deleting=body.action==='requirement-delete';
+  if(deleting){
+   if(!confirm(t(`永久刪除這筆卡套需求？\n${form.dataset.description}\n\n刪除後無法復原。副本、組件與卡套庫存不受影響。`,`Permanently delete this sleeve requirement?\n${form.dataset.description}\n\nThis cannot be undone. Copies, components and sleeve stock are unaffected.`)))return;
+   body.confirmed=true;
+  }
+  const savedText=deleting?t('已刪除。','Deleted.'):t('已儲存。','Saved.');
   const serialized=JSON.stringify(body);let command=pending.get(form);if(command?.body!==serialized){command={body:serialized,key:crypto.randomUUID()};pending.set(form,command);}
-  saving=true;button.disabled=true;delete status.dataset.tone;status.textContent=t('儲存中…','Saving…');
+  saving=true;button.disabled=true;delete status.dataset.tone;status.textContent=deleting?t('刪除中…','Deleting…'):t('儲存中…','Saving…');
   try{
    const response=await fetch('/api/admin/sleeves',{method:'POST',headers:{'Content-Type':'application/json','X-NotBGG-Request':'1','Idempotency-Key':command.key},body:serialized});
    const result=await response.json() as {success?:boolean;error?:{code?:string}};
@@ -145,13 +151,15 @@ if(root){
    else{
     await refreshRequirements(form);
     pending.delete(form);
-    status.textContent=t('已儲存。','Saved.');status.focus();
+    status.textContent=savedText;status.focus();
    }
   }catch(error){
    const code=error instanceof Error?error.message:'';
-   status.textContent=code==='REQUIREMENTS_REFRESH_FAILED'?t('已儲存，清單更新失敗。可用相同內容重試更新。','Saved, but the list could not refresh. Retry with the same values to refresh it.')
+   status.textContent=code==='REQUIREMENTS_REFRESH_FAILED'&&deleting?t('已刪除，清單更新失敗。請重新載入頁面。','Deleted, but the list could not refresh. Reload the page.')
+   :code==='REQUIREMENTS_REFRESH_FAILED'?t('已儲存，清單更新失敗。可用相同內容重試更新。','Saved, but the list could not refresh. Retry with the same values to refresh it.')
    :code==='COMPONENT_INELIGIBLE'?t('組件未通過實體卡牌驗證。','Component is not a verified physical card.')
    :code==='SLEEVE_WORKFLOW_STATE_CHANGED'?t('資料已變更、需求已鎖定或庫存不足。請重新載入確認。','Data changed, requirement is locked or stock is insufficient. Reload to review.')
+   :deleting?t('無法刪除，請重新載入後再試。','Could not delete. Reload and try again.')
    :t('無法儲存，請檢查欄位、權限與組件證據後重試。','Could not save. Check fields, access and component evidence before retrying.');status.dataset.tone='error';status.focus();
   }finally{saving=false;button.disabled=false;updateBatch(form);}
  });

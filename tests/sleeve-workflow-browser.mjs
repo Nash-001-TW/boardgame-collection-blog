@@ -42,8 +42,8 @@ try{
  const profile=browser.spawnargs.find(a=>a.startsWith('--user-data-dir=')).slice('--user-data-dir='.length);
  const port=await until(async()=>Number((await readFile(profile+'/DevToolsActivePort','utf8')).split('\n')[0]),'Edge debugging');
  const tabs=await(await fetch('http://127.0.0.1:'+port+'/json/list')).json();ws=new WebSocket(tabs.find(t=>t.type==='page').webSocketDebuggerUrl);await new Promise(r=>ws.addEventListener('open',r,{once:true}));
- let serial=0;const pending=new Map(),jsErrors=[];
- ws.addEventListener('message',({data})=>{const reply=JSON.parse(data);if(reply.method==='Runtime.exceptionThrown')jsErrors.push(reply.params.exceptionDetails.text);if(reply.method==='Page.javascriptDialogOpening')void send('Page.handleJavaScriptDialog',{accept:true});pending.get(reply.id)?.(reply);});
+ let serial=0;const pending=new Map(),jsErrors=[],dialogs=[];let acceptDialogs=true;
+ ws.addEventListener('message',({data})=>{const reply=JSON.parse(data);if(reply.method==='Runtime.exceptionThrown')jsErrors.push(reply.params.exceptionDetails.text);if(reply.method==='Page.javascriptDialogOpening'){dialogs.push(reply.params.message);void send('Page.handleJavaScriptDialog',{accept:acceptDialogs});}pending.get(reply.id)?.(reply);});
  function send(method,params={}){const id=++serial;return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{pending.delete(id);reject(new Error(method+' timed out'));},12000);pending.set(id,reply=>{pending.delete(id);clearTimeout(timer);reply.error?reject(new Error(reply.error.message)):resolve(reply.result);});ws.send(JSON.stringify({id,method,params}));});}
  async function evaluate(fn,...args){const r=await send('Runtime.evaluate',{expression:'('+fn.toString()+')(...'+JSON.stringify(args)+')',returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw new Error(r.exceptionDetails.exception?.description??r.exceptionDetails.text);return r.result.value;}
  const text=(selector,expected)=>until(()=>evaluate((selector,expected)=>[...document.querySelectorAll(selector)].some(el=>el.textContent.includes(expected)),selector,expected),expected);
@@ -72,6 +72,28 @@ try{
  assert.equal(await evaluate(selector=>document.querySelector(selector)!==null,edit),false);
  assert.equal(await evaluate((tokenId)=>[...document.querySelectorAll('[name=componentId] option')].some(o=>Number(o.value)===tokenId),f.tokenId),false);
  console.log('PASS browser requirement create/edit, partial/multi-product/independent-copy applications, confirmation and exact stock deductions; locked edits and token exclusion');
+ const remove=value=>`[data-requirement="${value}"] [data-workflow-action=requirement-delete]`;
+ assert.equal(await evaluate(selector=>document.querySelector(selector)!==null,remove(id)),false);
+ for(const quantity of [70,0]){
+  f.sqlite.prepare("INSERT INTO v2_sleeve_requirements(collection_item_id,size_id,quantity_sheets,notes) VALUES(1,1,?,'Delete me')").run(quantity);
+  const extra=f.sqlite.prepare("SELECT id FROM v2_sleeve_requirements WHERE notes='Delete me'").get().id;
+  const count=()=>f.sqlite.prepare('SELECT COUNT(*) n FROM v2_sleeve_requirements').get().n,before=count();
+  await goto('/admin/collection/1/sleeves?lang=en');await fill(remove(extra),{});
+  if(quantity)for(const n of [1440,375]){
+   await width(n);
+   assert.ok(await evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth));
+   await evaluate(selector=>document.querySelector(selector).scrollIntoView({block:'center'}),remove(extra));
+   await writeFile(out+`/delete-${n}.png`,Buffer.from((await send('Page.captureScreenshot',{format:'png'})).data,'base64'));
+  }
+  await width(1440);
+  acceptDialogs=false;dialogs.length=0;await submit(remove(extra));await until(()=>dialogs.length===1,'delete confirmation');
+  assert.ok(dialogs[0].includes('#'+extra)&&dialogs[0].includes('cannot be undone'));
+  assert.equal(count(),before);
+  acceptDialogs=true;await submit(remove(extra));await text('[data-workflow-status]','Deleted.');
+  assert.equal(count(),before-1);
+  assert.equal(await evaluate(value=>document.querySelector(`[data-requirement="${value}"]`),extra),null);
+ }
+ console.log('PASS unused requirement delete: cancel keeps it, confirm removes only it, zero-sheet rows included, locked rows have no button');
  // A stale browser snapshot cannot overwrite the ledger.
  await fill(form(2),{productId:1,quantity:5,notPreviouslyRecorded:true});
  f.sqlite.exec("INSERT INTO v2_sleeve_inventory_transactions(product_id,transaction_type,transaction_date,quantity_sheets) VALUES(1,'USE','2026-11-11',-1)");

@@ -112,6 +112,30 @@ test('sleeve requirement and copy application workflow, isolated SQLite',async t
   assert.equal((await send({...requirement,id:1,revision:0,componentId:1,quantity:35})).status,201);
   assert.equal(balance(),100);
  });
+ await t.test('unused requirements can be deleted once, with replay, revision, scope and migration guards',async()=>{
+  const created=await send({...requirement,componentId:null,quantity:70});
+  const record=(await created.json() as any).data.id;
+  const remove={action:'requirement-delete',id:record,revision:1,collectionId:1,confirmed:true};
+  const exists=(value:number)=>f.sqlite.prepare('SELECT COUNT(*) n FROM v2_sleeve_requirements WHERE id=?').get(value)?.n===1;
+  assert.equal((await send(remove,undefined,null)).status,401);
+  assert.equal((await send(remove,undefined,await auth.token({email:'viewer@example.test'}))).status,403);
+  for(const invalid of [{confirmed:false},{id:0},{notes:'x'}])assert.equal((await send({...remove,...invalid})).status,400);
+  for(const stale of [{revision:0},{collectionId:2},{id:999_999}])assert.equal((await send({...remove,...stale})).status,409);
+  // Archiving is irreversible, so it uses its own collection.
+  f.sqlite.exec("INSERT INTO v2_collection_items(id,display_name) VALUES(90,'Archived'); INSERT INTO v2_sleeve_requirements(id,collection_item_id,size_id,quantity_sheets) VALUES(900,90,1,5); INSERT INTO v2_collection_management(collection_item_id,archived_at) VALUES(90,'2026-12-01')");
+  assert.equal((await send({...remove,id:900,revision:0,collectionId:90})).status,409);assert.ok(exists(900));
+  f.sqlite.prepare("INSERT INTO v2_legacy_id_map(legacy_table,legacy_id,target_table,target_id) VALUES('sleeve_requirements','test','v2_sleeve_requirements',?)").run(record);
+  assert.equal((await send(remove)).status,409);
+  assert.equal((await readSleeveWorkflow(f.db,1,f.secret)).requirements.find(r=>r.id===record)?.migrated,1);
+  f.sqlite.exec("DELETE FROM v2_legacy_id_map WHERE legacy_table='sleeve_requirements' AND legacy_id='test'");
+  assert.ok(exists(record));
+  const others=f.sqlite.prepare('SELECT * FROM v2_sleeve_requirements WHERE id<>? ORDER BY id').all(record);
+  assert.equal((await send(remove,'delete-requirement')).status,201);assert.ok(!exists(record));
+  assert.equal((await send(remove,'delete-requirement')).status,200);
+  assert.equal((await send(remove)).status,409);
+  assert.deepEqual(f.sqlite.prepare('SELECT * FROM v2_sleeve_requirements ORDER BY id').all(),others);
+  assert.equal(balance(),100);
+ });
  await t.test('requirement creation replay and scope and product safeguards',async()=>{
   const result=await send(requirement,'create-main-requirement');assert.equal(result.status,201);id=(await result.json() as any).data.id;
   assert.equal((await send(requirement,'create-main-requirement')).status,200);
@@ -128,6 +152,8 @@ test('sleeve requirement and copy application workflow, isolated SQLite',async t
   assert.equal((await send(command,'apply-main-first')).status,200);assert.equal(balance(),90);
   assert.equal((await send(apply(5))).status,409);
   assert.equal((await send({...requirement,id,revision:1,quantity:99})).status,409);
+  assert.equal((await send({action:'requirement-delete',id,revision:1,collectionId:1,confirmed:true})).status,409);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM v2_sleeve_requirements WHERE id=?').get(id)?.n,1);
   assert.equal((await send(apply(25,2,1,a))).status,409);
   assert.equal((await send(apply(20,2,1,a))).status,201);
   assert.equal(balance(2),80);
