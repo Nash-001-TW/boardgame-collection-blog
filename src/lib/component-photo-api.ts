@@ -72,7 +72,7 @@ interface Receipt { digest: string; attempt: string; }
 const writable = `SELECT d.id FROM v2_component_definitions d
     JOIN v2_collection_items c ON c.id=d.collection_item_id
     LEFT JOIN v2_collection_management m ON m.collection_item_id=c.id
-    WHERE d.id=? AND d.physical_creation_token IS NOT NULL AND m.archived_at IS NULL`;
+    WHERE d.id=? AND d.physical_creation_token IS NOT NULL AND d.voided_at IS NULL AND m.archived_at IS NULL`;
 
 async function queueOrphan(db: D1Database, key: string) {
     try {
@@ -253,7 +253,7 @@ export async function handleComponentPhotoRead(request: Request, bindings: Photo
             JOIN v2_games g ON g.id=c.game_id
             LEFT JOIN v2_collection_management m ON m.collection_item_id=c.id
             LEFT JOIN notbgg_games n ON n.game_id=g.id`;
-        const visibility = admin ? '' : `AND p.is_public=1 AND c.record_scope='production'
+        const visibility = admin ? '' : `AND p.is_public=1 AND d.voided_at IS NULL AND c.record_scope='production'
             AND m.archived_at IS NULL AND n.archived_at IS NULL AND (g.bgg_id IS NOT NULL OR n.seq IS NOT NULL)`;
         const row = await deadline(db.prepare(`SELECT p.content_type FROM v2_component_photos p ${eligibility}
             WHERE (p.object_key=? OR p.thumb_key=?) ${visibility} LIMIT 1`).bind(key, key)

@@ -179,7 +179,7 @@ export async function readSleeveWorkflow(db:D1Database,collectionId:number,secre
  const queries=[
   ['requirements',`SELECT r.*,s.width_tenth_mm,s.height_tenth_mm,${migratedRequirement('r.id')} AS migrated FROM v2_sleeve_requirements r JOIN v2_sleeve_sizes s ON s.id=r.size_id WHERE r.collection_item_id=? ORDER BY r.id`],
   ['copies','SELECT id,copy_label,inventory_status,seal_status FROM v2_owned_copies WHERE collection_item_id=? ORDER BY id'],
-  ['components','SELECT id,component_name,expected_quantity FROM v2_component_definitions WHERE collection_item_id=? ORDER BY id'],
+  ['components','SELECT id,component_name,expected_quantity FROM v2_component_definitions WHERE collection_item_id=? AND voided_at IS NULL ORDER BY id'],
   ['applications',`SELECT a.id,a.requirement_id,a.owned_copy_id,a.quantity_sheets,a.applied_at,p.product_name,p.brand FROM v2_sleeve_applications a JOIN v2_owned_copies c ON c.id=a.owned_copy_id JOIN v2_sleeve_inventory_transactions t ON t.id=a.inventory_transaction_id JOIN v2_sleeve_products p ON p.id=t.product_id WHERE c.collection_item_id=? ORDER BY a.id`],
   ['counts',`SELECT cc.id,cc.owned_copy_id,cc.component_definition_id,cc.actual_quantity,cc.inspection_status FROM v2_copy_components cc JOIN v2_owned_copies c ON c.id=cc.owned_copy_id WHERE c.collection_item_id=?`],
  ] as const;

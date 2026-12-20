@@ -65,6 +65,8 @@ test('K01/K09: fresh migration and populated 0029 migration preserve all existin
     const fresh = database(migration);
     const sql = database('0029_zzzz.sql');
     try {
+        // The current writer reads this 0037 column; the rest of 0037 would change what this 0030 test compares.
+        sql.exec('ALTER TABLE v2_component_definitions ADD COLUMN voided_at INTEGER');
         assert.deepEqual(fresh.prepare('SELECT * FROM v2_component_kinds ORDER BY sort_order').all().map(row => ({ ...row })), componentKinds);
         createCollection(sql);
         await seedLegacyCard(sql);
@@ -147,6 +149,7 @@ test('K01/K09: fresh migration and populated 0029 migration preserve all existin
 test('K02–K06/K12: all kinds create and edit, used-type guards and quantity correction', async () => {
     const sql = database(migration);
     try {
+        apply(sql, '0037_component_void.sql');
         createCollection(sql);
         const db = sqliteD1(sql);
         const read = (id: number) => ({ ...sql.prepare(`SELECT id,component_type,quantity_unit,expected_quantity
@@ -262,6 +265,7 @@ test('f460dc1 create, edit, count, quantity correction and applicability work on
     const { writePhysicalComponent: write } = module.exports as { writePhysicalComponent: typeof writePhysicalComponent };
     const sql = database(migration);
     try {
+        apply(sql, '0037_component_void.sql');
         createCollection(sql);
         const db = sqliteD1(sql);
         const result = await write(db, secret, actor, legacyKey, card);

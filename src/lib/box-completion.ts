@@ -57,11 +57,13 @@ export function evaluateBoxCompletion(input: BoxCompletionInput) {
     });
 }
 
-export function boxInputStatements(db: D1Database, collectionId: number, copyId?: number) {
+/** Voided components never count. A restore previews the box with `restoringId` already back. */
+export function boxInputStatements(db: D1Database, collectionId: number, copyId?: number, restoringId = 0) {
     return [
         db.prepare(`SELECT id, inventory_status FROM v2_owned_copies WHERE collection_item_id = ?
             ${copyId === undefined ? '' : 'AND id = ?'}`).bind(collectionId, ...(copyId === undefined ? [] : [copyId])),
-        db.prepare('SELECT id FROM v2_component_definitions WHERE collection_item_id = ?').bind(collectionId),
+        db.prepare(`SELECT id FROM v2_component_definitions WHERE collection_item_id = ?
+            AND (voided_at IS NULL OR id = ?)`).bind(collectionId, restoringId),
         db.prepare(`SELECT k.owned_copy_id, k.component_definition_id, k.inspection_status, k.actual_quantity, k.counted_on
             FROM v2_owned_copies c JOIN v2_copy_components k ON k.owned_copy_id = c.id
             JOIN v2_component_definitions d ON d.id = k.component_definition_id

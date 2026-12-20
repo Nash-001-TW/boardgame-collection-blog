@@ -9,6 +9,7 @@ import { readQuantityHistory, type QuantityHistory } from '../../lib/d1-quantity
 import { classifyStoredComponents } from '../../lib/component-classifier-adapter';
 import { earliestCountDate, maxComponentQuantity, todayInTaipei } from '../../lib/physical-component-values';
 import { readApplicabilityHistory } from '../../lib/component-applicability';
+import { readVoidedComponents } from '../../lib/component-void';
 import AdminIcon from './AdminIcon.astro';
 import ComponentPhotoDialog from './ComponentPhotoDialog.astro';
 import ComponentBatchCreate from './ComponentBatchCreate.astro';
@@ -56,6 +57,7 @@ let boxHistory: Awaited<ReturnType<typeof readBoxHistory>> | undefined;
 let error = '';
 let history: QuantityHistory = { status: 'unavailable' };
 let applicabilityHistory: Awaited<ReturnType<typeof readApplicabilityHistory>> = [];
+let voided: Awaited<ReturnType<typeof readVoidedComponents>> = [];
 try {
     const db = env.DB;
     collection = await db.prepare(`
@@ -68,9 +70,9 @@ try {
     } else {
         const [list, copyList, sleeveList, countList] = await Promise.all([
             db.prepare(`SELECT id, component_name, component_type, quantity_unit, expected_quantity, physical_revision,
-                               physical_creation_token IS NOT NULL AS managed
+                               physical_creation_token IS NOT NULL AS managed, voided_at IS NOT NULL AS voided
                         FROM v2_component_definitions WHERE collection_item_id = ?
-                        ORDER BY id`).bind(collectionId).all<Definition & { managed: number }>(),
+                        ORDER BY id`).bind(collectionId).all<Definition & { managed: number; voided: number }>(),
             db.prepare(`SELECT id, copy_label FROM v2_owned_copies WHERE collection_item_id = ?
                         AND inventory_status = 'in_collection' AND seal_status <> 'sealed' ORDER BY id`).bind(collectionId).all<Copy>(),
             db.prepare(`SELECT r.id, r.component_definition_id, r.quantity_sheets, r.assignment_revision,
@@ -81,11 +83,12 @@ try {
                         FROM v2_copy_components k JOIN v2_owned_copies c ON c.id = k.owned_copy_id
                         JOIN v2_component_definitions d ON d.id = k.component_definition_id
                         WHERE c.collection_item_id = ? AND d.collection_item_id = c.collection_item_id
-                          AND d.physical_creation_token IS NOT NULL`).bind(collectionId).all<Count>(),
+                          AND d.physical_creation_token IS NOT NULL AND d.voided_at IS NULL`).bind(collectionId).all<Count>(),
         ]);
         if (![list, copyList, sleeveList, countList].every(result => result.success)) throw new Error('Read failed');
-        existingComponentNames = list.results.map(row => row.component_name);
-        definitions = list.results.filter(row => row.managed === 1);
+        const activeDefinitions = list.results.filter(row => row.voided === 0);
+        existingComponentNames = activeDefinitions.map(row => row.component_name);
+        definitions = activeDefinitions.filter(row => row.managed === 1);
         copies = copyList.results;
         requirements = sleeveList.results;
         counts = countList.results;
@@ -102,7 +105,7 @@ try {
                 console.warn('Box history unavailable', error instanceof Error ? error.name : typeof error);
             }
         }
-        const classificationDefinitions = copies.length ? list.results : definitions;
+        const classificationDefinitions = copies.length ? activeDefinitions : definitions;
         classifications = new Map((await classifyStoredComponents(db, classificationDefinitions.map(row => row.id), { secret }))
             .map(result => [result.definitionId, result]));
         if (boxRows) {
@@ -119,6 +122,8 @@ try {
         }
         history = await readQuantityHistory(db, collectionId, en);
         applicabilityHistory = await readApplicabilityHistory(db, collectionId);
+        // Most collections have none, so the page's read budget pays for this query only when it is needed.
+        if (list.results.some(row => row.voided === 1)) voided = await readVoidedComponents(db, collectionId);
     }
 } catch (failure) {
     console.error('Physical components unavailable', failure instanceof Error ? failure.name : 'Unknown error');
@@ -403,6 +408,22 @@ const eventDate = new Intl.DateTimeFormat(en ? 'en' : 'zh-TW', {
                                         <button type="button" class="admin-button primary" data-quantity-action="retry" hidden>{t('重新送出同一次更正（不會重複寫入）', 'Resend the same correction (no duplicate write)')}</button>
                                     </div>
                                 </form>
+                                <div class="component-void">
+                                    <h5>{t('作廢組件', 'Void component')}</h5>
+                                    {assigned.length > 0
+                                        ? <p>{t('還有卡套需求使用此組件。請先到「卡套」刪除需求，或改指定其他組件，才能作廢。',
+                                            'Sleeve requirements still use this component. Delete or reassign them under Sleeves before voiding it.')}</p>
+                                        : <form method="post" data-physical-action="void" data-component-name={'#' + component.id + ' ' + component.component_name} class="fields">
+                                            <p>{t('用於誤建的組件。作廢後不再清點或計入完成度，所有副本都會套用；清點、照片與歷史會保留，之後可以還原。',
+                                                'For components added by mistake. It leaves counting and completion for every copy. Counts, photos and history stay, and you can restore it later.')}</p>
+                                            <input type="hidden" name="definitionId" value={component.id} />
+                                            <input type="hidden" name="definitionRevision" value={component.physical_revision} />
+                                            <label>{t('原因（選填）', 'Reason (optional)')}
+                                                <input name="reason" maxlength="500" />
+                                            </label>
+                                            <button type="submit" class="admin-kit-button" data-variant="danger">{t('作廢組件', 'Void component')}</button>
+                                        </form>}
+                                </div>
                             </details>
                         </>}
                         <D1QuantityHistory en={en} history={history} definitionId={component.id} />
@@ -440,6 +461,21 @@ const eventDate = new Intl.DateTimeFormat(en ? 'en' : 'zh-TW', {
                 })}
             </section>
             </details>
+            {voided.length > 0 && <details data-voided-components>
+                <summary>{t(`已作廢組件（${voided.length}）`, `Voided components (${voided.length})`)}</summary>
+                <ul>{voided.map(item => <li data-voided-component={item.id}>
+                    <div>
+                        <strong>#{item.id} {item.name}</strong>
+                        <p>{t('作廢時間：', 'Voided: ')}<time datetime={new Date(item.occurredAt * 1000).toISOString()}>{eventDate.format(item.occurredAt * 1000)}</time>
+                            {item.reason && <>{' · '}{t('原因：', 'Reason: ')}{item.reason}</>}</p>
+                    </div>
+                    {canWrite && <form method="post" data-physical-action="restore" data-component-name={'#' + item.id + ' ' + item.name}>
+                        <input type="hidden" name="definitionId" value={item.id} />
+                        <input type="hidden" name="definitionRevision" value={item.revision} />
+                        <button type="submit" class="admin-kit-button">{t('還原', 'Restore')}</button>
+                    </form>}
+                </li>)}</ul>
+            </details>}
         </>}
         <D1QuantityPreviewDialog en={en} copies={copies} />
     </div>
@@ -520,6 +556,22 @@ const eventDate = new Intl.DateTimeFormat(en ? 'en' : 'zh-TW', {
     [data-component-management] { margin-top: 20px; }
     [data-component-management] > summary { align-content: center; }
     [data-count-row] { overflow-wrap: anywhere; }
+    .component-void { margin-top: 20px; padding-top: 12px; border-top: 1px solid #dad8d0; }
+    .component-void h5 { margin: 0; font-size: 1rem; }
+    .component-void .fields > p { flex-basis: 100%; grid-column: 1 / -1; margin: 0; }
+    .component-void button, [data-voided-components] button { min-height: 44px; }
+    /* The admin theme paints every submit button as primary; voiding must not look like saving. */
+    .physical-manager .component-void form button[type="submit"] { background: var(--bg-surface); border: 1px solid var(--danger); color: var(--danger); }
+    .physical-manager .component-void form button[type="submit"]:hover { background: var(--danger-soft); }
+    .physical-manager [data-voided-components] form button[type="submit"] { background: var(--bg-app); border: 1px solid var(--border-strong); color: var(--ink); }
+    .physical-manager [data-voided-components] form button[type="submit"]:hover { background: var(--wood-soft); }
+    [data-voided-components] { margin-top: 20px; }
+    [data-voided-components] > summary { min-height: 44px; align-content: center; }
+    [data-voided-components] ul { list-style: none; margin: 0; padding: 0; }
+    [data-voided-components] li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+        gap: 12px; padding: 12px 0; border-top: 1px solid #dad8d0; overflow-wrap: anywhere; }
+    [data-voided-components] li > div { flex: 1 1 200px; min-width: 0; }
+    [data-voided-components] li p { margin: 4px 0 0; }
     .count-excluded { background-color: color-mix(in srgb, currentColor 5%, transparent); }
     [data-applicable-count][hidden], [data-applicability-excluded][hidden],
     [data-applicability-empty][hidden] { display: none; }

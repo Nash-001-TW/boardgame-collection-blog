@@ -25,14 +25,14 @@ export const workbenchSql = [
   ) SELECT orders.collection_item_id,count(*) AS total FROM orders CROSS JOIN v2_purchase_orders o
    ON o.id=orders.purchase_order_id WHERE o.status<>'cancelled' GROUP BY orders.collection_item_id`,
  `SELECT collection_item_id,count(*) AS total FROM v2_component_definitions
-   WHERE physical_creation_token IS NOT NULL GROUP BY collection_item_id`,
+   WHERE physical_creation_token IS NOT NULL AND voided_at IS NULL GROUP BY collection_item_id`,
  // Count checked records in each copy's index range. Building the membership set
  // once avoids looking up the same definition and copy again for every check.
  `SELECT c.collection_item_id,c.id AS owned_copy_id,(
     SELECT count(*) FROM v2_copy_components k
     WHERE k.owned_copy_id=c.id AND k.inspection_status='checked'
      AND (c.collection_item_id,+k.component_definition_id) IN (
-      SELECT collection_item_id,id FROM v2_component_definitions WHERE physical_creation_token IS NOT NULL
+      SELECT collection_item_id,id FROM v2_component_definitions WHERE physical_creation_token IS NOT NULL AND voided_at IS NULL
      )
    ) AS total
    FROM v2_owned_copies c WHERE c.inventory_status='in_collection'`,
@@ -42,7 +42,7 @@ export const workbenchSql = [
    CROSS JOIN v2_owned_copies c ON c.id=e.copy_id AND c.collection_item_id=e.collection_id
    CROSS JOIN v2_component_definitions d ON d.id=e.definition_id AND d.collection_item_id=e.collection_id
    LEFT JOIN v2_copy_components k ON k.owned_copy_id=e.copy_id AND k.component_definition_id=e.definition_id
-   WHERE e.not_applicable=1 AND d.physical_creation_token IS NOT NULL AND c.inventory_status='in_collection'
+   WHERE e.not_applicable=1 AND d.physical_creation_token IS NOT NULL AND d.voided_at IS NULL AND c.inventory_status='in_collection'
    GROUP BY e.collection_id,e.copy_id`,
  `SELECT collection_item_id,id,owned_copy_id,quantity_sheets FROM v2_sleeve_requirements`,
  `SELECT c.collection_item_id,a.owned_copy_id,a.requirement_id,sum(a.quantity_sheets) AS total

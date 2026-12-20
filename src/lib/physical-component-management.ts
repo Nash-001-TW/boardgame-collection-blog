@@ -8,6 +8,7 @@ import { currentQuantityEpoch, parseQuantityBaseline, previewSharedQuantity, ver
 import { findComponentKind, componentUnits, maxComponentQuantity, isCountDate } from './physical-component-values';
 import { changeComponentApplicability } from './component-applicability';
 import { evaluateBoxCompletion } from './box-completion';
+import { setComponentVoided } from './component-void';
 import { boxDecisionStatements, completeCopies, evaluatedBox, executeBoxBatch, predictBox, readBoxWrite } from './box-completion-write';
 
 const evidenceSize = `(
@@ -289,7 +290,8 @@ export function writePhysicalComponent(
 ): Promise<StandardComponentWrite>;
 export function writePhysicalComponent(
     db: D1Database, secret: unknown, actor: string, key: string | null, body: Record<string, unknown>,
-): Promise<StandardComponentWrite | QuantityComponentWrite | Awaited<ReturnType<typeof changeComponentApplicability>>>;
+): Promise<StandardComponentWrite | QuantityComponentWrite | Awaited<ReturnType<typeof changeComponentApplicability>>
+    | Awaited<ReturnType<typeof setComponentVoided>>>;
 export async function writePhysicalComponent(
     db: D1Database, secret: unknown, actor: string, key: string | null, body: Record<string, unknown>,
 ) {
@@ -368,6 +370,17 @@ export async function writePhysicalComponent(
             }
         }
         throw new HttpError(409, 'BOX_STATE_BUSY');
+    }
+    if (action === 'void' || action === 'restore') {
+        fields(body, ['action', 'definitionId', 'definitionRevision', 'confirmed', ...(action === 'void' ? ['reason'] : [])]);
+        const reason = body.reason === undefined ? '' : body.reason;
+        if (body.confirmed !== true) throw new HttpError(400, 'COMPONENT_CONFIRMATION_REQUIRED');
+        if (typeof reason !== 'string' || [...reason.trim()].length > 500 || reason.includes('\0')) {
+            throw new HttpError(400, 'INVALID_COMPONENT_INPUT');
+        }
+        return setComponentVoided(db, secret, actor, { kind: action, reason: reason.trim() || null,
+            definitionId: integer(body.definitionId, 1),
+            definitionRevision: integer(body.definitionRevision, 1, Number.MAX_SAFE_INTEGER - 1) });
     }
     if (action !== 'edit' && action !== 'count' && action !== 'assign') throw new HttpError(400, 'INVALID_COMPONENT_ACTION');
     const common = ['action', 'definitionId', 'definitionRevision'];

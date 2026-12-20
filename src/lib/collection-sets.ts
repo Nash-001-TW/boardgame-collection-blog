@@ -101,7 +101,7 @@ export async function readCollectionSets(db: D1Database, { archived }: { archive
             -- definition's language-neutral photo of the linked collection), read in this query.
             (SELECT photo.thumb_key FROM v2_component_definitions d
                 JOIN v2_component_photos photo ON photo.definition_id = d.id AND COALESCE(photo.language_code, '') = ''
-                WHERE d.collection_item_id = m.collection_id ORDER BY d.id LIMIT 1) AS component_photo,
+                WHERE d.collection_item_id = m.collection_id AND d.voided_at IS NULL ORDER BY d.id LIMIT 1) AS component_photo,
             CASE WHEN i.acquisition_status IN ('owned','preordered','wishlist')
                 THEN i.acquisition_status ELSE 'not_owned' END AS status
         FROM matched m LEFT JOIN v2_collection_items i ON i.id = m.collection_id

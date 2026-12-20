@@ -38,7 +38,7 @@ export const collectionProgressSql = [
   ) SELECT count(*) AS total FROM orders CROSS JOIN v2_purchase_orders o
   ON o.id=orders.purchase_order_id WHERE o.status<>'cancelled'`,
  `SELECT count(*) AS total FROM v2_component_definitions
-  WHERE collection_item_id IN (${active}) AND physical_creation_token IS NOT NULL`,
+  WHERE collection_item_id IN (${active}) AND physical_creation_token IS NOT NULL AND voided_at IS NULL`,
  // One indexed subquery per copy avoids the GROUP BY sort, which read every count row twice. The
  // membership list has no reference to the copy, so SQLite evaluates it once per statement.
  `WITH target AS (${active})
@@ -47,7 +47,7 @@ export const collectionProgressSql = [
    WHERE k.owned_copy_id=c.id AND k.inspection_status='checked'
    AND +k.component_definition_id IN (
     SELECT id FROM v2_component_definitions
-    WHERE collection_item_id IN (SELECT id FROM target) AND physical_creation_token IS NOT NULL
+    WHERE collection_item_id IN (SELECT id FROM target) AND physical_creation_token IS NOT NULL AND voided_at IS NULL
    )
   ) AS total
   FROM v2_owned_copies c
@@ -58,7 +58,7 @@ export const collectionProgressSql = [
   CROSS JOIN v2_owned_copies c ON c.id=e.copy_id AND c.collection_item_id=e.collection_id
   CROSS JOIN v2_component_definitions d ON d.id=e.definition_id AND d.collection_item_id=e.collection_id
   LEFT JOIN v2_copy_components k ON k.owned_copy_id=e.copy_id AND k.component_definition_id=e.definition_id
-  WHERE e.collection_id IN (${active}) AND e.not_applicable=1 AND d.physical_creation_token IS NOT NULL
+  WHERE e.collection_id IN (${active}) AND e.not_applicable=1 AND d.physical_creation_token IS NOT NULL AND d.voided_at IS NULL
   AND c.inventory_status='in_collection' GROUP BY e.copy_id`,
  `SELECT id,owned_copy_id,quantity_sheets FROM v2_sleeve_requirements WHERE collection_item_id IN (${active})`,
  `SELECT a.owned_copy_id,a.requirement_id,sum(a.quantity_sheets) AS total

@@ -10,12 +10,13 @@ export const completeCopies = `SELECT b.copy_id FROM v2_box_completion_current b
     JOIN v2_owned_copies c ON c.id = b.copy_id
     WHERE b.collection_id = ? AND b.status = 'complete' AND c.inventory_status IN ('in_collection', 'loaned')`;
 
-export async function readBoxWrite(db: D1Database, collectionId: number, secret: unknown, copyId?: number) {
+export async function readBoxWrite(db: D1Database, collectionId: number, secret: unknown, copyId?: number,
+    restoringId?: number) {
     const batch = await db.batch([
         db.prepare(`SELECT CAST(g.generation AS TEXT) AS generation, m.archived_at IS NOT NULL AS archived
             FROM d1_quantity_collection_generation g LEFT JOIN v2_collection_management m ON m.collection_item_id = g.collection_id
             WHERE g.collection_id = ?`).bind(collectionId),
-        ...boxInputStatements(db, collectionId, copyId),
+        ...boxInputStatements(db, collectionId, copyId, restoringId),
         db.prepare(`SELECT b.copy_id AS copyId, b.status, b.transition_seq AS seq,
             CASE WHEN b.status = 'complete' THEN t.occurred_at END AS confirmedAt
             FROM v2_box_completion_current b LEFT JOIN v2_box_completion_transitions t

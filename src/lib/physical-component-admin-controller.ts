@@ -44,6 +44,8 @@ if (manager) {
     const errors: Record<string, string> = {
         COMPONENT_STATE_CHANGED: t('資料已變更或歸屬不符，請重新載入後再試。', 'The record changed or belongs to another collection. Reload and try again.'),
         BOX_STATE_BUSY: t('整盒狀態正在更新，可用原資料重試。', 'Whole-box state is busy. Retry with the same values.'),
+        COMPONENT_HAS_SLEEVES: t('此組件還有卡套需求或已套用的卡套，不能作廢。', 'This component has sleeve requirements or applied sleeves and cannot be voided.'),
+        COLLECTION_ARCHIVED: t('此收藏已封存，不能變更組件。', 'This collection is archived, so its components cannot change.'),
         COMPONENT_INELIGIBLE: t('組件來源或用途不符合資格。', 'The component source or type is ineligible.'),
         PHYSICAL_TYPE_IN_USE: t('已有清點或卡套關聯，無法變更類型或單位。', 'Counts or sleeve assignments already exist. Type and unit are locked.'),
         INVALID_COMPONENT_INPUT: t('請檢查名稱、數量及類型與單位。卡牌必須使用張。', 'Check the name, quantities, type, and unit. Cards require the card unit.'),
@@ -982,6 +984,16 @@ if (manager) {
         }
         if (data.has('expected')) body.expected = data.get('expected') === '' ? null : Number(data.get('expected'));
         if (action === 'create') body.confirmed = data.has('confirmed');
+        if (action === 'void' || action === 'restore') {
+            const name = form.dataset.componentName;
+            if (!window.confirm(action === 'void'
+                ? t(`要作廢「${name}」嗎？所有副本都不再清點它。清點、照片與歷史會保留，之後可以還原。`,
+                    `Void “${name}”? No copy will count it any more. Counts, photos and history stay, and you can restore it later.`)
+                : t(`要還原「${name}」嗎？它會重新計入所有副本的清點與完成度。`,
+                    `Restore “${name}”? It will count toward every copy's completion again.`))) return;
+            if (action === 'void') body.reason = String(data.get('reason') ?? '').trim();
+            body.confirmed = true;
+        }
         if (action === 'assign') {
             const select = form.elements.namedItem('requirementId');
             if (select instanceof HTMLSelectElement) body.revision = Number(select.selectedOptions[0]?.dataset.revision);
@@ -1045,7 +1057,9 @@ if (manager) {
                 }
                 await completeCreate(form, payload.data, createCount);
             } else {
-                saved(action);
+                saved(action === 'void' || action === 'restore' ? JSON.stringify({ tone: 'success', message: action === 'void'
+                    ? t('組件已作廢。可在頁面底部的「已作廢組件」還原。', 'Component voided. You can restore it under Voided components at the bottom of the page.')
+                    : t('組件已還原。', 'Component restored.') }) : action);
             }
         } catch (error) {
             markBoxStale();

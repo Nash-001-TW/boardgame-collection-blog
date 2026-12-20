@@ -726,3 +726,9 @@ node --import tsx --test tests/public-site-data.test.ts tests/public-site-sqlite
 - **2026-12-19（Asia/Taipei）｜正式資料刪除（使用者授權）**：收藏 #339 誤加的卡套需求 #797（70 張、未指派組件、說明「隨附桌遊寶庫牌套」、套用 0、無舊版對應）以 `wrangler d1 execute` 帶條件刪除 1 筆；核對剩 #798～#807 共 10 筆 70 張，副本 #70 未動。
 - **2026-12-19（Asia/Taipei）｜SLEEVE-REQ-DELETE 本機實作**：使用者要求增加刪除功能。收藏卡套頁每筆需求新增「刪除需求」（確認後永久刪除，無法復原）；`POST /api/admin/sleeves` 新增動作 `requirement-delete`（`id`、`revision`、`collectionId`、`confirmed`），沿用 Access、同源、限流與冪等紀錄。已有套用、收藏已封存、版本不符，或由 V1 轉入（`v2_legacy_id_map` 有對應）者拒絕；已套用與 V1 轉入者不顯示按鈕。`readSleeveWorkflow` 的需求列新增 `migrated`。無 Migration。測試：sleeve-workflow 15/15、`sleeve-workflow-browser.mjs` 全部 PASS、astro check 0 錯誤。使用者確認版面並授權提交部署。
 - **2026-12-19（Asia/Taipei）｜SLEEVE-REQ-DELETE 部署與驗收（唯讀）**：提交 `f2928a6` 推送 `main`，Worker `fa0c86da`（09:27，100%）。內建瀏覽器正式驗收收藏 #339：總需求 70、需求 #798～#807 共 10 筆、#797 已不在、10 筆皆有「刪除需求」按鈕；桌面與 375 寬無水平溢出，按鈕 90×44。未在正式站按下刪除；刪除、取消、鎖定與 V1 轉入的拒絕僅由本機測試覆蓋。
+- **2026-12-20（Asia/Taipei）｜COMPONENT-VOID 已實作、本機已驗證（部署見下一條）**：使用者核准規劃並指示實作。誤建的實體組件可「作廢」與「還原」，不刪除定義、清點、照片或歷史。
+  - **Migration `0037_component_void.sql`**：`v2_component_definitions.voided_at`、不可變事件表 `v2_component_void_events`；`v2_physical_component_candidates` 重建為排除已作廢，使清點、適用性、數量更正與卡套關聯一併拒絕。有卡套需求或已套用卡套者以觸發器拒絕作廢。**必須先套用 0037 再部署程式**，否則讀取 `voided_at` 的頁面會 503；舊程式可在 0037 之後繼續運作。
+  - **程式**：`src/lib/component-void.ts`；`POST /api/admin/collection/components` 新增動作 `void`（選填 `reason`，上限 500 字）與 `restore`，以組件 revision 防止重複與過期寫入，同一 batch 重算整盒完成度。收藏進度、工作台、卡套選單、封面與公開照片排除已作廢組件。
+  - **介面**：組件頁「編輯組件」內的「作廢組件」，頁尾收合區「已作廢組件」；截圖在 `docs/COMPONENT-VOID-screenshots/`。
+  - **測試**：`tests/component-void.test.ts` 11/11（含隔離 D1）；`tests/component-void-browser.mjs` 與 `tests/sleeve-workflow-browser.mjs` 通過；astro check 0 錯誤；全套單元 876/877，唯一失敗 `HEAD parity and public read budgets` 為本機連線中斷（ECONNRESET），單獨重跑通過。六個停在較早 Migration 的舊測試檔補上 0037（其中 K01 只補欄位）。組件頁讀取仍在已採納上限內（61 組件 +252 列，上限 +300）
+  - **限制**：組件分類查詢頁仍列出已作廢組件（分類證據用途）；整盒清點歷史仍顯示其舊清點。正式 #236（收藏 #340）尚未作廢。

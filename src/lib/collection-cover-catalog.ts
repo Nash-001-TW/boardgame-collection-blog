@@ -20,7 +20,7 @@ export const collectionCoverSql = (id: string) => `
    WHERE ci.id = ${id}) AS cover_cache_json,
  (SELECT photo.thumb_key FROM v2_component_definitions d
    JOIN v2_component_photos photo ON photo.definition_id = d.id AND COALESCE(photo.language_code, '') = ''
-   WHERE d.collection_item_id = ${id} ORDER BY d.id LIMIT 1) AS cover_photo`;
+   WHERE d.collection_item_id = ${id} AND d.voided_at IS NULL ORDER BY d.id LIMIT 1) AS cover_photo`;
 
 type CoverColumns = {
  cover_bgg_id?: unknown; cover_notbgg_image?: unknown; cover_notbgg?: unknown; cover_cache_json?: unknown; cover_photo?: unknown;

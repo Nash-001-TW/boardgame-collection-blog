@@ -35,7 +35,7 @@ function fixture(t: TestContext, apply = true) {
     const insert = (id: number, status = 'in_collection', collection = 1) =>
         sql.prepare("INSERT INTO v2_owned_copies(id,collection_item_id,inventory_status,seal_status) VALUES(?,?,?,'unsealed')")
             .run(id, collection, status);
-    if (apply) sql.exec(migrationSql);
+    if (apply) sql.exec(migrationSql + readFileSync('migrations/0037_component_void.sql', 'utf8')); // The shared box reader needs 0037.
     const db = sqliteD1(sql);
     const write = (body: ReturnType<typeof request>, key = crypto.randomUUID().toString(), database = db) =>
         writeCopyInventory(database, 1, 'production', actor, key, body, secret);
