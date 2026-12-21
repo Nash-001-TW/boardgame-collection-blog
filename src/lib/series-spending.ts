@@ -29,10 +29,12 @@ export async function readSeriesSpending(db: D1Database, collectionId: number) {
     const [item] = current.results;
     if (!item) return { status: 'inapplicable' } as const;
 
+    // CROSS JOIN pins the join order: seek the few matching relations first, then their collections.
+    // Left to the planner, every collection rescans the relation index and exhausts the D1 daily read limit.
     const edge = (table: string, key: string, identity: number | null, endpoint: string, filter: string, capped = false) => {
         const query = `SELECT DISTINCT c.id,c.game_id,c.display_name,r.relation_type
-            FROM ${collections} JOIN ${table} r ON ${key}=${endpoint}
-            WHERE ${eligible} AND r.archived_at IS NULL AND ${filter}`;
+            FROM ${table} r CROSS JOIN ${collections}
+            WHERE ${key}=${endpoint} AND ${eligible} AND r.archived_at IS NULL AND ${filter}`;
         // Each source contributes at most 101 distinct IDs, enough to detect truncation even with overlap.
         return db.prepare(capped
             ? `SELECT id,game_id,display_name,relation_type FROM
@@ -53,13 +55,14 @@ export async function readSeriesSpending(db: D1Database, collectionId: number) {
     }
 
     const base = candidates.values().next().value ?? item;
+    // Spell both directions as OR so each uses its own index; `? IN (source, target)` scans the whole table.
     const direct = await readBatch(db, [
         edge('v2_collection_relations', 'c.id', base.id,
             'CASE WHEN r.source_item_id=?1 THEN r.target_item_id ELSE r.source_item_id END',
-            `?1 IN (r.source_item_id,r.target_item_id) AND r.relation_type NOT IN ('bundle_contains','other')`, true),
+            `(r.source_item_id=?1 OR r.target_item_id=?1) AND r.relation_type NOT IN ('bundle_contains','other')`, true),
         edge('v2_game_relations', 'c.game_id', base.game_id,
             'CASE WHEN r.source_game_id=?1 THEN r.target_game_id ELSE r.source_game_id END',
-            `?1 IN (r.source_game_id,r.target_game_id) AND (r.relation_type IN ${baseTypes} OR r.relation_type='same_series')`, true),
+            `(r.source_game_id=?1 OR r.target_game_id=?1) AND (r.relation_type IN ${baseTypes} OR r.relation_type='same_series')`, true),
         edge('site_game_relations', 'c.game_id', base.game_id, 'r.source_game_id', 'r.target_game_id=?', true),
     ]) as Relation[][];
     const labels = ['expansion_of', 'requires_base', 'accessory_for', 'compatible_with', 'same_series',
