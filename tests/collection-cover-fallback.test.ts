@@ -124,7 +124,7 @@ test('paged list and header use both indexes and report isolated D1 reads agains
 });
 
 // HEADER-CPU: the header looks up the static cover itself instead of sending the whole registry to D1.
-// The list still resolves covers in SQL, so it is the oracle for every cache state.
+// LIST-READ: the list now does the same for its page, so both must agree and match the states below.
 test('the header resolves the same covers as the list without sending the static registry', async t => {
  const {db, sqlite} = r02Fixture();
  t.after(() => sqlite.close());

@@ -11,12 +11,20 @@ import {translateGameName} from '../i18n/utils';
 const staticGames=getGames();
 export const publicMetadataRegistry=JSON.stringify(staticGames.filter(g=>g.bgg).map(g=>({id:g.bggId,slug:g.slug,meta:{name:g.bgg!.name,localName:translateGameName(g.bggId,g.bgg!.name,'zh-TW'),alternativeNames:g.bgg!.alternativeNames??[],year:g.bgg!.year,gameType:g.bgg!.gameType,
  thumbnail:g.bgg!.thumbnail||g.bgg!.image,minPlayers:g.bgg!.minPlayers,maxPlayers:g.bgg!.maxPlayers,minPlayTime:g.bgg!.minPlayTime,maxPlayTime:g.bgg!.maxPlayTime,averageRating:g.bgg!.averageRating,averageWeight:g.bgg!.averageWeight,mechanics:g.bgg!.mechanics}})));
-let staticCovers:Map<number,string|null>|undefined;
-/** The registry's cover for one game, for reads that need a single row: binding the whole registry costs
+interface StaticPresentation {image:string|null;minPlayers:number|null;maxPlayers:number|null}
+let staticPresentations:Map<number,StaticPresentation>|undefined;
+/** The registry's cover and player range for one game, for reads that need a few rows: binding the whole registry costs
  * about 5 ms of Worker CPU per query. Same thumbnail/image rule as publicMetadataRegistry. */
-export function publicStaticCover(bggId:number):string|null{
- staticCovers??=new Map(staticGames.filter(g=>g.bgg).map(g=>[g.bggId,g.bgg!.thumbnail||g.bgg!.image||null]));
- return staticCovers.get(bggId)??null;
+function publicStaticPresentations(){
+ return staticPresentations??=new Map(staticGames.filter(g=>g.bgg).map(g=>[g.bggId,{image:g.bgg!.thumbnail||g.bgg!.image||null,
+  minPlayers:g.bgg!.minPlayers??null,maxPlayers:g.bgg!.maxPlayers??null}]));
+}
+export function publicStaticPresentation(bggId:number):StaticPresentation|null{return publicStaticPresentations().get(bggId)??null;}
+export function publicStaticCover(bggId:number):string|null{return publicStaticPresentation(bggId)?.image??null;}
+/** Registry games playable with this many players; an unknown range never matches. */
+export function publicStaticPlayerMatches(players:number):number[]{
+ return [...publicStaticPresentations()].filter(([,{minPlayers:min,maxPlayers:max}])=>typeof min==='number'&&typeof max==='number'
+  &&min>0&&min<=players&&max>=players).map(([id])=>id);
 }
 const active=`c.record_scope='production' AND m.archived_at IS NULL AND n.archived_at IS NULL`;
 const newQualification=`EXISTS(SELECT 1 FROM v2_games g JOIN v2_collection_items c ON c.game_id=g.id

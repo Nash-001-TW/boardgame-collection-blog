@@ -3,7 +3,7 @@ import { getCatalogGameType } from './game-content';
 import { parseGameRef,gameCatalogKey } from './game-identity';
 import type { GameRef } from './game-identity';
 import { adminOwnedSql } from './admin-dashboard-summary';
-import { publicMetadataRegistry, publicStaticCover, publicStaticMetadataSql, publicBggMetadataSql, publicBggPresentationSql, publicNotBggPresentationSql } from './public-site-data';
+import { publicStaticCover, publicStaticPlayerMatches, publicStaticPresentation, publicBggPresentationSql, publicNotBggPresentationSql } from './public-site-data';
 import { safeImage } from './notbgg-public';
 import { componentPhotoKey } from './collection-cover';
 import { readSyncedBggGame, searchSyncedBggGames } from './bgg-d1-catalog';
@@ -391,53 +391,51 @@ export class CollectionV2Writer {
       AND NOT (owned IS NOT 1 AND acquisition_status IN ('owned','wishlist','not_owned','sold','gifted_away'))` : '';
   const presentation = (field: keyof typeof publicBggPresentationSql) =>
    `CASE WHEN n.seq IS NOT NULL THEN ${publicNotBggPresentationSql[field]} ELSE ${publicBggPresentationSql[field]} END`;
-  const sql = `WITH ${publicStaticMetadataSql},
-   bgg AS MATERIALIZED (
-    SELECT g.bgg_id id, ${publicBggMetadataSql} meta
-    FROM (SELECT DISTINCT bgg_id FROM v2_games WHERE bgg_id IS NOT NULL) g
-    LEFT JOIN static s ON s.id=g.bgg_id LEFT JOIN bgg_games b ON b.bgg_id=g.bgg_id
-   ), identified AS (
-    SELECT c.id, c.display_name, c.item_type, c.acquisition_status, c.wishlist, m.archived_at, c.updated_at, c.owned AS owned,
-           ${presentation("image")} AS image, ${presentation("minPlayers")} AS min_players,
-           ${presentation("maxPlayers")} AS max_players,
-           (SELECT COUNT(*) FROM v2_owned_copies copy WHERE copy.collection_item_id=c.id
-              AND copy.inventory_status IN ('in_collection','loaned')) AS copies,
-           COALESCE(n.name, g.primary_name, c.display_name) AS game_name,
-           CASE WHEN n.seq IS NOT NULL THEN 'notbgg'
-                WHEN g.bgg_id IS NOT NULL THEN 'bgg' ELSE 'missing' END AS source,
-           CASE WHEN n.seq IS NOT NULL THEN printf('NotBGG:%06d', n.seq)
-                WHEN g.bgg_id IS NOT NULL THEN 'BGG:' || g.bgg_id END AS source_id,
-           n.archived_at AS source_archived, l.status AS link_status,
-           CASE WHEN n.seq IS NOT NULL AND l.id IS NOT NULL THEN 'BGG:' || l.candidate_bgg_id
-                WHEN l.status = 'linked' THEN printf('NotBGG:%06d', l.seq) END AS linked_source_id,
-           CASE WHEN l.status = 'linked' THEN l.primary_source END AS primary_source,
-           CASE WHEN ? = 'grouped' AND c.game_id IS NOT NULL THEN 'game:' || c.game_id
-                ELSE 'collection:' || c.id END AS group_key
-    FROM (SELECT *, ${adminOwnedSql} AS owned FROM v2_collection_items WHERE record_scope = ?) c
-    LEFT JOIN v2_collection_management m ON m.collection_item_id = c.id
-    LEFT JOIN v2_games g ON g.id = c.game_id
-    LEFT JOIN notbgg_games n ON n.game_id = g.id
-    LEFT JOIN bgg b ON b.id=g.bgg_id AND n.seq IS NULL
-    LEFT JOIN notbgg_bgg_links l
-      ON (n.seq IS NOT NULL AND l.seq = n.seq AND l.status IN ('pending', 'linked'))
-      OR (n.seq IS NULL AND g.bgg_id IS NOT NULL AND l.candidate_bgg_id = g.bgg_id
-          AND l.bgg_game_id = g.id AND l.status = 'linked')
-   ), filtered AS (
-    SELECT * FROM identified
-    WHERE (${tabs[tabIndex]})
-      AND (? IS NULL OR (typeof(min_players) IN ('integer','real') AND typeof(max_players) IN ('integer','real')
-           AND min_players > 0 AND min_players <= ? AND max_players >= ?))
-      AND source = COALESCE(?, source)
+  const sourceKind = `CASE WHEN n.seq IS NOT NULL THEN 'notbgg'
+                WHEN g.bgg_id IS NOT NULL THEN 'bgg' ELSE 'missing' END`;
+  const sourceId = `CASE WHEN n.seq IS NOT NULL THEN printf('NotBGG:%06d', n.seq)
+                WHEN g.bgg_id IS NOT NULL THEN 'BGG:' || g.bgg_id END`;
+  const gameName = 'COALESCE(n.name, g.primary_name, c.display_name)';
+  const heldCopies = `(SELECT COUNT(*) FROM v2_owned_copies copy WHERE copy.collection_item_id=c.id
+              AND copy.inventory_status IN ('in_collection','loaned'))`;
+  // Only a successful D1 cache row counts. A BGG game without one uses the static registry, which stays
+  // in the Worker: see publicStaticPresentation() for the page and publicStaticPlayerMatches() for the filter.
+  const cachedBgg = `LEFT JOIN (SELECT bgg_id, cache_json AS meta FROM bgg_games
+      WHERE last_success_at IS NOT NULL AND cache_json IS NOT NULL) b ON b.bgg_id = g.bgg_id AND n.seq IS NULL`;
+  // D1 bills every row a scan touches, so the scan over all collections joins only what the current
+  // filter and order need. Covers, links and the rest are read for the rows of one page.
+  const needsCopies = sort === 'copies' || copyFilter !== '';
+  const needsGame = keyword !== '' || source !== null || players !== null || (view === 'grouped' && sort === 'name');
+  const sql = `WITH filtered AS (
+    SELECT * FROM (
+     SELECT c.id, c.display_name, c.acquisition_status, c.wishlist, m.archived_at, c.updated_at, c.owned,
+            ${needsCopies ? heldCopies : '0'} AS copies,
+            ${needsGame ? `${gameName} AS game_name, ${sourceKind} AS source, ${sourceId} AS source_id`
+              : 'NULL AS game_name, NULL AS source, NULL AS source_id'},
+            ${players === null ? '1' : `CASE WHEN n.seq IS NULL AND g.bgg_id IS NOT NULL AND b.bgg_id IS NULL
+              THEN g.bgg_id IN (SELECT value FROM json_each(?))
+              ELSE typeof(${presentation('minPlayers')}) IN ('integer','real') AND typeof(${presentation('maxPlayers')}) IN ('integer','real')
+               AND ${presentation('minPlayers')} > 0 AND ${presentation('minPlayers')} <= ? AND ${presentation('maxPlayers')} >= ? END`} AS playable,
+            CASE WHEN ? = 'grouped' AND c.game_id IS NOT NULL THEN 'game:' || c.game_id
+                 ELSE 'collection:' || c.id END AS group_key
+     FROM (SELECT *, ${adminOwnedSql} AS owned FROM v2_collection_items WHERE record_scope = ?) c
+     LEFT JOIN v2_collection_management m ON m.collection_item_id = c.id
+     ${needsGame ? `LEFT JOIN v2_games g ON g.id = c.game_id
+     LEFT JOIN notbgg_games n ON n.game_id = g.id` : ''}
+     ${players === null ? '' : cachedBgg}
+    )
+    WHERE (${tabs[tabIndex]}) AND playable
+      ${source === null ? '' : 'AND source = ?'}
       AND acquisition_status = COALESCE(?, acquisition_status)
       AND wishlist = COALESCE(?, wishlist)
       ${copyFilter}
       AND COALESCE(?, CASE WHEN archived_at IS NULL THEN 'active' ELSE 'archived' END)
           = CASE WHEN archived_at IS NULL THEN 'active' ELSE 'archived' END
-      AND (instr(lower(display_name), ?) > 0 OR instr(lower(game_name), ?) > 0
-           OR lower(source_id) = ? OR CAST(id AS TEXT) = ? OR 'collection:' || id = ?)
-   ), grouped AS (
-    SELECT group_key, MIN(id) id, MAX(updated_at) updated_at,
-           MIN(CASE WHEN ? = 'grouped' THEN game_name ELSE display_name END) name, SUM(copies) copies
+      ${keyword === '' ? '' : `AND (instr(lower(display_name), ?) > 0 OR instr(lower(game_name), ?) > 0
+           OR lower(source_id) = ? OR CAST(id AS TEXT) = ? OR 'collection:' || id = ?)`}
+   ), grouped AS MATERIALIZED (
+    SELECT group_key, MIN(id) id, MAX(updated_at) updated_at, json_group_array(id) ids,
+           MIN(${view === 'grouped' ? 'game_name' : 'display_name'}) name, SUM(copies) copies
     FROM filtered GROUP BY group_key
    ), totals AS (
     SELECT COUNT(*) total FROM grouped
@@ -447,9 +445,28 @@ export class CollectionV2Writer {
     SELECT * FROM grouped ORDER BY ${ordering}
     LIMIT ? OFFSET (SELECT (page - 1) * ? FROM bounds)
    )
-   SELECT bounds.total, bounds.page, f.*, ${componentPhotoSql('f.id', 'f.image')}
-   FROM bounds LEFT JOIN selected p ON 1 LEFT JOIN filtered f ON f.group_key = p.group_key
-   ORDER BY ${ordering.replace(/\b(updated_at|id|name|copies)\b/g, 'p.$1')}, f.id`;
+   SELECT bounds.total, bounds.page,
+          c.id, c.display_name, c.item_type, c.acquisition_status, c.wishlist, m.archived_at, c.updated_at, c.owned,
+          ${presentation('image')} AS image, ${presentation('minPlayers')} AS min_players,
+          ${presentation('maxPlayers')} AS max_players, ${heldCopies} AS copies,
+          ${gameName} AS game_name, ${sourceKind} AS source, ${sourceId} AS source_id,
+          n.archived_at AS source_archived, l.status AS link_status,
+          CASE WHEN n.seq IS NOT NULL AND l.id IS NOT NULL THEN 'BGG:' || l.candidate_bgg_id
+               WHEN l.status = 'linked' THEN printf('NotBGG:%06d', l.seq) END AS linked_source_id,
+          CASE WHEN l.status = 'linked' THEN l.primary_source END AS primary_source,
+          p.group_key, CASE WHEN n.seq IS NULL AND b.bgg_id IS NULL THEN g.bgg_id END AS static_bgg_id, ${componentPhotoSql('c.id', presentation('image'))}
+   FROM bounds LEFT JOIN selected p ON 1
+   LEFT JOIN json_each(p.ids) member ON 1
+   LEFT JOIN (SELECT *, ${adminOwnedSql} AS owned FROM v2_collection_items) c ON c.id = member.value
+   LEFT JOIN v2_collection_management m ON m.collection_item_id = c.id
+   LEFT JOIN v2_games g ON g.id = c.game_id
+   LEFT JOIN notbgg_games n ON n.game_id = g.id
+   ${cachedBgg}
+   LEFT JOIN notbgg_bgg_links l
+     ON (n.seq IS NOT NULL AND l.seq = n.seq AND l.status IN ('pending', 'linked'))
+     OR (n.seq IS NULL AND g.bgg_id IS NOT NULL AND l.candidate_bgg_id = g.bgg_id
+         AND l.bgg_game_id = g.id AND l.status = 'linked')
+   ORDER BY ${ordering.replace(/\b(updated_at|id|name|copies)\b/g, 'p.$1')}, c.id`;
   const [counts, list] = await Promise.all([
    readCollectionSection('counts', async () => {
     const row = await this.db.prepare(`SELECT COUNT(*) AS "all",
@@ -462,10 +479,13 @@ export class CollectionV2Writer {
    }),
    readCollectionSection('list', async () => {
     const result = await this.db.prepare(sql).bind(
-     publicMetadataRegistry, view, scope, players, players, players, source, status,
-     wishlist === null ? null : Number(wishlist), archive, keyword, keyword, keyword, keyword, keyword,
-     view, page, limit, limit, limit, limit
-    ).all<NumberedCollectionItem & CollectionListIdentity & {group_key: string; total: number; page: number}>();
+     ...(players === null ? [] : [JSON.stringify(publicStaticPlayerMatches(players)), players, players]),
+     view, scope, ...(source === null ? [] : [source]), status,
+     wishlist === null ? null : Number(wishlist), archive, ...(keyword === '' ? [] : Array(5).fill(keyword)),
+     page, limit, limit, limit, limit
+    ).all<NumberedCollectionItem & CollectionListIdentity & {
+     group_key: string; total: number; page: number; static_bgg_id: number | null;
+    }>();
     const first = result.results?.[0];
     if (!result.success || !first || !Number.isSafeInteger(first.total) || !Number.isSafeInteger(first.page)) {
      throw new Error('Invalid list result');
@@ -473,8 +493,13 @@ export class CollectionV2Writer {
     const groups = new Map<string, NumberedCollectionGroup>();
     for (const row of result.results) {
      const {id, group_key, display_name, item_type, acquisition_status, wishlist, archived_at, owned,
-      updated_at, copies, image, component_photo, min_players, max_players, total, page, ...identity} = row;
+      updated_at, copies, component_photo, total, page, static_bgg_id, ...rest} = row;
      if (id === null) continue; // The totals row also represents an empty page.
+     const {image: cachedImage, min_players: cachedMin, max_players: cachedMax, ...identity} = rest;
+     const fallback = static_bgg_id === null ? null : publicStaticPresentation(static_bgg_id);
+     const image = fallback ? fallback.image : cachedImage;
+     const min_players = fallback ? fallback.minPlayers : cachedMin;
+     const max_players = fallback ? fallback.maxPlayers : cachedMax;
      let group = groups.get(group_key);
      if (!group) {
       group = {key: group_key, ...identity, items: []};
@@ -482,7 +507,8 @@ export class CollectionV2Writer {
      }
      group.items.push({id, display_name, item_type, acquisition_status, wishlist, archived_at, owned, updated_at,
       copies, image: safeImage(typeof image === 'string' ? image : null),
-      component_photo: componentPhotoKey(component_photo),
+      // SQL cannot see a static cover; like any game image, it takes precedence over the photo.
+      component_photo: image ? null : componentPhotoKey(component_photo),
       min_players: typeof min_players === 'number' && min_players > 0 ? min_players : null,
       max_players: typeof max_players === 'number' && max_players > 0 ? max_players : null});
     }
