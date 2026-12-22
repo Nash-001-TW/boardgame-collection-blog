@@ -274,7 +274,8 @@ const navigation = { ...(selected ? { set: String(selected.id) } : {}), ...(arch
           <header class="set-heading"><h2 id="set-sheet-title">{t('切換套組', 'Switch set')}</h2>
             <button type="button" class="admin-kit-button member-menu" data-sheet-close aria-label={t('關閉', 'Close')}><AdminIcon name="x" size={18}/></button></header>
           <input type="search" data-set-search aria-label={t('搜尋套組', 'Search sets')} placeholder={t('搜尋套組', 'Search sets')}/>
-          <CollectionSetTree rows={active} selected={selected.id} href={href} en={en}/>
+          {/* The controller copies the desktop tree here, so the server renders the directory only once. */}
+          <div data-sheet-tree></div>
         </div>
       </dialog>
     </>}

@@ -660,3 +660,34 @@ test('S09/S2-06 measures the actual GET for 50 sets, 500 members, 300 collection
         await writeCollectionSet(db, 51, 'fixture', 'real-d1-archive', { action: 'archive', revision: 4 });
     } finally { auth.restore(); await dispose(); }
 });
+
+test('SET-CPU members read only the shown BGG cache fields, never the full cache JSON', async () => {
+    const { db, sqlite } = await sleeveWorkflowFixture();
+    try {
+        const member = (id: number, extra: object) => {
+            sqlite.prepare("INSERT INTO bgg_games(bgg_id,name,last_success_at,cache_json) VALUES(?,'x','2026-12-22',?)")
+                .run(id, JSON.stringify({ bggId: id, name: 'Cached ' + id, gameType: 'boardgameexpansion', ...extra }));
+            sqlite.prepare('INSERT INTO v2_collection_set_members(set_id,bgg_id,sort_order) VALUES(1,?,?)').run(id, id);
+        };
+        sqlite.exec("INSERT INTO v2_collection_sets(id,depth,name) VALUES(1,1,'CPU')");
+        const thumbnail = 'https://example.test/t.jpg', image = 'https://example.test/i.jpg';
+        member(920001, { thumbnail, image, description: 'UNUSED-DESCRIPTION' });
+        member(920002, { image });
+        member(920003, { thumbnail: 'javascript:alert(1)', image });
+        member(920004, { thumbnail: 5 });
+        member(920005, { bggId: 1 }); // Ineligible cache: identity mismatch must not supply a name.
+        let wire = '';
+        const spy = { prepare: (sql: string) => db.prepare(sql), batch: async (statements: D1PreparedStatement[]) => {
+            const results = await db.batch(statements);
+            wire = JSON.stringify(results);
+            return results;
+        } } as unknown as D1Database;
+        const [set] = await readCollectionSets(spy, { archived: false });
+        assert.deepEqual(set.members.map(({ name, type, cover }) => [name, type, cover]), [
+            ['Cached 920001', 'boardgameexpansion', thumbnail], ['Cached 920002', 'boardgameexpansion', image],
+            ['Cached 920003', 'boardgameexpansion', image], ['Cached 920004', 'boardgameexpansion', null],
+            ['BGG:920005', 'unknown', null],
+        ]);
+        assert.doesNotMatch(wire, /UNUSED-DESCRIPTION|cache_json/);
+    } finally { sqlite.close(); }
+});

@@ -24,6 +24,10 @@ export function connectCollectionSets(root: HTMLElement) {
         button.textContent = open ? '▾' : '▸';
         button.closest('[data-set-node]')!.querySelector<HTMLElement>(':scope > [data-branch-children]')!.hidden = !open;
     };
+    // The phone sheet opens only through this script, so its directory is a copy of the server-rendered
+    // desktop tree. Copy before wiring the navs below; cloned nodes carry no listeners.
+    const tree = root.querySelector('nav[data-set-nav] > .set-tree-list');
+    if (tree) root.querySelector<HTMLElement>('[data-sheet-tree]')?.appendChild(tree.cloneNode(true));
     for (const nav of findAll('[data-set-nav]')) {
         const branches = Array.from(nav.querySelectorAll<HTMLButtonElement>('[data-branch]'));
         branches.forEach(button => button.addEventListener('click', () => setBranch(button, button.getAttribute('aria-expanded') !== 'true')));

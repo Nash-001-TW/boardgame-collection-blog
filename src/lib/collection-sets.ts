@@ -1,4 +1,4 @@
-import { eligibleCache, gameFromCache, readSyncedBggGame } from './bgg-d1-catalog';
+import { eligibleCache, readSyncedBggGame } from './bgg-d1-catalog';
 import { getGames } from './games';
 import { HttpError } from './notbgg-admin-api';
 import { componentPhotoKey } from './collection-cover';
@@ -16,9 +16,12 @@ type MemberRow = Identity & {
 };
 type Status = 'owned' | 'preordered' | 'wishlist' | 'not_owned';
 type MemberData = MemberRow & {
-    cache_json: string | null; notbgg_name: string | null; notbgg_type: string | null; notbgg_image: string | null;
+    cache_name: string | null; cache_type: string | null; cache_thumbnail: string | null; cache_image: string | null;
+    notbgg_name: string | null; notbgg_type: string | null; notbgg_image: string | null;
     status: Status; collection_count: number; collection_id: number | null; collection_name: string | null; component_photo: string | null;
 };
+// Built once per isolate: the static catalog cannot change while the Worker runs.
+let catalog: Map<number, ReturnType<typeof getGames>[number]> | undefined;
 const componentPhotoUrl = (value: string | null) => {
     const key = componentPhotoKey(value);
     return key ? '/api/admin/collection/component-photos/' + key : null;
@@ -75,7 +78,11 @@ export async function readCollectionSets(db: D1Database, { archived }: { archive
         db.prepare(`WITH visible AS (
             SELECT m.*, n.name AS notbgg_name, n.type AS notbgg_type,
                 coalesce(n.thumbnail_url, n.image_url) AS notbgg_image,
-                b.cache_json, coalesce(g.id, n.game_id) AS game_id
+                -- Only the four fields shown: parsing every member's full BGG cache in the Worker exceeded
+                -- the free plan's CPU limit (Error 1102). eligibleCache already validates name and type.
+                json_extract(b.cache_json, '$.name') AS cache_name, json_extract(b.cache_json, '$.gameType') AS cache_type,
+                json_extract(b.cache_json, '$.thumbnail') AS cache_thumbnail, json_extract(b.cache_json, '$.image') AS cache_image,
+                coalesce(g.id, n.game_id) AS game_id
             FROM v2_collection_sets s JOIN v2_collection_set_members m ON m.set_id = s.id
             LEFT JOIN notbgg_games n ON n.seq = m.notbgg_seq
             LEFT JOIN bgg_games b ON b.bgg_id = m.bgg_id AND ${eligibleCache.replace(/\bbgg_id\b/g, 'b.bgg_id')}
@@ -95,7 +102,7 @@ export async function readCollectionSets(db: D1Database, { archived }: { archive
             FROM visible v
         )
         SELECT m.id, m.set_id, m.bgg_id, m.notbgg_seq, m.sort_order, m.archived_at, m.role,
-            m.notbgg_name, m.notbgg_type, m.notbgg_image, m.cache_json, m.collection_id, m.collection_count,
+            m.notbgg_name, m.notbgg_type, m.notbgg_image, m.cache_name, m.cache_type, m.cache_thumbnail, m.cache_image, m.collection_id, m.collection_count,
             i.display_name AS collection_name,
             -- SET-PHOTO-20261208-01: same pick as the collection list's componentPhotoSql (first
             -- definition's language-neutral photo of the linked collection), read in this query.
@@ -145,16 +152,16 @@ export async function readCollectionSets(db: D1Database, { archived }: { archive
         throw new Error('Collection set read failed');
     }
     const costsByMember = Map.groupBy(costs.results as CostRow[], row => row.member_id);
-    const catalog = new Map(getGames().filter(game => game.bgg).map(game => [game.bggId, game]));
+    const games = catalog ??= new Map(getGames().filter(game => game.bgg).map(game => [game.bggId, game]));
     const decorated = (members.results as MemberData[]).map(member => {
-        const { cache_json, notbgg_name, notbgg_type, notbgg_image, component_photo, ...fields } = member;
-        const game = member.bgg_id === null ? null : catalog.get(member.bgg_id) ??
-            (cache_json ? gameFromCache({ bgg_id: member.bgg_id, cache_json }) : null);
+        const { cache_name, cache_type, cache_thumbnail, cache_image, notbgg_name, notbgg_type, notbgg_image, component_photo, ...fields } = member;
+        const game = member.bgg_id === null ? undefined : games.get(member.bgg_id);
         const identity = identityKey(member);
-        const catalogCover = member.bgg_id === null ? safeImage(notbgg_image) : safeImage(game?.bgg?.thumbnail || game?.bgg?.image);
+        const catalogCover = member.bgg_id === null ? safeImage(notbgg_image) : game
+            ? safeImage(game.bgg?.thumbnail || game.bgg?.image) : safeImage(cache_thumbnail) ?? safeImage(cache_image);
         const photoCover = catalogCover ? null : componentPhotoUrl(component_photo);
-        return { ...fields, identity, name: game?.name ?? notbgg_name ?? identity,
-            type: game?.bgg?.gameType ?? notbgg_type ?? 'unknown', costs: sumCosts(costsByMember.get(member.id) ?? []),
+        return { ...fields, identity, name: game?.name ?? cache_name ?? notbgg_name ?? identity,
+            type: game?.bgg?.gameType ?? cache_type ?? notbgg_type ?? 'unknown', costs: sumCosts(costsByMember.get(member.id) ?? []),
             // SET-Q410 (R1-11): covers come only from the static catalog, the bgg_games cache or the
             // NotBGG record already read here; never from a BGG API call. Without one, the linked
             // collection's component photo is served by the protected admin photo route.
