@@ -44,7 +44,7 @@ test('physical-component route validates collection and scope and isolates the t
     const prepare = fixture.db.prepare.bind(fixture.db);
     let failHeader = true;
     fixture.db.prepare = (sql: string) => {
-        if (failHeader ? sql.includes('AS game_name') && sql.includes('WITH static')
+        if (failHeader ? sql.includes('AS game_name') && sql.includes('AS relink_count')
             : sql.includes('SELECT c.display_name, c.record_scope')) {
             throw new Error('Synthetic read failure');
         }
@@ -189,7 +189,7 @@ test('sleeve and purchase tabs validate ID and scope and isolate purchase read f
     const prepare = db.prepare.bind(db);
     let failHeader = false;
     db.prepare = (sql: string) => {
-        if (failHeader ? sql.includes('AS game_name') && sql.includes('WITH static')
+        if (failHeader ? sql.includes('AS game_name') && sql.includes('AS relink_count')
             : sql.includes('FROM v2_purchase_orders o JOIN v2_purchase_order_reconciliation')) {
             throw new Error('Synthetic read failure');
         }

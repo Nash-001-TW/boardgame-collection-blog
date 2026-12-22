@@ -3,7 +3,7 @@ import { getCatalogGameType } from './game-content';
 import { parseGameRef,gameCatalogKey } from './game-identity';
 import type { GameRef } from './game-identity';
 import { adminOwnedSql } from './admin-dashboard-summary';
-import { publicMetadataRegistry, publicStaticMetadataSql, publicBggMetadataSql, publicBggPresentationSql, publicNotBggPresentationSql } from './public-site-data';
+import { publicMetadataRegistry, publicStaticCover, publicStaticMetadataSql, publicBggMetadataSql, publicBggPresentationSql, publicNotBggPresentationSql } from './public-site-data';
 import { safeImage } from './notbgg-public';
 import { componentPhotoKey } from './collection-cover';
 import { readSyncedBggGame, searchSyncedBggGames } from './bgg-d1-catalog';
@@ -204,11 +204,12 @@ export async function readCollectionHeader(db: D1Database, id: number, scope: Co
  const result = await readCollectionSection('header', async () => {
   const image = `CASE WHEN n.seq IS NOT NULL THEN ${publicNotBggPresentationSql.image}
          ELSE ${publicBggPresentationSql.image} END`;
-  const row = await db.prepare(`WITH ${publicStaticMetadataSql},
-   bgg AS (
-    SELECT ${publicBggMetadataSql} AS meta
+  // publicBggMetadataSql prefers the D1 cache over the static registry. D1 answers the cache half and
+  // names the game whose static cover applies; that one cover is looked up below, not sent to D1.
+  const row = await db.prepare(`WITH bgg AS (
+    SELECT CASE WHEN b.last_success_at IS NOT NULL THEN b.cache_json END AS meta,g.bgg_id
     FROM v2_collection_items ci JOIN v2_games g ON g.id=ci.game_id
-    LEFT JOIN static s ON s.id=g.bgg_id LEFT JOIN bgg_games b ON b.bgg_id=g.bgg_id
+    LEFT JOIN bgg_games b ON b.bgg_id=g.bgg_id
     WHERE ci.id=? AND ci.record_scope=? AND g.bgg_id IS NOT NULL
    )
    SELECT c.display_name, COALESCE(n.name,g.primary_name,c.display_name) AS game_name,
@@ -219,14 +220,19 @@ export async function readCollectionHeader(db: D1Database, id: number, scope: Co
        AND copy.inventory_status IN ('in_collection','loaned')) AS copies,
     (SELECT COUNT(*) FROM v2_collection_game_changes gc WHERE gc.collection_item_id=c.id) AS relink_count,
     (SELECT MAX(gc.revision) FROM v2_collection_game_changes gc WHERE gc.collection_item_id=c.id) AS relink_revision,
+    CASE WHEN b.meta IS NULL THEN b.bgg_id END AS static_cover_id,
     ${image} AS image, ${componentPhotoSql('c.id', image)}
    FROM (SELECT *, ${adminOwnedSql} AS owned FROM v2_collection_items WHERE id=? AND record_scope=?) c
    LEFT JOIN v2_collection_management m ON m.collection_item_id=c.id
    LEFT JOIN v2_games g ON g.id=c.game_id
    LEFT JOIN notbgg_games n ON n.game_id=g.id
    LEFT JOIN bgg b ON n.seq IS NULL`)
-   .bind(publicMetadataRegistry,id,scope,id,scope).first<CollectionHeader>();
-  return {row: row && {...row, image: safeImage(row.image), component_photo: componentPhotoKey(row.component_photo)}};
+   .bind(id,scope,id,scope).first<CollectionHeader & {static_cover_id: number | null}>();
+  if (!row) return {row: null};
+  const {static_cover_id, ...header} = row;
+  const cover = static_cover_id === null ? header.image : publicStaticCover(static_cover_id);
+  // A game image, even one safeImage rejects, still takes precedence over the component photo.
+  return {row: {...header, image: safeImage(cover), component_photo: cover ? null : componentPhotoKey(header.component_photo)}};
  });
  return result?.row;
 }

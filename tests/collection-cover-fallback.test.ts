@@ -3,6 +3,7 @@ import test from 'node:test';
 import type { SQLInputValue } from 'node:sqlite';
 import { collectionCover } from '../src/lib/collection-cover';
 import { CollectionV2Writer, readCollectionHeader } from '../src/lib/collection-v2-management';
+import { getGames } from '../src/lib/games';
 import { r02Fixture } from './helpers/admin-dashboard-preview';
 import { isolatedNotBggD1, migrateIsolatedD1 } from './helpers/notbgg-local-d1';
 
@@ -120,4 +121,42 @@ test('paged list and header use both indexes and report isolated D1 reads agains
   assert.ok(after.results[0].component_photo);
   t.diagnostic(`${['20','100','header'][index]} D1 rows_read ${before.meta.rows_read} -> ${after.meta.rows_read}, duration ms ${before.meta.duration} -> ${after.meta.duration}`);
  }
+});
+
+// HEADER-CPU: the header looks up the static cover itself instead of sending the whole registry to D1.
+// The list still resolves covers in SQL, so it is the oracle for every cache state.
+test('the header resolves the same covers as the list without sending the static registry', async t => {
+ const {db, sqlite} = r02Fixture();
+ t.after(() => sqlite.close());
+ const games = getGames().filter(game => game.bgg?.thumbnail).slice(0, 8);
+ const cached = 'https://example.invalid/cached.webp';
+ const states: ([string | null, string | null] | null)[] = [null, [null, null], [null, JSON.stringify({thumbnail: cached})],
+  ['2026-12-01', null], ['2026-12-01', JSON.stringify({thumbnail: cached})], ['2026-12-01', JSON.stringify({image: cached})],
+  ['2026-12-01', '{}'], ['2026-12-01', JSON.stringify({thumbnail: '', image: cached})]];
+ const photo = sqlite.prepare(`INSERT INTO v2_component_photos
+  (definition_id,object_key,thumb_key,content_type,width,height,byte_size,is_public) VALUES (?, ?, ?, 'image/webp', 1, 1, 1, 0)`);
+ for (const [index, state] of states.entries()) {
+  const id = 5000 + index, {bggId, name} = games[index];
+  sqlite.prepare('INSERT INTO v2_games(id,bgg_id,primary_name) VALUES (?,?,?)').run(id, bggId, name);
+  sqlite.prepare('INSERT INTO v2_collection_items(id,game_id,display_name) VALUES (?,?,?)').run(id, id, name);
+  sqlite.prepare("INSERT INTO v2_component_definitions(id,collection_item_id,component_name) VALUES (?,?,'Cards')").run(id, id);
+  photo.run(id, key(id + 1000), key(id));
+  if (state) sqlite.prepare('INSERT INTO bgg_games(bgg_id,name,last_success_at,cache_json) VALUES (?,?,?,?)').run(bggId, name, ...state);
+ }
+ const rows = (await new CollectionV2Writer(db).listNumbered('production', {...options, limit: 100}))
+  .list!.groups.flatMap(group => group.items);
+ let sent = 0;
+ const prepare = db.prepare.bind(db);
+ db.prepare = sql => {
+  const statement = prepare(sql), bind = statement.bind.bind(statement);
+  statement.bind = (...args: SQLInputValue[]) => { sent = JSON.stringify({sql, args}).length; return bind(...args); };
+  return statement;
+ };
+ const pick = (row: {image?: unknown; component_photo?: unknown} | null | undefined) => [row?.image ?? null, row?.component_photo ?? null];
+ for (const row of rows) assert.deepEqual(pick(await readCollectionHeader(db, row.id, 'production')), pick(row), String(row.id));
+ const covers = await Promise.all(states.map(async (_, index) => pick(await readCollectionHeader(db, 5000 + index, 'production'))));
+ for (const index of [0, 1, 2, 3]) assert.deepEqual(covers[index], [games[index].bgg!.thumbnail, null]);
+ for (const index of [4, 5]) assert.deepEqual(covers[index], [cached, null]);
+ for (const index of [6, 7]) assert.deepEqual(covers[index], [null, key(5000 + index)]);
+ assert.ok(sent > 0 && sent < 10_000, `header request is ${sent} characters`);
 });

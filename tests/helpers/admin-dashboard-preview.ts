@@ -144,7 +144,7 @@ export function collectionDetailFixture(failure?: 'header' | 'copies') {
     const {db, sqlite} = r02Fixture();
     const prepare = db.prepare.bind(db);
     db.prepare = (sql: string) => {
-        if ((failure === 'header' && sql.includes('AS game_name') && sql.includes('WITH static')) ||
+        if ((failure === 'header' && sql.includes('AS game_name') && sql.includes('AS relink_count')) ||
             (failure === 'copies' && sql.includes('condition_details') && sql.includes('LIMIT 21'))) {
             throw new Error('Synthetic detail read failure');
         }
