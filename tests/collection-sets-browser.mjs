@@ -493,6 +493,18 @@ try {
         await writeFile(join(output, 'collection-sets-' + width + '-zh-TW-long-empty.png'), Buffer.from(data, 'base64'));
     }
     console.log('PASS long name, no child sets, no members and no costs');
+    // SET-CPU: the directory is a raw HTML string, so a set name must never become markup or an attribute.
+    const original = sqlite.prepare('SELECT name FROM v2_collection_sets WHERE id=?').get(longSet).name;
+    const hostile = `"><img src=x onerror="document.documentElement.dataset.injected='1'"> &amp; 'x'`;
+    sqlite.prepare('UPDATE v2_collection_sets SET name=? WHERE id=?').run(hostile, longSet);
+    await navigate(page + '?set=' + longSet);
+    const escaped = await evaluate(id => ({ injected: document.documentElement.dataset.injected ?? null,
+        images: document.querySelectorAll('.set-tree-list img').length,
+        nodes: [...document.querySelectorAll('.set-tree-list a[href$="set=' + id + '"]')].map(link =>
+            [link.querySelector('.set-tree-name').textContent, link.closest('[data-set-node]').dataset.name]) }), longSet);
+    assert.deepEqual(escaped, { injected: null, images: 0, nodes: [[hostile, hostile], [hostile, hostile]] });
+    sqlite.prepare('UPDATE v2_collection_sets SET name=? WHERE id=?').run(original, longSet);
+    console.log('PASS set names are escaped in the directory and its phone copy');
     await viewport(1440);
     await navigate(page + '?set=' + leaf);
     await action('member_remove');

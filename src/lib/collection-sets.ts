@@ -22,6 +22,11 @@ type MemberData = MemberRow & {
 };
 // Built once per isolate: the static catalog cannot change while the Worker runs.
 let catalog: Map<number, ReturnType<typeof getGames>[number]> | undefined;
+/** Free-plan CPU: a page shows one set, so per-set detail is computed on first use only. */
+function once<T>(compute: () => T) {
+    let result: { value: T } | undefined;
+    return () => (result ??= { value: compute() }).value;
+}
 const componentPhotoUrl = (value: string | null) => {
     const key = componentPhotoKey(value);
     return key ? '/api/admin/collection/component-photos/' + key : null;
@@ -151,25 +156,28 @@ export async function readCollectionSets(db: D1Database, { archived }: { archive
     if (!sets.success || !members.success || !costs.success || !alternatives.success) {
         throw new Error('Collection set read failed');
     }
+    // Fail the whole read on an unusable amount, before any lazy total below is used while rendering.
+    sumCosts(costs.results as CostRow[]);
     const costsByMember = Map.groupBy(costs.results as CostRow[], row => row.member_id);
     const games = catalog ??= new Map(getGames().filter(game => game.bgg).map(game => [game.bggId, game]));
-    const decorated = (members.results as MemberData[]).map(member => {
+    const known = (members.results as MemberData[]).map(member => ({ ...member, identity: identityKey(member) }));
+    const decorate = (member: (typeof known)[number]) => {
         const { cache_name, cache_type, cache_thumbnail, cache_image, notbgg_name, notbgg_type, notbgg_image, component_photo, ...fields } = member;
         const game = member.bgg_id === null ? undefined : games.get(member.bgg_id);
-        const identity = identityKey(member);
+        const { identity } = member;
         const catalogCover = member.bgg_id === null ? safeImage(notbgg_image) : game
             ? safeImage(game.bgg?.thumbnail || game.bgg?.image) : safeImage(cache_thumbnail) ?? safeImage(cache_image);
         const photoCover = catalogCover ? null : componentPhotoUrl(component_photo);
-        return { ...fields, identity, name: game?.name ?? cache_name ?? notbgg_name ?? identity,
+        return { ...fields, name: game?.name ?? cache_name ?? notbgg_name ?? identity,
             type: game?.bgg?.gameType ?? cache_type ?? notbgg_type ?? 'unknown', costs: sumCosts(costsByMember.get(member.id) ?? []),
             // SET-Q410 (R1-11): covers come only from the static catalog, the bgg_games cache or the
             // NotBGG record already read here; never from a BGG API call. Without one, the linked
             // collection's component photo is served by the protected admin photo route.
             // The page labels a component photo like the collection list does (SET-PHOTO-LABEL-20261208-01).
             cover: catalogCover ?? photoCover, cover_is_component_photo: photoCover !== null };
-    });
+    };
     const rows = sets.results as SetRow[];
-    const memberById = new Map(decorated.map(member => [member.id, member]));
+    const memberById = new Map(known.map(member => [member.id, member]));
     // SET-Q413/Q420 apply to options too: an option member counts only when owned now.
     const ownedMember = (id: number) => memberById.get(id)?.status === 'owned';
     const alternativesBySet = new Map<number, Alternative[]>();
@@ -191,17 +199,25 @@ export async function readCollectionSets(db: D1Database, { archived }: { archive
         const { set_id, name } = group[0];
         alternativesBySet.set(set_id, [...alternativesBySet.get(set_id) ?? [], { id: group[0].alternative_id, name, options, met, nearest }]);
     }
-    const counts = (items: typeof decorated, scopedAlternatives: Alternative[]) => {
+    const counts = (items: typeof known, scopedAlternatives: Alternative[]) => {
         // SET-Q432: members used by an alternative count only through it, whatever their S3 role.
         const inAlternative = new Set(scopedAlternatives.flatMap(alternative => alternative.options
             .flatMap(option => option.memberIds.flatMap(id => memberById.get(id)?.identity ?? []))));
-        const identities = (filter: (member: (typeof decorated)[number]) => boolean) =>
-            new Set(items.filter(filter).map(member => member.identity));
-        const owned = identities(member => member.status === 'owned');
+        // One pass: this runs for every set on each page load.
+        const total = new Set<string>(), owned = new Set<string>(), preordered = new Set<string>(), wishlist = new Set<string>();
         // The API keeps an identity in one active set (SET-Q378), but the tables allow more: an identity
         // counts as required when any of its rows in scope is required, so it is never counted twice.
-        const required = identities(member => member.role === 'required' && !inAlternative.has(member.identity));
-        const optional = [...identities(member => !inAlternative.has(member.identity))].filter(identity => !required.has(identity));
+        const required = new Set<string>(), standalone = new Set<string>();
+        for (const { identity, status, role } of items) {
+            total.add(identity);
+            if (status === 'owned') owned.add(identity);
+            else if (status === 'preordered') preordered.add(identity);
+            else if (status === 'wishlist') wishlist.add(identity);
+            if (inAlternative.has(identity)) continue;
+            standalone.add(identity);
+            if (role === 'required') required.add(identity);
+        }
+        const optional = [...standalone].filter(identity => !required.has(identity));
         // SET-Q413/Q420: completion counts only members owned now; preordered, wishlist, sold and given
         // away are still missing. SET-Q414: optional members are counted apart and never affect completion.
         // SET-Q431: each alternative is one required unit, satisfied or not.
@@ -209,10 +225,10 @@ export async function readCollectionSets(db: D1Database, { archived }: { archive
         const requiredUnits = required.size + scopedAlternatives.length;
         const requiredOwned = [...required].filter(identity => owned.has(identity)).length + alternativesMet;
         return {
-            total: identities(() => true).size,
+            total: total.size,
             owned: owned.size,
-            preordered: identities(member => member.status === 'preordered').size,
-            wishlist: identities(member => member.status === 'wishlist').size,
+            preordered: preordered.size,
+            wishlist: wishlist.size,
             required: requiredUnits, requiredOwned,
             optional: optional.length, optionalOwned: optional.filter(identity => owned.has(identity)).length,
             alternatives: scopedAlternatives.length, alternativesMet,
@@ -220,34 +236,43 @@ export async function readCollectionSets(db: D1Database, { archived }: { archive
             complete: requiredUnits > 0 && requiredOwned === requiredUnits,
         };
     };
-    const bySet = Map.groupBy(decorated, member => member.set_id);
+    const bySet = Map.groupBy(known, member => member.set_id);
     const byParent = Map.groupBy(rows, row => row.parent_set_id);
     const subtreeSets = (row: SetRow): SetRow[] => [row,
         ...(byParent.get(row.id) ?? []).filter(child => !!child.archived_at === !!row.archived_at).flatMap(subtreeSets)];
-    const subtree = (row: SetRow): typeof decorated => subtreeSets(row).flatMap(set => bySet.get(set.id) ?? []);
-    const spending = (items: typeof decorated) => ({
+    const subtree = (row: SetRow): typeof known => subtreeSets(row).flatMap(set => bySet.get(set.id) ?? []);
+    const spending = (items: typeof known) => ({
         costs: sumCosts(items.flatMap(member => costsByMember.get(member.id) ?? [])),
         // SET-Q404: only members already bought (owned or preordered) can be missing a cost.
         missing: new Set(items.filter(member => (member.status === 'owned' || member.status === 'preordered')
             && !costsByMember.has(member.id)).map(member => member.identity)).size,
     });
     return rows.map(row => {
-        const direct = bySet.get(row.id) ?? [], all = subtree(row);
+        const direct = bySet.get(row.id) ?? [];
         const own = alternativesBySet.get(row.id) ?? [];
-        const used = new Set(own.flatMap(alternative => alternative.options.flatMap(option => option.memberIds)));
-        // SET-Q433: "missing required" = required members outside alternatives that are not owned, plus
-        // the unowned members of the nearest option of each unsatisfied alternative.
-        const missing = new Set([
-            ...direct.filter(member => member.role === 'required' && !used.has(member.id) && member.status !== 'owned').map(member => member.id),
-            ...own.filter(alternative => alternative.met === null).flatMap(alternative => alternative.options
-                .find(option => option.id === alternative.nearest)!.memberIds.filter(id => !ownedMember(id))),
-        ]);
+        const members = once(() => {
+            const used = new Set(own.flatMap(alternative => alternative.options.flatMap(option => option.memberIds)));
+            // SET-Q433: "missing required" = required members outside alternatives that are not owned, plus
+            // the unowned members of the nearest option of each unsatisfied alternative.
+            const missing = new Set([
+                ...direct.filter(member => member.role === 'required' && !used.has(member.id) && member.status !== 'owned').map(member => member.id),
+                ...own.filter(alternative => alternative.met === null).flatMap(alternative => alternative.options
+                    .find(option => option.id === alternative.nearest)!.memberIds.filter(id => !ownedMember(id))),
+            ]);
+            return direct.map(member => ({ ...decorate(member), missing_required: missing.has(member.id) }));
+        });
+        const directCounts = once(() => counts(direct, own));
+        const subtreeCounts = once(() => counts(subtree(row),
+            subtreeSets(row).flatMap(set => alternativesBySet.get(set.id) ?? [])));
+        const directSpending = once(() => spending(direct));
+        const subtreeSpending = once(() => spending(subtree(row)));
+        // Enumerable getters keep the API's JSON and object comparisons unchanged.
         return {
-            ...row, members: direct.map(member => ({ ...member, missing_required: missing.has(member.id) })),
+            ...row, get members() { return members(); },
             alternatives: own,
-            direct: counts(direct, own),
-            subtree: counts(all, subtreeSets(row).flatMap(set => alternativesBySet.get(set.id) ?? [])),
-            directSpending: spending(direct), subtreeSpending: spending(all),
+            get direct() { return directCounts(); },
+            get subtree() { return subtreeCounts(); },
+            get directSpending() { return directSpending(); }, get subtreeSpending() { return subtreeSpending(); },
         };
     });
 }

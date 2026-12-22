@@ -105,7 +105,7 @@ const navigation = { ...(selected ? { set: String(selected.id) } : {}), ...(arch
           <div class="set-nav-tools">
             <button class="admin-kit-button" data-branches="open">{t('全部展開', 'Expand all')}</button><button class="admin-kit-button" data-branches="close">{t('全部收合', 'Collapse all')}</button>
           </div>
-          <CollectionSetTree rows={active} selected={selected.id} href={href} en={en}/>
+          <CollectionSetTree rows={active} selected={selected.id} href={href} en={en}><AdminIcon slot="icon" name="collection" size={16}/></CollectionSetTree>
         </nav>
         <div class="set-stack">
           <section class="set-card set-summary" aria-labelledby="set-current-name">

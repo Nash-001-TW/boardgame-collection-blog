@@ -1,53 +1,52 @@
 ---
 import type { readCollectionSets } from '../../lib/collection-sets';
-import AdminIcon from './AdminIcon.astro';
 interface Props {
   rows: Awaited<ReturnType<typeof readCollectionSets>>;
-  parent?: number | null;
   selected?: number;
   href: (id: number) => string;
   en: boolean;
 }
-const { rows, parent = null, selected, href, en } = Astro.props;
-const children = rows.filter(row => row.parent_set_id === parent && !row.archived_at);
+const { rows, selected, href, en } = Astro.props;
+// One string instead of an Astro component per node: rendering 70+ nodes dominated this page's Worker
+// CPU (Error 1102 on the free plan). Every dynamic value must go through escape().
+const escape = (value: string) => value.replace(/[&<>"']/g, character => `&#${character.charCodeAt(0)};`);
+const icon = await Astro.slots.render('icon');
+const byParent = Map.groupBy(rows.filter(row => !row.archived_at), row => row.parent_set_id);
+const nodes = (parent: number | null): string => (byParent.get(parent) ?? []).map(row => {
+  const name = escape(row.name), { required, requiredOwned, complete } = row.subtree;
+  const hasChildren = byParent.has(row.id);
+  return `<li data-set-node data-name="${name}"><div class="set-tree-entry">`
+    + (hasChildren
+      ? `<button type="button" class="admin-kit-button" data-branch aria-expanded="true" aria-label="${en ? 'Toggle children of ' : '展開或收合子套組：'}${name}">▾</button>`
+      : '<span class="set-tree-spacer" aria-hidden="true"></span>')
+    + `<a href="${escape(href(row.id))}"${row.id === selected ? ' aria-current="page"' : ''}>${icon}<span class="set-tree-name">${name}</span>`
+    // SET-S3 (Q427 A): required completion; a check marks a complete set, a dash a set without required members.
+    + (required
+      ? `<small${complete ? ' data-complete' : ''}>${complete ? `<span class="set-tree-check" role="img" aria-label="${en ? 'Complete' : '完整'}">✓</span>` : ''}${requiredOwned}/${required}</small>`
+      : `<small class="set-tree-none" aria-label="${en ? 'No required items set' : '尚未設定必要項目'}">—</small>`)
+    + '</a></div>'
+    + (hasChildren ? `<div data-branch-children><ul class="set-tree-list">${nodes(row.id)}</ul></div>` : '')
+    + '</li>';
+}).join('');
 ---
-<ul class="set-tree-list">
-  {children.map(row => {
-    const hasChildren = rows.some(child => child.parent_set_id === row.id && !child.archived_at);
-    return <li data-set-node data-name={row.name}>
-      <div class="set-tree-entry">
-        {hasChildren && <button type="button" class="admin-kit-button" data-branch aria-expanded="true"
-          aria-label={(en ? 'Toggle children of ' : '展開或收合子套組：') + row.name}>▾</button>}
-        {!hasChildren && <span class="set-tree-spacer" aria-hidden="true"></span>}
-        <a href={href(row.id)} aria-current={row.id === selected ? 'page' : undefined}>
-          <AdminIcon name="collection" size={16}/>
-          <span class="set-tree-name">{row.name}</span>
-          {/* SET-S3 (Q427 A): required completion; a check marks a complete set, a dash a set without required members. */}
-          {row.subtree.required
-            ? <small data-complete={row.subtree.complete ? '' : undefined}>{row.subtree.complete && <span class="set-tree-check" role="img" aria-label={en ? 'Complete' : '完整'}>✓</span>}{row.subtree.requiredOwned}/{row.subtree.required}</small>
-            : <small class="set-tree-none" aria-label={en ? 'No required items set' : '尚未設定必要項目'}>—</small>}
-        </a>
-      </div>
-      {hasChildren && <div data-branch-children><Astro.self rows={rows} parent={row.id} selected={selected} href={href} en={en}/></div>}
-    </li>;
-  })}
-</ul>
-<style>
-  ul { list-style: none; padding: 0; margin: 0; }
-  li div[data-branch-children] { margin-inline-start: .75rem; padding-inline-start: .5rem; border-inline-start: 1px solid var(--border-soft); }
-  .set-tree-entry { display: flex; gap: .2rem; align-items: center; }
-  .set-tree-entry button { flex: none; min-block-size: 44px; min-inline-size: 44px; padding: 0; }
+<ul class="set-tree-list" set:html={nodes(null)}/>
+<style is:global>
+  /* Global because the nodes are raw HTML without scope attributes; every rule stays under .set-tree-list. */
+  ul.set-tree-list { list-style: none; padding: 0; margin: 0; }
+  .set-tree-list div[data-branch-children] { margin-inline-start: .75rem; padding-inline-start: .5rem; border-inline-start: 1px solid var(--border-soft); }
+  .set-tree-list .set-tree-entry { display: flex; gap: .2rem; align-items: center; }
+  .set-tree-list .set-tree-entry button { flex: none; min-block-size: 44px; min-inline-size: 44px; padding: 0; }
   /* SET-Q410 R1-02: the arrow only expands or collapses; the name switches the set. */
   /* Same width as the 44px toggle button so leaf and branch rows at one level line up. */
-  .set-tree-spacer { flex: none; inline-size: 44px; }
+  .set-tree-list .set-tree-spacer { flex: none; inline-size: 44px; }
   /* Qualified so the admin theme's underlined links do not win on specificity. */
-  .set-tree-entry a { min-block-size: 44px; min-inline-size: 0; flex: 1; display: flex; align-items: center;
+  .set-tree-list .set-tree-entry a { min-block-size: 44px; min-inline-size: 0; flex: 1; display: flex; align-items: center;
     gap: .4rem; padding: .35rem .5rem; border-radius: .4rem; overflow-wrap: anywhere; color: var(--ink-body); text-decoration: none; }
-  .set-tree-entry a > :global(svg) { flex: none; color: var(--brand-purple); }
-  .set-tree-entry a:hover { background: var(--bg-app); }
-  .set-tree-entry a[aria-current] { background: var(--brand-purple-soft); color: var(--brand-purple-strong); font-weight: 700; }
-  .set-tree-name { flex: 1; min-inline-size: 0; text-align: start; }
-  small { flex: none; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--brand-purple); }
-  .set-tree-check { color: var(--success); margin-inline-end: .15rem; }
-  .set-tree-none { color: var(--ink-muted); font-weight: 400; }
+  .set-tree-list .set-tree-entry a > svg { flex: none; color: var(--brand-purple); }
+  .set-tree-list .set-tree-entry a:hover { background: var(--bg-app); }
+  .set-tree-list .set-tree-entry a[aria-current] { background: var(--brand-purple-soft); color: var(--brand-purple-strong); font-weight: 700; }
+  .set-tree-list .set-tree-name { flex: 1; min-inline-size: 0; text-align: start; }
+  .set-tree-list small { flex: none; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--brand-purple); }
+  .set-tree-list .set-tree-check { color: var(--success); margin-inline-end: .15rem; }
+  .set-tree-list .set-tree-none { color: var(--ink-muted); font-weight: 400; }
 </style>
