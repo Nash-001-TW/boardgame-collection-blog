@@ -3,9 +3,9 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { readAdminDashboardSummary } from '../src/lib/admin-dashboard-summary';
 import { r01Fixture } from './helpers/admin-dashboard-preview';
+import { isolatedNotBggD1, migrateIsolatedD1 } from './helpers/notbgg-local-d1';
 
-// The sleeve shortage batch also has six statements since P0A-APP added the applicability read,
-// so tests identify the R10 purchase batch by its SQL instead of by batch length.
+// The purchase batch shares db.batch with the sleeve shortage batch, so tests identify the R10 purchase batch by its SQL instead of by batch length.
 function onPurchaseBatch(
     fixture: ReturnType<typeof r01Fixture>,
     edit: (statements: D1PreparedStatement[], prepare: (sql: string) => D1PreparedStatement) => D1PreparedStatement[],
@@ -43,7 +43,7 @@ test('R01 keeps existing collection and source counts and scopes related records
     assert.ok(summary.purchases);
 });
 
-test('R01 reads purchases in exactly one batch of six statements', async t => {
+test('R01 reads purchases in exactly one batch of three statements', async t => {
     const fixture = r01Fixture();
     t.after(() => fixture.sqlite.close());
     const batch = fixture.db.batch.bind(fixture.db);
@@ -53,15 +53,15 @@ test('R01 reads purchases in exactly one batch of six statements', async t => {
         return batch<T>(statements);
     };
     assert.ok((await readAdminDashboardSummary(fixture.db)).purchases);
-    // Sleeve shortage batch (6 since P0A-APP's applicability read), then the R10 purchase batch (6).
-    assert.deepEqual(batchSizes, [6, 6]);
+    // Sleeve shortage batch (6 since P0A-APP's applicability read), then the R10 purchase batch (3).
+    assert.deepEqual(batchSizes, [6, 3]);
 });
 
 test('Failure at any position in the purchase batch leaves other R01 sections intact', async t => {
     const baseline = r01Fixture();
     t.after(() => baseline.sqlite.close());
     const expected = { ...await readAdminDashboardSummary(baseline.db), purchases: null };
-    for (let index = 0; index < 6; index++) {
+    for (let index = 0; index < 3; index++) {
         const fixture = r01Fixture();
         t.after(() => fixture.sqlite.close());
         onPurchaseBatch(fixture, (statements, prepare) => statements.map((statement, position) =>
@@ -76,12 +76,16 @@ test('R01 rejects unsuccessful batch results and unsafe purchase amounts or orde
     const expected = { ...await readAdminDashboardSummary(baseline.db), purchases: null };
     for (const invalid of [
         { success: false, results: [] },
-        { success: true, results: [{ amount: Number.MAX_SAFE_INTEGER + 1, order_id: 0 }] },
-        { success: true, results: [{ amount: 0, order_id: Number.MAX_SAFE_INTEGER + 1 }] },
-    ]) {
+        { success: true, results: [{ status: 'open', amount: Number.MAX_SAFE_INTEGER + 1 }] },
+        { position: 0, results: [{ order_id: Number.MAX_SAFE_INTEGER + 1, currency: 'TWD', unallocated: 0, item_unallocated: 0 }] },
+        { position: 0, results: [{ order_id: 1, currency: 'TWD', unallocated: 0, item_unallocated: Number.MAX_SAFE_INTEGER + 1 }] },
+        { position: 0, results: [1, 2].map(order_id => ({ order_id, currency: 'TWD', unallocated: 0, item_unallocated: Number.MAX_SAFE_INTEGER })) },
+        { position: 1, results: [{ order_id: 1, currency: 'TWD', active: Number.MAX_SAFE_INTEGER + 1, archived: null, all_weighted: 0, invalid_target: 0, unmapped_copy: 0 }] },
+    ] as { position?: number; success?: boolean; results: unknown[] }[]) {
+        const { position = 2, ...result } = invalid;
         const fixture = r01Fixture();
         t.after(() => fixture.sqlite.close());
-        onPurchaseBatch(fixture, statements => statements, results => Object.assign(results[5], invalid));
+        onPurchaseBatch(fixture, statements => statements, results => Object.assign(results[position], result));
         assert.deepEqual(await readAdminDashboardSummary(fixture.db), expected);
     }
 });
@@ -154,4 +158,33 @@ test('PUI-Q454 unallocated counts only the item value; fees kept on the order ar
     assert.ok(purchase);
     assert.deepEqual(purchase.unallocated, [{ currency: 'TWD', amount: 3000 }, { currency: 'USD', amount: 100 }]);
     assert.deepEqual(purchase.excess, []);
+});
+
+// HOME-READ: six statements used to rescan every order and allocation on each home load.
+test('the purchase section reads each order and allocation a bounded number of times', async t => {
+    const { db, dispose } = await isolatedNotBggD1();
+    t.after(dispose);
+    await migrateIsolatedD1(db);
+    const size = 200;
+    const numbers = `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<${size})`;
+    await db.batch([
+        db.prepare(`INSERT INTO v2_collection_items(id,display_name) ${numbers} SELECT i,'Item '||i FROM n`),
+        db.prepare(`INSERT INTO v2_purchase_orders(id,currency_code,item_subtotal_minor,status) ${numbers} SELECT i,'TWD',100,'completed' FROM n`),
+        db.prepare(`INSERT INTO v2_purchase_allocations(purchase_order_id,collection_item_id,allocated_minor) ${numbers} SELECT i,i,60 FROM n`),
+    ]);
+    const batch = db.batch.bind(db);
+    let reads = 0;
+    const measured = {
+        prepare: db.prepare.bind(db),
+        batch: async (statements: D1PreparedStatement[]) => {
+            const results = await batch(statements);
+            if (results.length === 3) reads = results.reduce((sum, result) => sum + result.meta.rows_read, 0);
+            return results;
+        },
+    } as unknown as D1Database;
+    const purchases = (await readAdminDashboardSummary(measured)).purchases;
+    assert.deepEqual(purchases?.active, [{ currency: 'TWD', amount: size * 60 }]);
+    assert.deepEqual(purchases?.unallocated, [{ currency: 'TWD', amount: size * 40 }]);
+    t.diagnostic(`${size} orders and allocations: rows_read ${reads}`);
+    assert.ok(reads > 0 && reads <= size * 14, String(reads));
 });

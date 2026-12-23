@@ -5,7 +5,12 @@ export const adminOwnedSql = "CASE WHEN json_valid(notes) = 1 THEN CASE WHEN jso
 
 type Collection = { total: number; owned: number; wishlist: number; preorder: number };
 type Sources = { bgg: number; notbgg: number };
-type PurchaseRow = { kind: string; currency: string; amount: number; order_id: number };
+type CostOrder = { order_id: number; currency: string; unallocated: number; item_unallocated: number };
+type OrderAllocations = {
+    order_id: number; currency: string; active: number | null; archived: number | null;
+    all_weighted: number; invalid_target: number | null; unmapped_copy: number;
+};
+type StatusCount = { status: string; amount: number };
 const sectionTimeoutMs = 8000;
 
 async function readSection<T>(name: string, db: D1Database | undefined, read: (db: D1Database) => Promise<T>) {
@@ -33,94 +38,86 @@ async function counts<T extends Record<string, number>>(db: D1Database, sql: str
     return row;
 }
 
-// PUI-Q454: "unallocated" counts only the item value; shipping, tax and fees may stay on the order.
-// Over-allocation and review checks still compare against the whole net (unallocated_minor).
-const costOrders = `
-        cost_orders AS (
-            SELECT o.id, o.currency_code, r.unallocated_minor, ${itemUnallocatedSql('o', 'r')} AS item_unallocated_minor
+const costStatuses = "('paid','partially_received','completed')";
+
+async function readPurchases(db: D1Database) {
+    // D1 bills every row a statement touches, so each cost order and allocation is read once per
+    // transaction. The totals and exception lists below are different views of the same two row sets.
+    const statements = [
+        // PUI-Q454: "unallocated" counts only the item value; shipping, tax and fees may stay on the order.
+        // Over-allocation and review checks still compare against the whole net (unallocated_minor).
+        db.prepare(`
+            SELECT o.id AS order_id, o.currency_code AS currency, r.unallocated_minor AS unallocated,
+                   ${itemUnallocatedSql('o', 'r')} AS item_unallocated
             FROM v2_purchase_orders o JOIN v2_purchase_order_reconciliation r ON r.purchase_order_id = o.id
-            WHERE o.status IN ('paid','partially_received','completed')
-        )`;
-const allocations = `
-        allocations AS (
-            SELECT a.purchase_order_id, a.allocated_minor, a.allocation_method, c.id AS collection_id,
-                   m.archived_at, c.record_scope,
-                   (a.collection_item_id IS NOT NULL AND c.id IS NULL)
+            WHERE o.status IN ${costStatuses}
+            ORDER BY o.id`),
+        // active and archived stay NULL without a matching row: an allocation of 0 is still listed.
+        db.prepare(`
+            SELECT a.purchase_order_id AS order_id, o.currency_code AS currency,
+                   SUM(CASE WHEN c.record_scope = 'production' AND m.archived_at IS NULL THEN a.allocated_minor END) AS active,
+                   SUM(CASE WHEN c.record_scope = 'production' AND m.archived_at IS NOT NULL THEN a.allocated_minor END) AS archived,
+                   MIN(a.allocation_method = 'weighted') AS all_weighted,
+                   MAX((a.collection_item_id IS NOT NULL AND c.id IS NULL)
                    OR (a.purchase_order_line_id IS NOT NULL AND (
                        l.id IS NULL OR l.purchase_order_id <> a.purchase_order_id
                        OR (l.collection_item_id IS NOT NULL AND c.id IS NOT NULL AND l.collection_item_id <> c.id)
-                   )) AS invalid_target,
-                   (a.owned_copy_id IS NOT NULL AND c.id IS NULL) AS unmapped_copy
+                   ))) AS invalid_target,
+                   MAX(a.owned_copy_id IS NOT NULL AND c.id IS NULL) AS unmapped_copy
             FROM v2_purchase_allocations a
-            JOIN cost_orders o ON o.id = a.purchase_order_id
+            JOIN v2_purchase_orders o ON o.id = a.purchase_order_id AND o.status IN ${costStatuses}
             LEFT JOIN v2_owned_copies copy ON copy.id = a.owned_copy_id
             LEFT JOIN v2_collection_items c ON c.id = COALESCE(a.collection_item_id, copy.collection_item_id)
             LEFT JOIN v2_collection_management m ON m.collection_item_id = c.id
             LEFT JOIN v2_purchase_order_lines l ON l.id = a.purchase_order_line_id
-        )`;
-const allocationChecks = `
-        allocation_checks AS (
-            SELECT purchase_order_id, MIN(allocation_method = 'weighted') AS all_weighted,
-                   MAX(invalid_target) AS invalid_target, MAX(unmapped_copy) AS unmapped_copy
-            FROM allocations GROUP BY purchase_order_id
-        )`;
-
-async function readPurchases(db: D1Database) {
-    // Keep the six reads in one D1 transaction without a compound SELECT.
-    const statements = [
+            GROUP BY a.purchase_order_id`),
         db.prepare(`
-            WITH ${costOrders}, ${allocations}
-            SELECT CASE WHEN a.archived_at IS NULL THEN 'active' ELSE 'archived' END AS kind,
-                   o.currency_code AS currency, SUM(a.allocated_minor) AS amount, 0 AS order_id
-            FROM allocations a JOIN cost_orders o ON o.id = a.purchase_order_id
-            WHERE a.record_scope = 'production'
-            GROUP BY kind, currency
-            ORDER BY kind, currency`),
-        db.prepare(`
-            WITH ${costOrders}
-            SELECT 'unallocated' AS kind, currency_code AS currency, SUM(item_unallocated_minor) AS amount, 0 AS order_id FROM cost_orders
-            WHERE item_unallocated_minor > 0 GROUP BY currency_code
-            ORDER BY currency`),
-        db.prepare(`
-            WITH ${costOrders}
-            SELECT 'excess' AS kind, currency_code AS currency, SUM(-unallocated_minor) AS amount, COUNT(*) AS order_id FROM cost_orders
-            WHERE unallocated_minor < 0 GROUP BY currency_code
-            ORDER BY currency`),
-        db.prepare(`
-            WITH ${costOrders}, ${allocations}, ${allocationChecks}
-            SELECT 'inconsistent' AS kind, '' AS currency, 0 AS amount, o.id AS order_id FROM cost_orders o
-            LEFT JOIN allocation_checks a ON a.purchase_order_id = o.id
-            WHERE o.unallocated_minor < 0 OR a.invalid_target = 1
-            ORDER BY order_id`),
-        db.prepare(`
-            WITH ${costOrders}, ${allocations}, ${allocationChecks}
-            SELECT 'review' AS kind, '' AS currency, 0 AS amount, o.id AS order_id FROM cost_orders o
-            JOIN allocation_checks a ON a.purchase_order_id = o.id
-            WHERE (o.unallocated_minor > 0 AND a.all_weighted = 1) OR a.unmapped_copy = 1
-            ORDER BY order_id`),
-        db.prepare(`
-            SELECT status AS kind, '' AS currency, COUNT(*) AS amount, 0 AS order_id FROM v2_purchase_orders
-            WHERE status IN ('open','cancelled') GROUP BY status
-            ORDER BY kind`),
+            SELECT status, COUNT(*) AS amount FROM v2_purchase_orders
+            WHERE status IN ('open','cancelled') GROUP BY status`),
     ];
-    const results = await db.batch<PurchaseRow>(statements);
-    if (results.length !== statements.length || results.some(result =>
-        !result.success || result.results.some(row =>
-            !Number.isSafeInteger(row.amount) || !Number.isSafeInteger(row.order_id)))) {
+    const results = await db.batch(statements);
+    if (results.length !== statements.length || results.some(result => !result.success)) {
         throw new Error('Invalid purchase totals');
     }
-    const purchaseRows = results.flatMap(result => result.results);
-    const rows = (kind: string) => purchaseRows.filter(row => row.kind === kind);
-    const money = (kind: string) => rows(kind).map(({ currency, amount }) => ({ currency, amount }));
+    const [orders, allocations, statuses] = results.map(result => result.results) as
+        [CostOrder[], OrderAllocations[], StatusCount[]];
+    const integer = (value: number) => {
+        if (!Number.isSafeInteger(value)) throw new Error('Invalid purchase totals');
+        return value;
+    };
+    const byCurrency = (rows: { currency: string; amount: number | null }[]) => {
+        const totals = new Map<string, { currency: string; amount: number; count: number }>();
+        for (const { currency, amount } of rows) {
+            if (amount === null) continue;
+            const total = totals.get(currency) ?? { currency, amount: 0, count: 0 };
+            total.amount = integer(total.amount + integer(amount));
+            total.count++;
+            totals.set(currency, total);
+        }
+        return [...totals.values()].sort((a, b) => a.currency < b.currency ? -1 : 1);
+    };
+    const money = (rows: { currency: string; amount: number | null }[]) =>
+        byCurrency(rows).map(({ currency, amount }) => ({ currency, amount }));
+    const checks = new Map(allocations.map(row => [integer(row.order_id), row]));
+    const inconsistent: number[] = [];
+    const review: number[] = [];
+    for (const { order_id, unallocated } of orders) {
+        const check = checks.get(integer(order_id));
+        if (integer(unallocated) < 0 || check?.invalid_target === 1) inconsistent.push(order_id);
+        if (check && ((unallocated > 0 && check.all_weighted === 1) || check.unmapped_copy === 1)) review.push(order_id);
+    }
+    const statusCount = (status: string) => integer(statuses.find(row => row.status === status)?.amount ?? 0);
     return {
-        active: money('active'),
-        archived: money('archived'),
-        unallocated: money('unallocated'),
-        excess: rows('excess').map(({ currency, amount, order_id: count }) => ({ currency, amount, count })),
-        inconsistent: rows('inconsistent').map(row => row.order_id),
-        review: rows('review').map(row => row.order_id),
-        open: rows('open')[0]?.amount ?? 0,
-        cancelled: rows('cancelled')[0]?.amount ?? 0,
+        active: money(allocations.map(row => ({ currency: row.currency, amount: row.active }))),
+        archived: money(allocations.map(row => ({ currency: row.currency, amount: row.archived }))),
+        unallocated: money(orders.filter(row => integer(row.item_unallocated) > 0)
+            .map(row => ({ currency: row.currency, amount: row.item_unallocated }))),
+        excess: byCurrency(orders.filter(row => row.unallocated < 0)
+            .map(row => ({ currency: row.currency, amount: -row.unallocated }))),
+        inconsistent,
+        review,
+        open: statusCount('open'),
+        cancelled: statusCount('cancelled'),
     };
 }
 
